@@ -1,5 +1,7 @@
 'use client';
 
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Bricolage_Grotesque } from 'next/font/google';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
@@ -34,6 +36,24 @@ const STATUS_CONFIG: Record<ReportStatus, { label: string; badgeClass: string; i
   REJECTED: { label: 'Rejected', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200', icon: ShieldAlert },
 };
 
+// Resident portal page for submitting waste incident reports and tracking resolution status.
+function ResidentReportsContent() {
+  let router: ReturnType<typeof useRouter> | null = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    router = useRouter();
+  } catch {
+    router = null;
+  }
+  let searchParams: URLSearchParams | null = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    searchParams = useSearchParams();
+  } catch {
+    searchParams = null;
+  }
+
+  // State variables for submitted reports list, modal toggle, and filter criteria.
 const FLOW: { key: ReportStatus; label: string }[] = [
   { key: 'SUBMITTED', label: 'Submitted' },
   { key: 'UNDER_REVIEW', label: 'Reviewed' },
@@ -120,8 +140,29 @@ export default function ResidentReportsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [expandedReportId, setExpandedReportId] = useState<number | null>(null);
-  const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  const [filterStatus, setFilterStatus] = useState<string>(() => searchParams?.get('status') || 'ALL');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Synchronize state with URL search param
+  const queryStatus = searchParams?.get('status');
+  useEffect(() => {
+    if (queryStatus) {
+      setFilterStatus(queryStatus);
+    }
+  }, [queryStatus]);
+
+  const handleFilterChange = (newStatus: string) => {
+    setFilterStatus(newStatus);
+    if (router && typeof router.replace === 'function') {
+      const url = newStatus === 'ALL' ? '/resident/reports' : `/resident/reports?status=${newStatus}`;
+      router.replace(url, { scroll: false });
+    }
+  };
+  const [zoomedPhoto, setZoomedPhoto] = useState<{
+    url: string;
+    title: string;
+    reportId: number | string;
+  } | null>(null);
   const [zoomedPhoto, setZoomedPhoto] = useState<{ url: string; title: string; reportId: number | string } | null>(null);
 
   const [category, setCategory] = useState<ReportCategory>('UNCOLLECTED_GARBAGE');
@@ -351,6 +392,12 @@ export default function ResidentReportsPage() {
           const isActive = filterStatus === key;
           return (
             <button
+              key={sKey}
+              onClick={() => handleFilterChange(sKey)}
+              className={`px-3.5 py-2 rounded-xl font-bold transition-all flex items-center space-x-2 ${
+                isActive
+                  ? 'bg-civic-forest text-white shadow-neu-green'
+                  : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/70'
               key={key}
               onClick={() => setFilterStatus(key)}
               className={`flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${
@@ -502,4 +549,20 @@ export default function ResidentReportsPage() {
       )}
     </div>
   );
+}
+
+export default function ResidentReportsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
+          <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
+          Loading reports...
+        </div>
+      }
+    >
+      <ResidentReportsContent />
+    </Suspense>
+  );
+}
 }

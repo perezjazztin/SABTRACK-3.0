@@ -144,3 +144,56 @@ def test_resident_cannot_review_claims(client: TestClient):
     )
     # Lacks participation:review permission
     assert res.status_code == 403
+
+
+def test_expanded_community_participation_activities_and_claim_types(client: TestClient):
+    res_csrf, res_cookie = _login(client, "resident@sabtrack.test")
+
+    # Verify resident tasks contain expanded community participation missions
+    tasks_res = client.get(
+        "/api/v1/gamification/tasks",
+        cookies={settings.SESSION_COOKIE_NAME: res_cookie},
+    )
+    assert tasks_res.status_code == 200
+    tasks = tasks_res.json()
+    task_ids = [t["id"] for t in tasks]
+    assert "community_cleanup_volunteer" in task_ids
+    assert "tree_planting_greening" in task_ids
+    assert "compost_champion" in task_ids
+    assert "eco_brick_turnover" in task_ids
+    assert "ewaste_surrender" in task_ids
+
+    # Submit claim with new activity types
+    for act_type in ["TREE_PLANTING", "COMPOSTING_WORKSHOP", "ECO_BRICK_DROPOFF", "EWASTE_COLLECTION"]:
+        claim_res = client.post(
+            "/api/v1/gamification/claims",
+            json={
+                "activity_title": f"Community Activity: {act_type}",
+                "description": f"Verified resident participation in {act_type}",
+                "activity_type": act_type,
+                "points_requested": 40,
+            },
+            headers={"x-csrf-token": res_csrf},
+            cookies={settings.SESSION_COOKIE_NAME: res_cookie},
+        )
+        assert claim_res.status_code == 201
+        data = claim_res.json()
+        assert data["activity_type"] == act_type
+
+
+def test_awareness_reading_supports_custom_article_ids(client: TestClient):
+    res_csrf, res_cookie = _login(client, "resident@sabtrack.test")
+
+    # Staff/Admin created custom article
+    custom_id = "article-custom-staff-green-guide-1234"
+    open_res = client.post(
+        "/api/v1/gamification/article-reading/open",
+        json={"article_id": custom_id},
+        headers={"x-csrf-token": res_csrf},
+        cookies={settings.SESSION_COOKIE_NAME: res_cookie},
+    )
+    assert open_res.status_code == 200
+    data = open_res.json()
+    assert data["article_id"] == custom_id
+    assert data["session_id"] is not None
+

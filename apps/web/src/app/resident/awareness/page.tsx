@@ -1,5 +1,7 @@
 'use client';
 
+import React, { useEffect, useRef, useState, useCallback, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Bricolage_Grotesque } from 'next/font/google';
 import {
@@ -44,6 +46,10 @@ import {
   ArticleReadingSession,
   ArticleReadingStatus,
 } from '@/types/gamification';
+import {
+  getAwarenessCatalog,
+  subscribeToAwarenessUpdates,
+} from '@/lib/awareness-catalog';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
 const D = 'font-[family-name:var(--font-display)]';
@@ -615,7 +621,68 @@ const SEGREGATION_BINS = [
   },
 ];
 
+function parseTopicFromQuery(query: string | null): TopicCategory {
+  if (!query) return 'ALL';
+  const upper = query.toUpperCase();
+  if (['ALL', 'VIDEOS', 'SEGREGATION', 'SUSTAINABLE_DEV', 'COMPOSTING'].includes(upper)) {
+    return upper as TopicCategory;
+  }
+  return 'ALL';
+}
+
 // Educational portal offering video guides, regulatory articles, composting techniques, and reading timer rewards.
+function AwarenessHubContent() {
+  let router: ReturnType<typeof useRouter> | null = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    router = useRouter();
+  } catch {
+    router = null;
+  }
+  let searchParams: URLSearchParams | null = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    searchParams = useSearchParams();
+  } catch {
+    searchParams = null;
+  }
+
+  const [educationalResources, setEducationalResources] = useState<EducationalItem[]>(() => {
+    return typeof window !== 'undefined'
+      ? (getAwarenessCatalog().filter((item) => item.isPublished !== false) as unknown as EducationalItem[])
+      : EDUCATIONAL_RESOURCES;
+  });
+
+  useEffect(() => {
+    const syncCatalog = () => {
+      setEducationalResources(
+        getAwarenessCatalog().filter((item) => item.isPublished !== false) as unknown as EducationalItem[]
+      );
+    };
+    syncCatalog();
+    const unsubscribe = subscribeToAwarenessUpdates(syncCatalog);
+    return unsubscribe;
+  }, []);
+
+  const [selectedCategory, setSelectedCategory] = useState<TopicCategory>(() =>
+    parseTopicFromQuery(searchParams?.get('topic') || null)
+  );
+
+  // Synchronize category with URL topic parameter
+  const queryTopic = searchParams?.get('topic');
+  useEffect(() => {
+    if (queryTopic) {
+      setSelectedCategory(parseTopicFromQuery(queryTopic));
+    }
+  }, [queryTopic]);
+
+  const handleTopicChange = (topic: TopicCategory) => {
+    setSelectedCategory(topic);
+    if (router && typeof router.replace === 'function') {
+      const url = topic === 'ALL' ? '/resident/awareness' : `/resident/awareness?topic=${topic}`;
+      router.replace(url, { scroll: false });
+    }
+  };
 
 // Colour treatment for each waste stream (selector card and detail panel).
 const BIN_STYLE: Record<
@@ -921,7 +988,7 @@ export default function AwarenessHubPage() {
 
   const currentFeaturedVideo = VERIFIED_VIDEOS[activeFeaturedVideoIndex];
 
-  const filteredResources = EDUCATIONAL_RESOURCES.filter((item) => {
+  const filteredResources = educationalResources.filter((item) => {
     const matchesCategory =
       selectedCategory === 'ALL' || item.category === selectedCategory;
     const matchesSearch =
@@ -982,6 +1049,20 @@ export default function AwarenessHubPage() {
             </div>
           </div>
 
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+            Awareness Hub: Waste, SDGs &amp; Climate Action
+          </h1>
+
+          <p className="text-xs sm:text-sm text-emerald-100/95 leading-relaxed max-w-2xl">
+            Welcome to the SABTRACK Awareness Hub Content Engine. Educating our community on Republic Act 9003, mandatory waste segregation at source, collection schedule discipline, and practical zero-waste living.
+          </p>
+
+          <div className="space-y-1 text-xs text-emerald-100/95" aria-live="polite">
+            <p>Earn 1 SAB-Point automatically every 45 seconds of active reading or watching.</p>
+            <p>Earn up to 5 points per guide, with a daily awareness limit of 20 points.</p>
+            {readingStatus && (
+              <p className="font-semibold">
+                Today&apos;s article awards: {readingStatus.awards_today} / {readingStatus.daily_limit}
           {/* Points you can earn by learning */}
           <div className="rounded-3xl bg-white/10 p-5 ring-1 ring-white/15 backdrop-blur-sm lg:col-span-5" aria-live="polite">
             <div className="flex items-end justify-between gap-3">
@@ -1097,6 +1178,8 @@ export default function AwarenessHubPage() {
               <button
                 key={key}
                 role="tab"
+                aria-selected={selectedCategory === key}
+                onClick={() => handleTopicChange(key as TopicCategory)}
                 aria-selected={active}
                 onClick={() => setSelectedCategory(key)}
                 className={cn(
@@ -1247,6 +1330,31 @@ export default function AwarenessHubPage() {
                     </li>
                   ))}
                 </ul>
+              </div>
+
+              <div className="pt-1 flex flex-wrap gap-2.5">
+                <a
+                  href={currentFeaturedVideo.watchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold bg-civic-forest text-white shadow-soft-raised hover:bg-civic-forestHover transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
+                  Watch on YouTube
+                </a>
+
+                <button
+                  onClick={() => {
+                    const resourceMatch = educationalResources.find(
+                      (r) => r.id === currentFeaturedVideo.id
+                    );
+                    if (resourceMatch) setActiveModalItem(resourceMatch);
+                  }}
+                  className="inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-civic-forest border border-emerald-200 hover:bg-emerald-100 transition-colors shadow-soft-raised"
+                >
+                  <BookOpen className="w-3.5 h-3.5 mr-1.5" />
+                  Read Full Synopsis
+                </button>
               </div>
             </div>
           </div>
@@ -1792,4 +1900,20 @@ export default function AwarenessHubPage() {
       )}
     </div>
   );
+}
+
+export default function AwarenessHubPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
+          <BookOpen className="w-7 h-7 animate-pulse mx-auto mb-3 text-civic-forest" />
+          Loading Awareness Hub...
+        </div>
+      }
+    >
+      <AwarenessHubContent />
+    </Suspense>
+  );
+}
 }

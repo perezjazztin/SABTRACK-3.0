@@ -59,17 +59,30 @@ describe('AdminLayout Component Role & View-Only Nav Access', () => {
     expect(analyticsNav?.minRole).toBe('BARANGAY_STAFF');
     expect((analyticsNav as any)?.viewOnlyForStaff).toBe(true);
 
-    // Verify User Management exists in ADMIN_NAV with minRole: BARANGAY_STAFF
+    // Verify User Management exists in ADMIN_NAV with minRole: BARANGAY_STAFF and viewOnlyForStaff: true
     const usersNav = ADMIN_NAV.find((item) => item.href === '/admin/users');
     expect(usersNav?.minRole).toBe('BARANGAY_STAFF');
     expect((usersNav as any)?.viewOnlyForStaff).toBe(true);
 
-    // Verify "View Only" badges are rendered for staff
+    // Verify User Management is visible on the staff side
+    expect(screen.getAllByText('User Management').length).toBeGreaterThan(0);
+
+    // Verify Awareness Hub exists in ADMIN_NAV with minRole: BARANGAY_STAFF, staffOnly: true, and full edit access (not viewOnlyForStaff)
+    const awarenessNav = ADMIN_NAV.find((item) => item.href === '/admin/awareness');
+    expect(awarenessNav).toBeDefined();
+    expect(awarenessNav?.minRole).toBe('BARANGAY_STAFF');
+    expect((awarenessNav as any)?.staffOnly).toBe(true);
+    expect((awarenessNav as any)?.viewOnlyForStaff).toBeFalsy();
+
+    // Verify Awareness Hub is visible for staff in navigation
+    expect(screen.getAllByText('Awareness Hub').length).toBeGreaterThan(0);
+
+    // Verify "View Only" badges are rendered for staff on Schedules, Analytics, and User Management
     const viewOnlyBadges = screen.getAllByText('View Only');
     expect(viewOnlyBadges.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('renders all administrative modules without "View Only" badge for BARANGAY_ADMIN', () => {
+  it('renders administrative modules without "View Only" badge for BARANGAY_ADMIN and excludes staff-only Awareness Hub', () => {
     vi.spyOn(authContext, 'useAuth').mockReturnValue({
       user: {
         id: 'admin-1',
@@ -100,6 +113,12 @@ describe('AdminLayout Component Role & View-Only Nav Access', () => {
 
     // For full admin, "View Only" badge should NOT appear
     expect(screen.queryByText('View Only')).not.toBeInTheDocument();
+
+    // For full admin, Awareness Hub is excluded from navigation (staff-only feature)
+    expect(screen.queryByText('Awareness Hub')).not.toBeInTheDocument();
+
+    // For full admin, User Management is visible in navigation
+    expect(screen.getAllByText('User Management').length).toBeGreaterThan(0);
   });
 
   it('renders the minimal modern DashboardFooter at the bottom of the content area', () => {
@@ -133,5 +152,78 @@ describe('AdminLayout Component Role & View-Only Nav Access', () => {
     expect(screen.getByText('v3.0.0')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Open Help & Support dialog/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Open Privacy Policy dialog/i })).toBeInTheDocument();
+  });
+
+  it('defines hierarchical subtopics strictly on modules that need them and allows toggling', async () => {
+    vi.spyOn(authContext, 'useAuth').mockReturnValue({
+      user: {
+        id: 'admin-1',
+        email: 'admin.demo@sabtrack.local',
+        full_name: 'Barangay Captain Admin',
+        role: 'BARANGAY_ADMIN',
+        is_active: true,
+      },
+      permissions: ['reports:review', 'participation:review', 'analytics:read', 'users:manage'],
+      isAuthenticated: true,
+      loading: false,
+      isLoggingOut: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+      hasRole: () => true,
+      hasPermission: () => true,
+      refreshSession: vi.fn(),
+    });
+
+    // 1. Verify structure in ADMIN_NAV
+    const reportsNav = ADMIN_NAV.find((i) => i.href === '/admin/reports');
+    expect(reportsNav?.children).toBeDefined();
+    expect(reportsNav?.children?.length).toBe(6);
+
+    const partNav = ADMIN_NAV.find((i) => i.href === '/admin/participation');
+    expect(partNav?.children).toBeDefined();
+    expect(partNav?.children?.length).toBe(5);
+
+    const awarenessNav = ADMIN_NAV.find((i) => i.href === '/admin/awareness');
+    expect(awarenessNav?.children).toBeDefined();
+    expect(awarenessNav?.children?.length).toBe(5);
+
+    const analyticsNav = ADMIN_NAV.find((i) => i.href === '/admin/analytics');
+    expect(analyticsNav?.children).toBeDefined();
+    expect(analyticsNav?.children?.length).toBe(4);
+
+    const usersNav = ADMIN_NAV.find((i) => i.href === '/admin/users');
+    expect(usersNav?.children).toBeDefined();
+    expect(usersNav?.children?.length).toBe(4);
+
+    // Verify modules that stay flat
+    const overviewNav = ADMIN_NAV.find((i) => i.href === '/admin');
+    expect(overviewNav?.children).toBeUndefined();
+
+    const schedulesNav = ADMIN_NAV.find((i) => i.href === '/admin/schedules');
+    expect(schedulesNav?.children).toBeUndefined();
+
+    const announcementsNav = ADMIN_NAV.find((i) => i.href === '/admin/announcements');
+    expect(announcementsNav?.children).toBeUndefined();
+
+    const { fireEvent } = await import('@testing-library/react');
+
+    render(
+      <AdminLayout>
+        <div>Content</div>
+      </AdminLayout>
+    );
+
+    // 2. Toggle Report Management subtopics via chevron
+    const toggleButtons = screen.getAllByRole('button', { name: /Toggle Report Management subtopics/i });
+    expect(toggleButtons.length).toBeGreaterThan(0);
+
+    // Click to expand
+    fireEvent.click(toggleButtons[0]);
+
+    // Subtopic items should now be visible
+    expect(screen.getAllByText('All Incidents').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Under Review').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('In Progress').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Resolved').length).toBeGreaterThan(0);
   });
 });

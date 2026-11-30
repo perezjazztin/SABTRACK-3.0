@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { getAnalyticsOverview, getReportNarrativeSummary } from '@/lib/api-client';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
@@ -11,6 +12,11 @@ import {
   DecisionSupportInsight,
   AreaRiskForecastItem,
   TrendDataPoint,
+  PrescriptiveActionItem,
+  FleetAllocationRoute,
+  ResourceOptimizationPlan,
+  InterventionSimulation,
+  PrescriptiveAnalytics,
   NarrativeSummaryResponse,
 } from '@/types/analytics';
 import { useAuth } from '@/lib/auth-context';
@@ -38,6 +44,8 @@ import {
   Printer,
   Copy,
   Check,
+  Sliders,
+  Zap,
 } from 'lucide-react';
 
 // Visual style mappings for geographic complaint hotspot severity tiers.
@@ -90,6 +98,31 @@ const RISK_BADGES = {
   },
 };
 
+// Visual badge mappings for prescriptive intervention urgency tiers.
+const PRESCRIPTIVE_URGENCY_BADGES = {
+  IMMEDIATE: {
+    label: 'Immediate Directive',
+    bg: 'bg-rose-50',
+    text: 'text-rose-700',
+    border: 'border-rose-300',
+    dot: 'bg-rose-600',
+  },
+  HIGH: {
+    label: 'High Priority',
+    bg: 'bg-amber-50',
+    text: 'text-amber-700',
+    border: 'border-amber-300',
+    dot: 'bg-amber-500',
+  },
+  MEDIUM: {
+    label: 'Preventive Action',
+    bg: 'bg-blue-50',
+    text: 'text-blue-700',
+    border: 'border-blue-300',
+    dot: 'bg-blue-500',
+  },
+};
+
 // Visual badge formatting for automated decision support alert levels.
 const INSIGHT_LEVEL_BADGES = {
   CRITICAL: {
@@ -115,13 +148,40 @@ const INSIGHT_LEVEL_BADGES = {
 };
 
 // Executive business analytics dashboard providing descriptive metrics, predictive modeling, and AI briefing generation.
-export default function AdminAnalyticsPage() {
+function AdminAnalyticsContent() {
+  let router: any;
+  let searchParams: any;
+  try {
+    router = useRouter();
+    searchParams = useSearchParams();
+  } catch {
+    // Isolated test environment fallback
+  }
+
   const { user } = useAuth();
   const isAdmin = user?.role === 'BARANGAY_ADMIN';
   const [data, setData] = useState<AnalyticsOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'all' | 'descriptive' | 'predictive'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'descriptive' | 'predictive' | 'prescriptive'>('all');
+
+  // Synchronize active analytics tab with URL search param
+  const queryTab = searchParams?.get('tab');
+  useEffect(() => {
+    if (queryTab) {
+      const lower = queryTab.toLowerCase();
+      if (['all', 'descriptive', 'predictive', 'prescriptive'].includes(lower)) {
+        setActiveTab(lower as any);
+      }
+    }
+  }, [queryTab]);
+
+  const handleTabChange = (tab: 'all' | 'descriptive' | 'predictive' | 'prescriptive') => {
+    setActiveTab(tab);
+    if (router && typeof router.replace === 'function') {
+      router.replace(`/admin/analytics?tab=${tab}`, { scroll: false });
+    }
+  };
   const [narrative, setNarrative] = useState<NarrativeSummaryResponse | null>(null);
   const [narrativeLoading, setNarrativeLoading] = useState(false);
   const [narrativeError, setNarrativeError] = useState<string | null>(null);
@@ -179,6 +239,7 @@ export default function AdminAnalyticsPage() {
 
   const predictive = data?.predictive;
   const descriptive = data?.descriptive;
+  const prescriptive = data?.prescriptive;
 
   return (
     <ProtectedRoute
@@ -213,7 +274,7 @@ export default function AdminAnalyticsPage() {
               </div>
               <div>
                 <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/60">
-                  Descriptive &bull; Predictive Decision Support
+                  Descriptive &bull; Predictive &bull; Prescriptive Optimization
                 </span>
                 <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight mt-1">
                   Executive Business Analytics
@@ -229,7 +290,7 @@ export default function AdminAnalyticsPage() {
             <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-semibold">
               <button
                 type="button"
-                onClick={() => setActiveTab('all')}
+                onClick={() => handleTabChange('all')}
                 className={`px-3 py-1.5 rounded-lg transition-all ${
                   activeTab === 'all'
                     ? 'bg-white text-slate-900 shadow-sm font-bold'
@@ -240,7 +301,7 @@ export default function AdminAnalyticsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('descriptive')}
+                onClick={() => handleTabChange('descriptive')}
                 className={`px-3 py-1.5 rounded-lg transition-all ${
                   activeTab === 'descriptive'
                     ? 'bg-white text-slate-900 shadow-sm font-bold'
@@ -251,7 +312,7 @@ export default function AdminAnalyticsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('predictive')}
+                onClick={() => handleTabChange('predictive')}
                 className={`px-3 py-1.5 rounded-lg transition-all ${
                   activeTab === 'predictive'
                     ? 'bg-white text-slate-900 shadow-sm font-bold'
@@ -259,6 +320,17 @@ export default function AdminAnalyticsPage() {
                 }`}
               >
                 Predictive (Forecast)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTabChange('prescriptive')}
+                className={`px-3 py-1.5 rounded-lg transition-all ${
+                  activeTab === 'prescriptive'
+                    ? 'bg-white text-slate-900 shadow-sm font-bold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Prescriptive (Action Plan)
               </button>
             </div>
 
@@ -332,8 +404,8 @@ export default function AdminAnalyticsPage() {
             </div>
             <div className="p-2.5 rounded-xl bg-emerald-900/50 border border-emerald-500/60">
               <p className="text-[10px] text-emerald-300 font-mono font-bold">STEP 6</p>
-              <p className="font-bold text-white mt-0.5">Decision Support</p>
-              <p className="text-[10px] text-emerald-200">Proactive Dispatch</p>
+              <p className="font-bold text-white mt-0.5">Prescriptive</p>
+              <p className="text-[10px] text-emerald-200">Optimal Interventions</p>
             </div>
           </div>
         </div>
@@ -730,6 +802,231 @@ export default function AdminAnalyticsPage() {
           </div>
         )}
 
+        {/* Prescriptive Analytics & Resource Optimization Section */}
+        {(activeTab === 'all' || activeTab === 'prescriptive') && (
+          <div className="space-y-4 pt-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <Sliders className="w-4 h-4 text-emerald-700" />
+                <h2 className="text-sm font-bold text-slate-900">
+                  Prescriptive Analytics &amp; Resource Optimization Plan
+                </h2>
+              </div>
+              <span className="text-[11px] font-mono font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                Strategy: {prescriptive?.optimization_strategy || 'Constrained Heuristic Allocation'}
+              </span>
+            </div>
+
+            {/* Prescriptive What-If Simulation KPI Row */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+              <div className="bg-gradient-to-br from-emerald-50/80 to-teal-50/50 rounded-2xl border border-emerald-200/80 p-5 sm:p-6 shadow-sm space-y-1.5">
+                <div className="flex items-center justify-between text-emerald-800">
+                  <span className="text-xs font-bold uppercase tracking-wider">Simulated Risk Mitigation</span>
+                  <Zap className="w-4 h-4 text-emerald-600" />
+                </div>
+                <div className="text-3xl font-black text-slate-900">
+                  {loading ? '--' : `-${prescriptive?.impact_simulation.projected_risk_reduction_pct ?? 0}%`}
+                </div>
+                <p className="text-[11px] text-emerald-700 font-medium">
+                  Expected overflow prevention via dynamic re-routing
+                </p>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-sm space-y-1.5">
+                <div className="flex items-center justify-between text-slate-500">
+                  <span className="text-xs font-bold uppercase tracking-wider">Mitigated Weekly Influx</span>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                </div>
+                <div className="text-3xl font-black text-slate-900">
+                  {loading ? '--' : `${prescriptive?.impact_simulation.mitigated_projected_reports ?? 0}`}
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <span>Down from</span>
+                  <span className="font-bold text-slate-700">{prescriptive?.impact_simulation.baseline_projected_reports ?? 0}</span>
+                  <span>projected cases</span>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-sm space-y-1.5">
+                <div className="flex items-center justify-between text-slate-500">
+                  <span className="text-xs font-bold uppercase tracking-wider">Compressed Clearance</span>
+                  <Clock className="w-4 h-4 text-slate-400" />
+                </div>
+                <div className="text-3xl font-black text-slate-900">
+                  {loading ? '--' : `${prescriptive?.impact_simulation.mitigated_backlog_clearance_days ?? 0}d`}
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <span>Accelerated from</span>
+                  <span className="font-bold text-slate-700">{prescriptive?.impact_simulation.baseline_backlog_clearance_days ?? 0}d</span>
+                  <span>baseline SLA</span>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-sm space-y-1.5">
+                <div className="flex items-center justify-between text-slate-500">
+                  <span className="text-xs font-bold uppercase tracking-wider">Simulated Budget Savings</span>
+                  <Award className="w-4 h-4 text-emerald-700" />
+                </div>
+                <div className="text-3xl font-black text-emerald-800">
+                  {loading ? '--' : `₱${(prescriptive?.impact_simulation.estimated_cost_savings_php ?? 0).toLocaleString()}`}
+                </div>
+                <p className="text-[11px] text-slate-500">Net municipal cost savings from route optimization</p>
+              </div>
+            </div>
+
+            {/* Prescriptive Action Recommendations Grid */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-sm space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center space-x-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                    Prescribed Operational Interventions
+                  </h3>
+                </div>
+                <span className="text-[10px] font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                  {prescriptive?.enacted_kpi_target || 'Target < 48h SLA & Zero Overflow'}
+                </span>
+              </div>
+
+              {!prescriptive?.prescribed_actions || prescriptive.prescribed_actions.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400">No prescriptive actions generated.</div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {prescriptive.prescribed_actions.map((act) => {
+                    const badge = PRESCRIPTIVE_URGENCY_BADGES[act.urgency] || PRESCRIPTIVE_URGENCY_BADGES.MEDIUM;
+                    return (
+                      <div
+                        key={act.action_id}
+                        className="p-4 rounded-xl border border-slate-200/90 bg-slate-50/50 hover:bg-slate-50 transition-all space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center space-x-2">
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-700">
+                              {act.action_id}
+                            </span>
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              {act.target_area_name}
+                            </span>
+                          </div>
+                          <span className={`inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full border ${badge.bg} ${badge.text} ${badge.border}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${badge.dot}`} />
+                            {badge.label}
+                          </span>
+                        </div>
+
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-900">{act.title}</h4>
+                          <p className="text-[11px] text-slate-500 mt-0.5">{act.rationale}</p>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-white border border-slate-200/80 text-xs text-slate-800 space-y-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 block">
+                            Prescribed Directive:
+                          </span>
+                          <p className="text-[11px] leading-relaxed text-slate-700">{act.prescribed_action}</p>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-1 border-t border-slate-200/60">
+                          <div>
+                            <span className="text-slate-400 block text-[10px] font-medium">Resources:</span>
+                            <span className="text-slate-700 font-medium">{act.required_resources}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[10px] font-medium">Expected Impact:</span>
+                            <span className="text-emerald-700 font-semibold">{act.expected_impact}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Optimal Fleet Allocation Table */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                    Optimal Fleet Route Schedule &amp; Resource Distribution
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Constrained vehicle routing heuristics minimizing haul distance and turnaround time
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-[11px] font-mono text-slate-600 bg-slate-100 px-2.5 py-1 rounded">
+                    Personnel: {prescriptive?.resource_allocation.personnel_deployment_count ?? 4} Crew
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-600 bg-slate-100 px-2.5 py-1 rounded">
+                    Est. Budget: ₱{(prescriptive?.resource_allocation.estimated_operational_cost_php ?? 0).toLocaleString()}
+                  </span>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-700 font-bold uppercase tracking-wider text-[11px] border-b border-slate-200/80">
+                    <tr>
+                      <th className="px-5 py-3.5">Assigned Vehicle</th>
+                      <th className="px-5 py-3.5">Target Sector / Purok</th>
+                      <th className="px-5 py-3.5">Collection Window &amp; Frequency</th>
+                      <th className="px-4 py-3.5 text-center">Capacity</th>
+                      <th className="px-4 py-3.5 text-center">Priority</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    {!prescriptive?.resource_allocation.optimal_fleet_distribution || prescriptive.resource_allocation.optimal_fleet_distribution.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-5 py-6 text-center text-slate-400 text-xs">
+                          No fleet routes scheduled.
+                        </td>
+                      </tr>
+                    ) : (
+                      prescriptive.resource_allocation.optimal_fleet_distribution.map((route, i) => (
+                        <tr key={i} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="px-5 py-3.5 font-bold text-slate-900 flex items-center gap-2">
+                            <Truck className="w-4 h-4 text-slate-400" />
+                            {route.vehicle_id}
+                          </td>
+                          <td className="px-5 py-3.5 font-medium text-slate-800">
+                            {route.assigned_purok}
+                          </td>
+                          <td className="px-5 py-3.5 text-slate-600 font-mono text-[11px]">
+                            {route.collection_window}
+                          </td>
+                          <td className="px-4 py-3.5 text-center font-mono text-slate-700">
+                            {route.target_capacity_kg.toLocaleString()} kg
+                          </td>
+                          <td className="px-4 py-3.5 text-center">
+                            <span className={`inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              route.priority_level === 'CRITICAL'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : route.priority_level === 'HIGH'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}>
+                              {route.priority_level}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="p-3 bg-slate-50 border-t border-slate-100 text-[11px] text-slate-500 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <span>
+                  <strong>Patrol Guideline:</strong> {prescriptive?.resource_allocation.patrol_frequency_recommendation}
+                </span>
+                <span className="font-mono text-slate-600">
+                  Target Truck Runs: {prescriptive?.resource_allocation.recommended_truck_runs ?? 1} / week
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Admin AI Decision Support Executive Narrative Briefing */}
         {isAdmin && (
           <div className="bg-white rounded-2xl border border-emerald-200/80 p-5 sm:p-7 shadow-sm space-y-5 print:hidden">
@@ -886,6 +1183,93 @@ export default function AdminAnalyticsPage() {
                   </div>
                 </div>
 
+                {/* Prescriptive Directives & Quantitative Simulation Panel */}
+                {(narrative.prescriptive || prescriptive) && (() => {
+                  const activePrescriptive = narrative.prescriptive || prescriptive;
+                  if (!activePrescriptive) return null;
+                  return (
+                    <div className="p-4 sm:p-5 rounded-xl border border-emerald-200/90 bg-emerald-50/30 space-y-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-emerald-200/60 pb-2.5">
+                        <div className="flex items-center gap-2">
+                          <Sliders className="w-4 h-4 text-emerald-700" />
+                          <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                            Prescriptive Optimization &amp; What-If Simulation
+                          </h4>
+                        </div>
+                        <span className="text-[10px] font-mono font-bold text-emerald-800 bg-emerald-100/80 px-2.5 py-0.5 rounded border border-emerald-200 self-start sm:self-auto">
+                          {activePrescriptive.enacted_kpi_target || 'Target < 48h SLA & Zero Overflow'}
+                        </span>
+                      </div>
+
+                      {/* Simulation Impact Highlights */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center text-xs">
+                        <div className="p-2.5 rounded-xl bg-white border border-emerald-200/80 shadow-neu-xs">
+                          <span className="text-[10px] text-slate-400 block font-medium">Risk Reduction</span>
+                          <span className="font-bold text-emerald-700 text-sm">
+                            -{activePrescriptive.impact_simulation.projected_risk_reduction_pct}%
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-emerald-200/80 shadow-neu-xs">
+                          <span className="text-[10px] text-slate-400 block font-medium">Mitigated Influx</span>
+                          <span className="font-bold text-slate-800 text-sm">
+                            {activePrescriptive.impact_simulation.mitigated_projected_reports} /wk
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-emerald-200/80 shadow-neu-xs">
+                          <span className="text-[10px] text-slate-400 block font-medium">Clearance SLA</span>
+                          <span className="font-bold text-slate-800 text-sm">
+                            {activePrescriptive.impact_simulation.mitigated_backlog_clearance_days} days
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-emerald-200/80 shadow-neu-xs">
+                          <span className="text-[10px] text-slate-400 block font-medium">Estimated Savings</span>
+                          <span className="font-bold text-emerald-800 text-sm">
+                            ₱{activePrescriptive.impact_simulation.estimated_cost_savings_php.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Prescribed Operational Actions Cards */}
+                      <div className="space-y-2 pt-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                          Prioritized Prescriptive Directives ({activePrescriptive.prescribed_actions.length} Interventions)
+                        </span>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {activePrescriptive.prescribed_actions.map((act) => {
+                            const badge = PRESCRIPTIVE_URGENCY_BADGES[act.urgency] || PRESCRIPTIVE_URGENCY_BADGES.MEDIUM;
+                            return (
+                              <div
+                                key={act.action_id}
+                                className="p-3 bg-white rounded-xl border border-slate-200/90 text-xs space-y-1.5 shadow-neu-xs"
+                              >
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                      {act.action_id}
+                                    </span>
+                                    <span className="text-[11px] line-clamp-1">{act.title}</span>
+                                  </div>
+                                  <span className={`inline-flex items-center text-[9px] font-bold px-2 py-0.5 rounded-full border ${badge.bg} ${badge.text} ${badge.border} flex-shrink-0`}>
+                                    <span className={`w-1 h-1 rounded-full mr-1 ${badge.dot}`} />
+                                    {badge.label}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-slate-700 leading-relaxed">
+                                  <strong>Directive: </strong>{act.prescribed_action}
+                                </p>
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-slate-100 gap-1">
+                                  <span><strong>Resources:</strong> {act.required_resources}</span>
+                                  <span className="text-emerald-700 font-semibold">{act.expected_impact}</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <div className="text-[10px] text-slate-500 italic">
                   {narrative.governance_disclaimer}
                 </div>
@@ -988,6 +1372,74 @@ export default function AdminAnalyticsPage() {
               </ul>
             </div>
 
+            {/* Prescriptive Interventions & Fleet Optimization */}
+            {prescriptive && (
+              <div className="mb-6">
+                <h2 className="text-xs font-bold uppercase tracking-wider mb-2 text-black">
+                  V. Prescriptive Interventions &amp; Resource Optimization
+                </h2>
+                <div className="mb-3 p-2 border border-black bg-slate-50 text-[11px] space-y-1">
+                  <p><strong>Heuristic Strategy:</strong> {prescriptive.optimization_strategy}</p>
+                  <p>
+                    <strong>Simulated Impact:</strong> {prescriptive.impact_simulation.projected_risk_reduction_pct}% risk reduction &bull; Mitigated Influx: {prescriptive.impact_simulation.mitigated_projected_reports} reports/week &bull; Estimated Cost Savings: PHP {prescriptive.impact_simulation.estimated_cost_savings_php.toLocaleString()}
+                  </p>
+                </div>
+                <table className="w-full text-xs border border-collapse border-black mb-3">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-black text-left">
+                      <th className="p-2 border-r border-black">Action ID</th>
+                      <th className="p-2 border-r border-black">Intervention Title</th>
+                      <th className="p-2 border-r border-black">Target Sector</th>
+                      <th className="p-2 border-r border-black">Urgency</th>
+                      <th className="p-2">Prescribed Operational Directive</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {prescriptive.prescribed_actions.map((act) => (
+                      <tr key={act.action_id} className="border-b border-black">
+                        <td className="p-2 border-r border-black font-mono font-bold text-center">{act.action_id}</td>
+                        <td className="p-2 border-r border-black font-bold">{act.title}</td>
+                        <td className="p-2 border-r border-black">{act.target_area_name}</td>
+                        <td className="p-2 border-r border-black font-bold text-center">{act.urgency}</td>
+                        <td className="p-2 text-[11px]">{act.prescribed_action}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                {/* Optimal Fleet Allocation Schedule in Memorandum */}
+                {prescriptive.resource_allocation?.optimal_fleet_distribution && (
+                  <div className="mt-3">
+                    <p className="text-[11px] font-bold uppercase tracking-wider mb-1 text-black">
+                      Prescribed Vehicle Fleet Dispatch Schedule
+                    </p>
+                    <table className="w-full text-xs border border-collapse border-black">
+                      <thead>
+                        <tr className="bg-slate-100 border-b border-black text-left">
+                          <th className="p-1.5 border-r border-black">Vehicle</th>
+                          <th className="p-1.5 border-r border-black">Assigned Route</th>
+                          <th className="p-1.5 border-r border-black">Collection Window</th>
+                          <th className="p-1.5 border-r border-black text-center">Capacity</th>
+                          <th className="p-1.5 text-center">Priority</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {prescriptive.resource_allocation.optimal_fleet_distribution.map((route, i) => (
+                          <tr key={i} className="border-b border-black">
+                            <td className="p-1.5 border-r border-black font-bold">{route.vehicle_id}</td>
+                            <td className="p-1.5 border-r border-black">{route.assigned_purok}</td>
+                            <td className="p-1.5 border-r border-black font-mono text-[10px]">{route.collection_window}</td>
+                            <td className="p-1.5 border-r border-black font-mono text-center">{route.target_capacity_kg.toLocaleString()} kg</td>
+                            <td className="p-1.5 font-bold text-center">{route.priority_level}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Sign-off */}
             <div className="mt-12 pt-6 border-t border-slate-400 grid grid-cols-2 gap-8 text-xs">
               <div>
@@ -1077,5 +1529,20 @@ export default function AdminAnalyticsPage() {
         </div>
       </div>
     </ProtectedRoute>
+  );
+}
+
+export default function AdminAnalyticsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
+          <BarChart3 className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
+          Loading analytics intelligence...
+        </div>
+      }
+    >
+      <AdminAnalyticsContent />
+    </Suspense>
   );
 }

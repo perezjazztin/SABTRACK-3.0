@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
+import { Menu, X } from 'lucide-react';
 import {
   Calendar,
   FileText,
@@ -19,18 +19,16 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DashboardFooter } from '@/components/DashboardFooter';
+import {
+  RESIDENT_NAV,
+  ResidentNavMenu,
+  BarangayDeskCard,
+} from '@/components/ResidentNavigation';
 
-// Resident portal navigation items linking to resident features.
-export const RESIDENT_NAV = [
-  { label: 'Dashboard', href: '/resident', icon: LayoutDashboard },
-  { label: 'Collection Schedules', href: '/resident/schedules', icon: Calendar },
-  { label: 'My Reports', href: '/resident/reports', icon: FileText },
-  { label: 'SAB-Points', href: '/resident/points', icon: Award },
-  { label: 'Announcements', href: '/resident/announcements', icon: Bell },
-  { label: 'AwarenessHub', href: '/resident/awareness', icon: BookOpen },
-  { label: 'Profile', href: '/resident/profile', icon: User },
-];
+// Re-export resident portal navigation hierarchy for backwards compatibility and tests
+export { RESIDENT_NAV };
 
+// Layout shell providing hierarchical collapsible sidebar navigation and RBAC route protection
 const HOTLINE_DISPLAY = '(043) 756-1234';
 const HOTLINE_TEL = 'tel:+630437561234';
 
@@ -125,6 +123,11 @@ export default function ResidentLayout({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const currentNav =
+    RESIDENT_NAV.find(
+      (item) =>
+        item.href === pathname ||
+        (item.href !== '/resident' && pathname.startsWith(item.href))
+    ) || RESIDENT_NAV[0];
     RESIDENT_NAV.find((item) => isActivePath(pathname, item.href)) || RESIDENT_NAV[0];
 
   return (
@@ -132,6 +135,8 @@ export default function ResidentLayout({
       requiredRole="RESIDENT"
       moduleName="Resident Portal"
     >
+      <div className="flex flex-col md:flex-row flex-1 min-h-[calc(100vh-4rem)] w-full">
+        {/* Mobile Header Bar with Hamburger Menu (Visible only on mobile screens) */}
       {/* bg here lets the sidebar's rounded top-right corner reveal the page colour behind it */}
       <div className="flex flex-col md:flex-row flex-1 min-h-[calc(100vh-4rem)] w-full bg-[#f4f8f5]">
         {/* Mobile header bar (visible only on small screens) */}
@@ -165,6 +170,26 @@ export default function ResidentLayout({
           </span>
         </div>
 
+        {/* Mobile Drawer (Collapsed by default, opens via hamburger toggle) */}
+        {mobileMenuOpen && (
+          <div className="md:hidden bg-white border-b border-slate-200/70 p-4 space-y-4 shadow-neu-sm animate-fadeIn">
+            <ResidentNavMenu
+              onNavigate={() => setMobileMenuOpen(false)}
+              ariaLabel="Mobile Resident Portal Navigation"
+            />
+            {/* Mobile Civic Assistance Card */}
+            <BarangayDeskCard />
+          </div>
+        )}
+
+        {/* Full-Height Sticky Neumorphic Sidebar for Desktop (Hidden on mobile) */}
+        <aside className="hidden md:flex md:w-64 lg:w-72 flex-shrink-0 bg-white border-r border-slate-200/70 md:sticky md:top-16 md:h-[calc(100vh-4rem)] flex-col justify-between overflow-y-auto p-4 lg:p-5 shadow-neu-xs">
+          <div className="space-y-4">
+            <ResidentNavMenu ariaLabel="Resident Portal Navigation" />
+          </div>
+
+          {/* Neumorphic Civic Assistance Card with SABTRACK Visual Identity */}
+          <BarangayDeskCard />
         {/* Mobile drawer, same green look as the desktop sidebar */}
         {mobileMenuOpen && (
           <div

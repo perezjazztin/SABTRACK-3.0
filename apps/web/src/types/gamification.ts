@@ -1,7 +1,15 @@
 // Gamification civic reward status types and ledger transaction contracts.
 export type ClaimStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 export type RedemptionStatus = 'PENDING' | 'APPROVED' | 'FULFILLED' | 'CANCELLED';
-export type ClaimActivityType = 'SEGREGATION' | 'COMMUNITY_CLEANUP' | 'OTHER';
+export type ClaimActivityType =
+  | 'SEGREGATION'
+  | 'COMMUNITY_CLEANUP'
+  | 'TREE_PLANTING'
+  | 'RECYCLING_DRIVE'
+  | 'COMPOSTING_WORKSHOP'
+  | 'ECO_BRICK_DROPOFF'
+  | 'EWASTE_COLLECTION'
+  | 'OTHER';
 export type CivicTaskStatus = 'AVAILABLE' | 'IN_PROGRESS' | 'COMPLETED' | 'UNAVAILABLE';
 export type CivicTaskActionType = 'SUBMIT_REPORT' | 'CLAIM_SEGREGATION' | 'AUTO_AWARD' | 'MILESTONE';
 

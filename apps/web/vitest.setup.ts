@@ -45,4 +45,18 @@ vi.mock('next/font/google', () => ({
   Plus_Jakarta_Sans: mockFont('plus-jakarta-sans'),
 }));
 
+// Safe mock for next/navigation across tests
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+    replace: vi.fn(),
+    prefetch: vi.fn(),
+    back: vi.fn(),
+    forward: vi.fn(),
+    refresh: vi.fn(),
+  }),
+  usePathname: () => '/',
+  useSearchParams: () => new URLSearchParams(),
+}));
+
 

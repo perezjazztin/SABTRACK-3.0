@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Raleway } from 'next/font/google';
 import {
   AlertCircle,
   Camera,
@@ -28,7 +27,7 @@ import { SupportedIdType, ExtractedIdData } from '@/types/verification';
 import FaceCaptureModal from '@/components/verification/FaceCaptureModal';
 import IdCaptureModal from '@/components/verification/IdCaptureModal';
 
-const raleway = Raleway({ subsets: ['latin'], weight: ['400', '500', '600', '700', '800'] });
+const raleway = { className: 'font-sans' };
 
 // Geographic purok options within Barangay Sabang available for resident profile assignment.
 const PUROK_OPTIONS = [

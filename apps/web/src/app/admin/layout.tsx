@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/lib/auth-context';
+import { Menu, X } from 'lucide-react';
 import {
   LayoutDashboard,
   FileCheck2,
@@ -20,55 +20,10 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DashboardFooter } from '@/components/DashboardFooter';
+import { ADMIN_NAV, AdminNavMenu } from '@/components/AdminNavigation';
 
-// Navigation link items for the barangay staff and administrator sidebar menu.
-export const ADMIN_NAV = [
-  {
-    label: 'Overview',
-    href: '/admin',
-    icon: LayoutDashboard,
-    minRole: 'BARANGAY_STAFF',
-  },
-  {
-    label: 'Report Management',
-    href: '/admin/reports',
-    icon: FileCheck2,
-    minRole: 'BARANGAY_STAFF',
-  },
-  {
-    label: 'Collection Schedules',
-    href: '/admin/schedules',
-    icon: CalendarDays,
-    minRole: 'BARANGAY_STAFF',
-    viewOnlyForStaff: true,
-  },
-  {
-    label: 'Community Participation',
-    href: '/admin/participation',
-    icon: Award,
-    minRole: 'BARANGAY_STAFF',
-  },
-  {
-    label: 'Analytics & Insights',
-    href: '/admin/analytics',
-    icon: BarChart3,
-    minRole: 'BARANGAY_STAFF',
-    viewOnlyForStaff: true,
-  },
-  {
-    label: 'Announcements',
-    href: '/admin/announcements',
-    icon: Megaphone,
-    minRole: 'BARANGAY_STAFF',
-  },
-  {
-    label: 'User Management',
-    href: '/admin/users',
-    icon: Users,
-    minRole: 'BARANGAY_STAFF',
-    viewOnlyForStaff: true,
-  },
-];
+export { ADMIN_NAV } from '@/components/AdminNavigation';
+export type { AdminNavItem, AdminSubNavItem } from '@/components/AdminNavigation';
 
 const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-300 focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-900';
@@ -181,6 +136,13 @@ export default function AdminLayout({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const currentNav =
+    ADMIN_NAV.find((item) => {
+      if (item.staffOnly && user?.role === 'BARANGAY_ADMIN') return false;
+      if (item.minRole === 'BARANGAY_ADMIN' && user?.role !== 'BARANGAY_ADMIN') return false;
+      if (item.href === pathname) return true;
+      if (item.href !== '/admin' && pathname?.startsWith(item.href)) return true;
+      return false;
+    }) || ADMIN_NAV[0];
     ADMIN_NAV.find((item) => isActivePath(pathname, item.href)) || ADMIN_NAV[0];
 
   return (
@@ -220,6 +182,15 @@ export default function AdminLayout({
 
         {/* Mobile drawer, same green look as the desktop sidebar */}
         {mobileMenuOpen && (
+          <div className="md:hidden bg-white border-b border-slate-200/70 p-4 space-y-3 shadow-neu-sm animate-fadeIn">
+            <AdminNavMenu onNavigate={() => setMobileMenuOpen(false)} />
+          </div>
+        )}
+
+        {/* Full-Height Sticky Sidebar Flush to Left for Desktop (Hidden on mobile) */}
+        <aside className="hidden md:flex md:w-64 lg:w-72 flex-shrink-0 bg-white border-r border-slate-200/70 md:sticky md:top-16 md:h-[calc(100vh-4rem)] flex-col justify-between overflow-y-auto p-4 lg:p-5 shadow-neu-xs">
+          <div className="space-y-4">
+            <AdminNavMenu />
           <div
             id="mobile-admin-menu"
             className="md:hidden relative overflow-hidden rounded-b-3xl bg-gradient-to-b from-[#065f46] via-[#064e3b] to-[#043327] p-4 space-y-4 text-white shadow-xl shadow-emerald-950/20 animate-fadeIn"

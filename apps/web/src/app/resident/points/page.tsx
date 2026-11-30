@@ -1,8 +1,9 @@
 'use client';
 
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Bricolage_Grotesque } from 'next/font/google';
 import {
   Award, Sparkles, CheckCircle2, Clock, XCircle, Plus, RefreshCw, FileText, X, Camera, Layers,
@@ -137,6 +138,17 @@ function SectionTitle({ icon: Icon, title, right, tint = 'bg-emerald-100 text-em
 
 /* ─── page ─── */
 
+// Resident rewards portal managing SAB-Points, civic task claims, voucher redemption, and leaderboard rankings.
+function ResidentPointsContent() {
+  let router: any;
+  let searchParams: any;
+  try {
+    router = useRouter();
+    searchParams = useSearchParams();
+  } catch {
+    // Graceful fallback for isolated test environments
+  }
+
 export default function ResidentPointsPage() {
   const [summary, setSummary] = useState<ResidentPointsSummary | null>(null);
   const [initiatives, setInitiatives] = useState<InitiativeItem[]>([]);
@@ -150,6 +162,31 @@ export default function ResidentPointsPage() {
   const [failedCount, setFailedCount] = useState(0);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  // Synchronize state with URL search param
+  const queryTab = searchParams?.get('tab');
+  useEffect(() => {
+    if (queryTab) {
+      const lower = queryTab.toLowerCase();
+      if (lower === 'tasks' || lower === 'quests') {
+        setActiveTab('tasks');
+      } else if (lower === 'redeem' || lower === 'rewards') {
+        setActiveTab('redeem');
+      } else if (lower === 'history' || lower === 'claims' || lower === 'vouchers') {
+        setActiveTab('history');
+      } else if (lower === 'leaderboard') {
+        setActiveTab('leaderboard');
+      }
+    }
+  }, [queryTab]);
+
+  const handleTabChange = (key: Tab) => {
+    setActiveTab(key);
+    if (router && typeof router.replace === 'function') {
+      router.replace(`/resident/points?tab=${key}`, { scroll: false });
+    }
+  };
+
+  // Claim modal
   const [showClaimModal, setShowClaimModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const emptyForm: ClaimCreatePayload = {
@@ -459,6 +496,22 @@ export default function ResidentPointsPage() {
         </div>
       </section>
 
+      {/* ── Tab Bar ── */}
+      <div className="neu-card p-2 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-center gap-2 overflow-x-auto text-xs">
+        {TABS.map(({ key, label, icon: TabIcon }) => (
+          <button
+            key={key}
+            onClick={() => handleTabChange(key)}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all whitespace-nowrap ${
+              activeTab === key
+                ? 'bg-civic-forest text-white shadow-neu-green'
+                : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/70'
+            }`}
+          >
+            <TabIcon className="w-4 h-4" />
+            {label}
+          </button>
+        ))}
       {/* ===== TABS ===== */}
       <div className={`${CARD} flex items-center gap-1.5 overflow-x-auto p-1.5`}>
         {TABS.map(({ key, label, icon: I, count }) => {
@@ -892,6 +945,11 @@ export default function ResidentPointsPage() {
               <p className="mt-1 font-mono text-2xl font-black tracking-widest text-emerald-900">{redeemResult.claim_code}</p>
               <p className="mt-2 text-xs font-semibold text-emerald-700">{redeemResult.reward_name}</p>
             </div>
+            <button
+              onClick={() => { setRedeemResult(null); setRedeemTarget(null); handleTabChange('history'); }}
+              className="w-full py-3 text-sm font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-2xl transition-all"
+            >
+              Done — View My Vouchers
             <button onClick={() => { setRedeemResult(null); setRedeemTarget(null); setActiveTab('history'); }} className="relative w-full rounded-full bg-[#0b5d3f] py-3 text-sm font-bold text-white hover:bg-[#0a6b48]">
               Done — view my vouchers
             </button>
@@ -900,4 +958,20 @@ export default function ResidentPointsPage() {
       )}
     </div>
   );
+}
+
+export default function ResidentPointsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
+          <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
+          Loading SAB-Points...
+        </div>
+      }
+    >
+      <ResidentPointsContent />
+    </Suspense>
+  );
+}
 }

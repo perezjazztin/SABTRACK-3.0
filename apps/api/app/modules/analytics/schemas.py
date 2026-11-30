@@ -102,6 +102,61 @@ class PredictiveAnalytics(BaseModel):
 
 
 # -------------------------------------------------------------
+# Prescriptive Analytics Schema Elements (Optimization & Interventions)
+# -------------------------------------------------------------
+# Recommended waste collection vehicle dispatch route.
+class FleetAllocationRoute(BaseModel):
+    vehicle_id: str
+    assigned_purok: str
+    collection_window: str
+    target_capacity_kg: int
+    priority_level: str  # 'CRITICAL' | 'HIGH' | 'ROUTINE'
+
+
+# Prescriptive operational intervention recommending specific municipal actions.
+class PrescriptiveActionItem(BaseModel):
+    action_id: str
+    title: str
+    category: str  # 'ROUTING_AND_DISPATCH' | 'CIVIC_INCENTIVES' | 'ENFORCEMENT_AND_MONITORING' | 'INFRASTRUCTURE'
+    target_area_id: Optional[int] = None
+    target_area_name: str
+    urgency: str  # 'IMMEDIATE' | 'HIGH' | 'MEDIUM'
+    rationale: str
+    prescribed_action: str
+    required_resources: str
+    expected_impact: str
+    impact_score: float  # Estimated percentage reduction in risk or resolution time
+
+
+# Resource allocation optimization plan across personnel, vehicles, and budget.
+class ResourceOptimizationPlan(BaseModel):
+    recommended_truck_runs: int
+    optimal_fleet_distribution: List[FleetAllocationRoute]
+    personnel_deployment_count: int
+    patrol_frequency_recommendation: str
+    estimated_operational_cost_php: float
+
+
+# Quantitative simulation modeling expected outcomes if prescriptions are enacted.
+class InterventionSimulation(BaseModel):
+    baseline_projected_reports: float
+    mitigated_projected_reports: float
+    projected_risk_reduction_pct: float
+    baseline_backlog_clearance_days: float
+    mitigated_backlog_clearance_days: float
+    estimated_cost_savings_php: float
+
+
+# Top-level prescriptive analytics schema delivering resource optimizations and impact simulations.
+class PrescriptiveAnalytics(BaseModel):
+    optimization_strategy: str = "Constrained Heuristic Resource Allocation & Risk Minimization"
+    prescribed_actions: List[PrescriptiveActionItem]
+    resource_allocation: ResourceOptimizationPlan
+    impact_simulation: InterventionSimulation
+    enacted_kpi_target: str = "Target < 48h Resolution SLA & Zero Purok Overflow"
+
+
+# -------------------------------------------------------------
 # Top-Level Business Analytics Response
 # -------------------------------------------------------------
 # Combined analytics payload delivered to administrative dashboard.
@@ -116,10 +171,11 @@ class AnalyticsOverviewResponse(BaseModel):
     resolution_performance: ResolutionMetrics
     community_engagement: EngagementMetrics
     decision_insights: List[DecisionSupportInsight]
-    procedure_step: str = "Step 6: Visual Indicators & Decision Support"
+    procedure_step: str = "Step 6: Prescriptive Optimization & Decision Support"
     generated_at: datetime
     descriptive: DescriptiveAnalytics
     predictive: PredictiveAnalytics
+    prescriptive: PrescriptiveAnalytics
 
 
 # -------------------------------------------------------------
@@ -135,3 +191,4 @@ class NarrativeSummaryResponse(BaseModel):
     generated_at: datetime
     governance_disclaimer: str
     metrics_snapshot: dict
+    prescriptive: Optional[PrescriptiveAnalytics] = None

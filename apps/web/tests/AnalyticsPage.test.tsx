@@ -106,6 +106,68 @@ const mockAnalyticsData: AnalyticsOverviewResponse = {
     ],
     model_methodology: 'Linear Trend Regression with 7-Day Moving Window & Bayesian Prior',
   },
+  prescriptive: {
+    optimization_strategy: 'Constrained Heuristic Resource Allocation & Risk Minimization',
+    prescribed_actions: [
+      {
+        action_id: 'ACT-01',
+        title: 'Dynamic Fleet Route Reallocation: Purok 1 Centro',
+        category: 'ROUTING_AND_DISPATCH',
+        target_area_id: 1,
+        target_area_name: 'Purok 1 Centro',
+        urgency: 'IMMEDIATE',
+        rationale: 'Purok 1 Centro exhibits 78.5% waste overflow probability with 16.2 predicted incidents.',
+        prescribed_action: 'Re-route primary compactor truck to prioritize morning collection in Purok 1 Centro (Mon/Wed/Fri, 06:00-09:00 AM).',
+        required_resources: '1 4-Ton Compactor Truck, 2 Sanitation Personnel, 35L Diesel Allocation',
+        expected_impact: 'Reduces Purok 1 Centro overflow probability to < 18.0%.',
+        impact_score: 47.1,
+      },
+      {
+        action_id: 'ACT-02',
+        title: 'Targeted Civic Incentive Boost for Uncollected Garbage',
+        category: 'CIVIC_INCENTIVES',
+        target_area_id: 1,
+        target_area_name: 'Purok 1 Centro',
+        urgency: 'HIGH',
+        rationale: 'Uncollected Garbage represents the largest volume of community reports.',
+        prescribed_action: 'Activate a 1.5x SAB-Points multiplier for verified segregation claims in Purok 1 Centro for 14 days.',
+        required_resources: 'Barangay Information Officer, 500 SAB-Points Incentive Ledger Reserve',
+        expected_impact: '+35% increase in verified household segregation claims.',
+        impact_score: 35.0,
+      },
+    ],
+    resource_allocation: {
+      recommended_truck_runs: 6,
+      optimal_fleet_distribution: [
+        {
+          vehicle_id: 'TRUCK-01 (4-Ton Compactor)',
+          assigned_purok: 'Purok 1 Centro',
+          collection_window: '06:00 AM - 09:30 AM (Mon/Wed/Fri)',
+          target_capacity_kg: 4000,
+          priority_level: 'CRITICAL',
+        },
+        {
+          vehicle_id: 'TRUCK-02 (2-Ton Mini-Dump)',
+          assigned_purok: 'Purok 2 to Purok 7 (Peripheral Secondary Routes)',
+          collection_window: '08:30 AM - 12:00 PM (Tue/Thu/Sat)',
+          target_capacity_kg: 2000,
+          priority_level: 'HIGH',
+        },
+      ],
+      personnel_deployment_count: 14,
+      patrol_frequency_recommendation: 'Twice Daily (Dawn/Dusk) in Critical Sectors; Routine Daily for Secondary Routes',
+      estimated_operational_cost_php: 11120.0,
+    },
+    impact_simulation: {
+      baseline_projected_reports: 28.5,
+      mitigated_projected_reports: 16.8,
+      projected_risk_reduction_pct: 41.1,
+      baseline_backlog_clearance_days: 2.1,
+      mitigated_backlog_clearance_days: 0.8,
+      estimated_cost_savings_php: 10530.0,
+    },
+    enacted_kpi_target: 'Target < 48h Resolution SLA & Zero Purok Overflow',
+  },
 };
 
 describe('AdminAnalyticsPage Component', () => {
@@ -172,9 +234,9 @@ describe('AdminAnalyticsPage Component', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Predictive Analytics & Operational Forecasts/i)).toBeInTheDocument();
-      expect(screen.getByText('28.5')).toBeInTheDocument(); // Projected weekly
+      expect(screen.getAllByText('28.5').length).toBeGreaterThanOrEqual(1); // Projected weekly
       expect(screen.getAllByText('6').length).toBeGreaterThanOrEqual(2); // Open reports and truck runs
-      expect(screen.getByText('2.1d')).toBeInTheDocument(); // Clearance ETA
+      expect(screen.getAllByText('2.1d').length).toBeGreaterThanOrEqual(1); // Clearance ETA
       expect(screen.getByText(/High Overflow Risk/i)).toBeInTheDocument();
       expect(screen.getByText('78.5%')).toBeInTheDocument();
       expect(screen.getByText(/Pre-deploy secondary waste collection vehicle/i)).toBeInTheDocument();
@@ -294,5 +356,29 @@ describe('AdminAnalyticsPage Component', () => {
 
     fireEvent.click(printBtn);
     expect(spyPrint).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders prescriptive analytics results, actions, and simulation metrics', async () => {
+    vi.spyOn(apiClient, 'getAnalyticsOverview').mockResolvedValue(mockAnalyticsData);
+
+    render(<AdminAnalyticsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Prescriptive Analytics & Resource Optimization Plan/i)).toBeInTheDocument();
+      expect(screen.getByText('-41.1%')).toBeInTheDocument(); // Simulated Risk Mitigation
+      expect(screen.getByText('16.8')).toBeInTheDocument(); // Mitigated Weekly Influx
+      expect(screen.getByText('0.8d')).toBeInTheDocument(); // Compressed Clearance
+      expect(screen.getByText(/₱10,530/i)).toBeInTheDocument(); // Budget Savings
+      expect(screen.getByText(/Dynamic Fleet Route Reallocation: Purok 1 Centro/i)).toBeInTheDocument();
+      expect(screen.getByText(/Immediate Directive/i)).toBeInTheDocument();
+      expect(screen.getByText('TRUCK-01 (4-Ton Compactor)')).toBeInTheDocument();
+    });
+
+    // Test switching to Prescriptive tab
+    const prescriptiveTabBtn = screen.getByRole('button', { name: /Prescriptive \(Action Plan\)/i });
+    expect(prescriptiveTabBtn).toBeInTheDocument();
+    fireEvent.click(prescriptiveTabBtn);
+
+    expect(screen.getByText(/Prescriptive Analytics & Resource Optimization Plan/i)).toBeInTheDocument();
   });
 });

@@ -721,6 +721,13 @@ export default function ResidentDashboard() {
               <p className="mt-0.5 text-sm text-emerald-50/75">Short video guides on segregation, RA 9003, and home composting.</p>
             </div>
           </div>
+          <Link
+            href="/resident/awareness"
+            className={`inline-flex flex-shrink-0 items-center justify-center gap-2 rounded-full ${LIME} px-5 py-3 text-sm font-bold text-emerald-950 shadow-lg shadow-lime-400/20 transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white`}
+          >
+            <Video className="h-4 w-4" />
+            Open Awareness Hub
+            <ArrowRight className="h-4 w-4" />
           <Link href="/resident/awareness" className={`inline-flex flex-shrink-0 items-center justify-center gap-2 rounded-full ${LIME} px-5 py-2.5 text-sm font-bold text-emerald-950 transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white`}>
             <Video className="h-4 w-4" /> Open AwarenessHub <ArrowRight className="h-4 w-4" />
           </Link>

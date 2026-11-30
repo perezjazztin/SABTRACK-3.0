@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/lib/auth-context';
 import {
@@ -54,7 +55,16 @@ const ROLE_BADGES: Record<
 };
 
 // Administrative user management interface for account provisioning, role assignment, and access revocation.
-export default function AdminUsersPage() {
+function AdminUsersContent() {
+  let router: any;
+  let searchParams: any;
+  try {
+    router = useRouter();
+    searchParams = useSearchParams();
+  } catch {
+    // Isolated test environment fallback
+  }
+
   const { user: currentUser } = useAuth();
   const isAdmin = currentUser?.role === 'BARANGAY_ADMIN';
   const [users, setUsers] = useState<AdminUserItem[]>([]);
@@ -63,6 +73,25 @@ export default function AdminUsersPage() {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+
+  // Synchronize role filter with URL search param
+  const queryRole = searchParams?.get('role');
+  useEffect(() => {
+    if (queryRole) {
+      const upper = queryRole.toUpperCase();
+      if (['ALL', 'RESIDENT', 'BARANGAY_STAFF', 'BARANGAY_ADMIN'].includes(upper)) {
+        setRoleFilter(upper);
+      }
+    }
+  }, [queryRole]);
+
+  const handleRoleFilterChange = (role: string) => {
+    setRoleFilter(role);
+    if (router && typeof router.replace === 'function') {
+      const url = role === 'ALL' ? '/admin/users' : `/admin/users?role=${role}`;
+      router.replace(url, { scroll: false });
+    }
+  };
 
   // Modal State
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -188,7 +217,7 @@ export default function AdminUsersPage() {
             <p className="text-xs sm:text-sm text-slate-500 font-medium">
               {isAdmin
                 ? 'Least-Privilege Role Provisioning • Deactivation Controls • Barangay Sabang'
-                : 'Barangay Sabang Personnel & Resident Directory (View-Only Access)'}
+                : 'Barangay Sabang Personnel & Resident Directory • Governance Overview'}
             </p>
           </div>
 
@@ -212,24 +241,6 @@ export default function AdminUsersPage() {
             </button>
           </div>
         </div>
-
-        {/* Staff View-Only Access Banner */}
-        {!isAdmin && (
-          <div className="flex items-center gap-3 p-4 bg-blue-50/80 border border-blue-200/80 rounded-2xl text-blue-900 text-xs shadow-neu-xs">
-            <div className="p-2 bg-blue-100 text-blue-700 rounded-xl flex-shrink-0">
-              <Eye className="w-4 h-4" />
-            </div>
-            <div className="flex-1">
-              <p className="font-bold">Staff View-Only Access Mode</p>
-              <p className="text-blue-700/90 text-[11px] mt-0.5">
-                You are viewing the registered user directory in read-only mode. Provisioning new accounts, changing user roles, and toggling active/deactivation status requires Barangay Administrator authorization.
-              </p>
-            </div>
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10px] font-mono font-semibold border border-blue-200">
-              Read-Only
-            </span>
-          </div>
-        )}
 
         {/* Summary Metric Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
@@ -266,166 +277,177 @@ export default function AdminUsersPage() {
           </div>
         </div>
 
-        {/* Filter and Search Bar */}
-        <div className="neu-card rounded-3xl border border-slate-200/70 p-5 shadow-neu-raised flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Search by full name or email..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="neu-input w-full pl-10 pr-4 py-2.5 text-xs rounded-xl focus:outline-none focus:ring-2 focus:ring-civic-forest"
-            />
-          </div>
+        {isAdmin ? (
+          <>
+            {/* Filter and Search Bar */}
+            <div className="neu-card rounded-3xl border border-slate-200/70 p-5 shadow-neu-raised flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search by full name or email..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="neu-input w-full pl-10 pr-4 py-2.5 text-xs rounded-xl focus:outline-none focus:ring-2 focus:ring-civic-forest"
+                />
+              </div>
 
-          <div className="flex items-center flex-wrap gap-2 text-xs">
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className="neu-select px-3.5 py-2.5 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-civic-forest"
-            >
-              <option value="ALL">All Roles</option>
-              <option value="RESIDENT">Residents</option>
-              <option value="BARANGAY_STAFF">Barangay Staff</option>
-              <option value="BARANGAY_ADMIN">Barangay Admin</option>
-            </select>
+              <div className="flex items-center flex-wrap gap-2 text-xs">
+                <select
+                  value={roleFilter}
+                  onChange={(e) => handleRoleFilterChange(e.target.value)}
+                  className="neu-select px-3.5 py-2.5 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-civic-forest"
+                >
+                  <option value="ALL">All Roles</option>
+                  <option value="RESIDENT">Residents</option>
+                  <option value="BARANGAY_STAFF">Barangay Staff</option>
+                  <option value="BARANGAY_ADMIN">Barangay Admin</option>
+                </select>
 
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="neu-select px-3.5 py-2.5 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-civic-forest"
-            >
-              <option value="ALL">All Statuses</option>
-              <option value="ACTIVE">Active Only</option>
-              <option value="DEACTIVATED">Deactivated Only</option>
-            </select>
-          </div>
-        </div>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="neu-select px-3.5 py-2.5 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-civic-forest"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="ACTIVE">Active Only</option>
+                  <option value="DEACTIVATED">Deactivated Only</option>
+                </select>
+              </div>
+            </div>
 
-        {error && (
-          <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center justify-between">
-            <span>{error}</span>
-            <button onClick={loadUsers} className="font-bold underline hover:no-underline">
-              Retry
-            </button>
-          </div>
-        )}
+            {error && (
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center justify-between">
+                <span>{error}</span>
+                <button onClick={loadUsers} className="font-bold underline hover:no-underline">
+                  Retry
+                </button>
+              </div>
+            )}
 
-        {/* User Roster Table */}
-        <div className="neu-card rounded-3xl border border-white/80 shadow-neu-raised overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#e4ecf3] border-b border-white/80 text-slate-800 font-black uppercase tracking-wider text-[11px] shadow-neu-xs">
-                <tr>
-                  <th className="py-4 px-5">User</th>
-                  <th className="py-4 px-5">Role Assignment</th>
-                  <th className="py-4 px-5">Account Status</th>
-                  <th className="py-4 px-5">Created Date</th>
-                  <th className="py-4 px-5 text-right">Access Controls</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/60 bg-white">
-                {loading ? (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center text-slate-400">
-                      Loading user personnel directory...
-                    </td>
-                  </tr>
-                ) : users.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center text-slate-400">
-                      No accounts found matching search criteria.
-                    </td>
-                  </tr>
-                ) : (
-                  users.map((u) => {
-                    const roleBadge = ROLE_BADGES[u.role] || ROLE_BADGES.RESIDENT;
-                    const isSelf = u.id === currentUser?.id;
-
-                    return (
-                      <tr key={u.id} className="hover:bg-slate-50/70 transition-colors">
-                        <td className="py-3.5 px-4">
-                          <div className="space-y-0.5">
-                            <div className="flex items-center space-x-1.5">
-                              <span className="font-bold text-slate-800">{u.full_name}</span>
-                              {isSelf && (
-                                <span className="text-[9px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-mono">
-                                  You
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-400 flex items-center space-x-1">
-                              <Mail className="w-3 h-3 text-slate-300" />
-                              <span>{u.email}</span>
-                            </p>
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          {isAdmin ? (
-                            <select
-                              value={u.role}
-                              disabled={isSelf}
-                              onChange={(e) => handleRoleChange(u, e.target.value as UserRole)}
-                              className={`text-[11px] font-bold px-2 py-1 rounded-lg border ${roleBadge.bg} ${roleBadge.text} ${roleBadge.border} focus:outline-none disabled:opacity-80`}
-                            >
-                              <option value="RESIDENT">Resident</option>
-                              <option value="BARANGAY_STAFF">Barangay Staff</option>
-                              <option value="BARANGAY_ADMIN">Barangay Admin</option>
-                            </select>
-                          ) : (
-                            <span className={`inline-block text-[11px] font-bold px-2 py-1 rounded-lg border ${roleBadge.bg} ${roleBadge.text} ${roleBadge.border}`}>
-                              {roleBadge.label}
-                            </span>
-                          )}
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          {u.is_active ? (
-                            <span className="inline-flex items-center text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5" />
-                              Active
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center text-[10px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
-                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 mr-1.5" />
-                              Deactivated
-                            </span>
-                          )}
-                        </td>
-
-                        <td className="py-3.5 px-4 text-slate-500 text-[11px]">
-                          {new Date(u.created_at).toLocaleDateString()}
-                        </td>
-
-                        <td className="py-3.5 px-4 text-right">
-                          {isAdmin ? (
-                            <button
-                              onClick={() => handleToggleStatus(u)}
-                              disabled={isSelf && u.is_active}
-                              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors border ${
-                                u.is_active
-                                  ? 'border-rose-200 text-rose-700 bg-rose-50/50 hover:bg-rose-100 disabled:opacity-30 disabled:cursor-not-allowed'
-                                  : 'border-emerald-200 text-emerald-700 bg-emerald-50/50 hover:bg-emerald-100'
-                              }`}
-                            >
-                              {u.is_active ? 'Deactivate' : 'Reactivate'}
-                            </button>
-                          ) : (
-                            <span className="inline-flex items-center text-[10px] text-slate-400 bg-slate-100 px-2 py-0.5 rounded font-mono border border-slate-200">
-                              View Only
-                            </span>
-                          )}
+            {/* User Roster Table */}
+            <div className="neu-card rounded-3xl border border-white/80 shadow-neu-raised overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#e4ecf3] border-b border-white/80 text-slate-800 font-black uppercase tracking-wider text-[11px] shadow-neu-xs">
+                    <tr>
+                      <th className="py-4 px-5">User</th>
+                      <th className="py-4 px-5">Role Assignment</th>
+                      <th className="py-4 px-5">Account Status</th>
+                      <th className="py-4 px-5">Created Date</th>
+                      <th className="py-4 px-5 text-right">Access Controls</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/60 bg-white">
+                    {loading ? (
+                      <tr>
+                        <td colSpan={5} className="py-12 text-center text-slate-400">
+                          Loading user personnel directory...
                         </td>
                       </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                    ) : users.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-12 text-center text-slate-400">
+                          No accounts found matching search criteria.
+                        </td>
+                      </tr>
+                    ) : (
+                      users.map((u) => {
+                        const roleBadge = ROLE_BADGES[u.role] || ROLE_BADGES.RESIDENT;
+                        const isSelf = u.id === currentUser?.id;
+
+                        return (
+                          <tr key={u.id} className="hover:bg-slate-50/70 transition-colors">
+                            <td className="py-3.5 px-4">
+                              <div className="space-y-0.5">
+                                <div className="flex items-center space-x-1.5">
+                                  <span className="font-bold text-slate-800">{u.full_name}</span>
+                                  {isSelf && (
+                                    <span className="text-[9px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-mono">
+                                      You
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-400 flex items-center space-x-1">
+                                  <Mail className="w-3 h-3 text-slate-300" />
+                                  <span>{u.email}</span>
+                                </p>
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-4">
+                              <select
+                                value={u.role}
+                                disabled={isSelf}
+                                onChange={(e) => handleRoleChange(u, e.target.value as UserRole)}
+                                className={`text-[11px] font-bold px-2 py-1 rounded-lg border ${roleBadge.bg} ${roleBadge.text} ${roleBadge.border} focus:outline-none disabled:opacity-80`}
+                              >
+                                <option value="RESIDENT">Resident</option>
+                                <option value="BARANGAY_STAFF">Barangay Staff</option>
+                                <option value="BARANGAY_ADMIN">Barangay Admin</option>
+                              </select>
+                            </td>
+
+                            <td className="py-3.5 px-4">
+                              {u.is_active ? (
+                                <span className="inline-flex items-center text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5" />
+                                  Active
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center text-[10px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 mr-1.5" />
+                                  Deactivated
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-3.5 px-4 text-slate-500 text-[11px]">
+                              {new Date(u.created_at).toLocaleDateString()}
+                            </td>
+
+                            <td className="py-3.5 px-4 text-right">
+                              <button
+                                onClick={() => handleToggleStatus(u)}
+                                disabled={isSelf && u.is_active}
+                                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors border ${
+                                  u.is_active
+                                    ? 'border-rose-200 text-rose-700 bg-rose-50/50 hover:bg-rose-100 disabled:opacity-30 disabled:cursor-not-allowed'
+                                    : 'border-emerald-200 text-emerald-700 bg-emerald-50/50 hover:bg-emerald-100'
+                                }`}
+                              >
+                                {u.is_active ? 'Deactivate' : 'Reactivate'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        ) : (
+          /* Staff View: Clean restricted roster notice compliant with data governance */
+          <div className="neu-card rounded-3xl border border-slate-200/70 p-8 sm:p-12 shadow-neu-raised text-center space-y-5">
+            <div className="w-16 h-16 mx-auto rounded-3xl bg-slate-100/90 border border-slate-200 flex items-center justify-center text-slate-600 shadow-neu-inner">
+              <Lock className="w-7 h-7 text-slate-500" />
+            </div>
+            <div className="max-w-md mx-auto space-y-2">
+              <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
+                User Roster &amp; Access Controls Restricted
+              </h3>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                The detailed user directory table, role assignments, and account deactivation controls are restricted to Barangay Administrators in accordance with local governance protocols.
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-mono font-medium border border-slate-200 shadow-neu-xs">
+              <Shield className="w-4 h-4 text-slate-500" />
+              <span>Administrative Role Level Required: BARANGAY_ADMIN</span>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Account Provisioning Modal */}
         {isAdmin && isCreateOpen && (
@@ -527,5 +549,20 @@ export default function AdminUsersPage() {
         )}
       </div>
     </ProtectedRoute>
+  );
+}
+
+export default function AdminUsersPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
+          <Users className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
+          Loading user directory...
+        </div>
+      }
+    >
+      <AdminUsersContent />
+    </Suspense>
   );
 }

@@ -2,8 +2,9 @@
 
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Bricolage_Grotesque } from 'next/font/google';
 import {
   Bell,
@@ -88,15 +89,46 @@ const fmtDate = (iso: string, withYear = true) =>
   });
 
 // Public community bulletin board for residents to view official barangay waste advisories.
-export default function ResidentAnnouncementsPage() {
+function ResidentAnnouncementsContent() {
+  let router: ReturnType<typeof useRouter> | null = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    router = useRouter();
+  } catch {
+    router = null;
+  }
+  let searchParams: URLSearchParams | null = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    searchParams = useSearchParams();
+  } catch {
+    searchParams = null;
+  }
+
   const { user } = useAuth();
   const canManage = user?.role === 'BARANGAY_STAFF' || user?.role === 'BARANGAY_ADMIN';
 
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [selectedCategory, setSelectedCategory] = useState<string>(() => searchParams?.get('category') || 'ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Synchronize state with URL search param
+  const queryCat = searchParams?.get('category');
+  useEffect(() => {
+    if (queryCat) {
+      setSelectedCategory(queryCat);
+    }
+  }, [queryCat]);
+
+  const handleCategoryChange = (key: string) => {
+    setSelectedCategory(key);
+    if (router && typeof router.replace === 'function') {
+      const url = key === 'ALL' ? '/resident/announcements' : `/resident/announcements?category=${key}`;
+      router.replace(url, { scroll: false });
+    }
+  };
 
   // Retrieves public notices matching the selected category filter.
   const loadData = useCallback(async () => {
@@ -200,6 +232,11 @@ export default function ResidentAnnouncementsPage() {
             return (
               <button
                 key={tab.key}
+                onClick={() => handleCategoryChange(tab.key)}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+                  isActive
+                    ? 'bg-civic-forest text-white shadow-neu-green'
+                    : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/70'
                 onClick={() => setSelectedCategory(tab.key)}
                 className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${
                   isActive ? 'bg-[#0b5d3f] text-white' : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
@@ -361,4 +398,20 @@ export default function ResidentAnnouncementsPage() {
       </section>
     </div>
   );
+}
+
+export default function ResidentAnnouncementsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
+          <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
+          Loading announcements...
+        </div>
+      }
+    >
+      <ResidentAnnouncementsContent />
+    </Suspense>
+  );
+}
 }

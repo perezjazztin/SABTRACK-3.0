@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
   AlertCircle,
@@ -63,13 +64,38 @@ const STATUS_CONFIG: Record<
 };
 
 // Admin and staff dashboard page for reviewing, filtering, and updating status of community reports.
-export default function AdminReportsPage() {
+function AdminReportsContent() {
+  let router: any;
+  let searchParams: any;
+  try {
+    router = useRouter();
+    searchParams = useSearchParams();
+  } catch {
+    // Graceful fallback for test runs
+  }
+
   // State storing the list of reports fetched from backend.
   const [reports, setReports] = useState<WasteReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [expandedId, setExpandedId] = useState<number | null>(null);
+
+  // Synchronize status filter with URL search param
+  const queryStatus = searchParams?.get('status');
+  useEffect(() => {
+    if (queryStatus) {
+      setSelectedStatus(queryStatus.toUpperCase());
+    }
+  }, [queryStatus]);
+
+  const handleStatusFilterChange = (status: string) => {
+    setSelectedStatus(status);
+    if (router && typeof router.replace === 'function') {
+      const url = status === 'ALL' ? '/admin/reports' : `/admin/reports?status=${status}`;
+      router.replace(url, { scroll: false });
+    }
+  };
 
   // Status Update Modal State
   const [editingReport, setEditingReport] = useState<WasteReport | null>(null);
@@ -229,7 +255,7 @@ export default function AdminReportsPage() {
           <span className="font-bold text-slate-700">Filter Status:</span>
           <select
             value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value)}
+            onChange={(e) => handleStatusFilterChange(e.target.value)}
             className="neu-input rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none"
           >
             <option value="ALL">All Statuses</option>
@@ -542,5 +568,20 @@ export default function AdminReportsPage() {
         />
       )}
     </div>
+  );
+}
+
+export default function AdminReportsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
+          <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
+          Loading incident queue...
+        </div>
+      }
+    >
+      <AdminReportsContent />
+    </Suspense>
   );
 }
