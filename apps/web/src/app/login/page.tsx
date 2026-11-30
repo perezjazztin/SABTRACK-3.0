@@ -310,7 +310,9 @@ export default function LoginPage() {
   const errorId = 'login-error';
 
   return (
-    <div className={`${raleway.className} w-full min-h-screen flex flex-col md:flex-row relative bg-white overflow-x-hidden`}>
+    // Pinned to the viewport so nothing from the parent layout (padding, footer, body height) can show as a white strip under the green panel.
+    <div className={`${raleway.className} fixed inset-0 overflow-y-auto overflow-x-hidden bg-white`}>
+    <div className="relative flex min-h-full w-full flex-col md:flex-row">
       {/* ---------- Left: full-height brand panel ---------- */}
       <aside className="relative w-full md:w-[38%] lg:w-[34%] bg-gradient-to-b from-[#064e3b] via-[#047857] to-[#022c22] text-white px-8 sm:px-12 pt-28 sm:pt-32 md:pt-36 pb-12 flex flex-col justify-between items-center text-center shrink-0 z-10">
         <div className="flex flex-col items-center gap-4 md:flex-1 md:justify-center md:pr-6 max-w-xs mx-auto">
@@ -320,7 +322,7 @@ export default function LoginPage() {
             <Recycle className="w-12 h-12 text-emerald-700" aria-hidden="true" />
           </div>
 
-          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight -mt-1 text-white">SABTRACK 3.0</h2>
+          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight -mt-1 text-white">SABTRACK</h2>
 
           <p className="text-xs sm:text-sm leading-relaxed text-emerald-100/90 font-normal max-w-[16rem]">
             The Barangay Sabang Solid Waste Management Platform. Sign in to monitor collection schedules,
@@ -552,6 +554,7 @@ export default function LoginPage() {
         onClose={() => setIsFaceModalOpen(false)}
         mode="login"
       />
+    </div>
     </div>
   );
 }

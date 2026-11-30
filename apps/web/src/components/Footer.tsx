@@ -31,7 +31,7 @@ const LINKS = [
 
 const CONTACTS = [
   { icon: Phone, text: '(043) 784-2190' },
-  { icon: Mail, text: 'swmo@sabtrack.lipa.gov.ph' },
+  { icon: Mail, text: 'sabtrack.system@gmail.com' },
   { icon: Clock, text: 'Mon–Fri, 8:00 AM – 5:00 PM' },
 ];
 
@@ -66,20 +66,11 @@ export const Footer: React.FC = () => {
                 <Leaf className="w-5 h-5" aria-hidden="true" />
               </span>
               <div>
-                <p className={`${D} text-2xl font-extrabold tracking-tight text-white`}>SABTRACK 3.0</p>
+                <p className={`${D} text-2xl font-extrabold tracking-tight text-white`}>SABTRACK</p>
                 <p className="text-xs text-emerald-300/80 font-medium">Barangay Sabang &bull; Lipa City</p>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-white/[0.04] border border-emerald-400/20 text-xs text-emerald-100/90 leading-relaxed italic">
-              &ldquo;SABTRACK: A Digital Solid Waste Management and Community Engagement Platform for Barangay Sabang&rdquo;
-            </div>
-
-            <div className="text-xs text-emerald-200/80 space-y-1">
-              <p><span className="text-white font-semibold">Proponents:</span> Jazztin H. Perez &bull; Faith A. Valencia &bull; May Sigrid M. Dimaano</p>
-              <p>Course: IT 313 — System Analysis and Design &bull; Batangas State University – The NEU, Lipa Campus</p>
-              <p>LGU Partner: <span className="text-white font-semibold">Barangay Sabang Council</span>, Lipa City, Batangas, Philippines</p>
-            </div>
           </div>
 
           {/* Links */}
@@ -110,15 +101,6 @@ export const Footer: React.FC = () => {
                   </li>
                 ))}
               </ul>
-            </div>
-
-            <div className="pt-2">
-              <span className="text-[11px] font-bold text-emerald-300/70 uppercase tracking-wider block mb-2">Engineered With</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-600/40 text-emerald-300 text-xs font-mono font-semibold">FastAPI</span>
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-600/40 text-emerald-300 text-xs font-mono font-semibold">Next.js</span>
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-600/40 text-emerald-300 text-xs font-mono font-semibold">PostgreSQL</span>
-              </div>
             </div>
           </div>
         </div>

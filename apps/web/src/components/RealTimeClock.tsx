@@ -8,7 +8,7 @@ export interface RealTimeClockProps {
   className?: string;
   showDate?: boolean;
   showPSTLabel?: boolean;
-  variant?: 'default' | 'banner' | 'compact';
+  variant?: 'default' | 'banner' | 'compact' | 'minimal';
 }
 
 // Real-time ticking clock component synchronized to Philippine Standard Time (PST / UTC+8).
@@ -88,6 +88,29 @@ export const RealTimeClock: React.FC<RealTimeClockProps> = ({
           <span className="text-[10px] font-bold bg-white/20 text-white px-1.5 py-0.5 rounded border border-white/20">
             PST
           </span>
+        )}
+      </div>
+    );
+  }
+
+  if (variant === 'minimal') {
+    // Clock for the dashboard header: soft translucent box, one dot, plain text.
+    return (
+      <div
+        aria-label="Philippine Standard Time"
+        data-testid="realtime-clock"
+        className={cn('inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-sm text-slate-600 bg-white/60 border border-emerald-900/10 shadow-sm shadow-emerald-900/5', className)}
+      >
+        <span className="relative flex h-2 w-2 flex-shrink-0">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 motion-reduce:animate-none"></span>
+          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600"></span>
+        </span>
+        <span className="tabular-nums font-semibold text-slate-800">
+          {showDate && <span className="hidden sm:inline font-medium text-slate-500">{formattedDate} &bull; </span>}
+          <span>{formattedTime}</span>
+        </span>
+        {showPSTLabel && (
+          <span className="hidden md:inline text-[10px] font-bold tracking-wide text-emerald-700">PST</span>
         )}
       </div>
     );

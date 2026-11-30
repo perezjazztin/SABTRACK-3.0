@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { Bricolage_Grotesque } from 'next/font/google';
 import {
   BookOpen,
   Video,
@@ -10,6 +11,7 @@ import {
   Globe,
   AlertTriangle,
   CheckCircle2,
+  Check,
   Sparkles,
   Info,
   X,
@@ -20,11 +22,13 @@ import {
   Calendar,
   HelpCircle,
   ChevronDown,
-  ChevronUp,
   Clock,
   Droplets,
   Package,
   Flame,
+  Trophy,
+  Timer,
+  Target,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -40,6 +44,9 @@ import {
   ArticleReadingSession,
   ArticleReadingStatus,
 } from '@/types/gamification';
+
+const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
+const D = 'font-[family-name:var(--font-display)]';
 
 type TopicCategory = 'ALL' | 'VIDEOS' | 'SEGREGATION' | 'SUSTAINABLE_DEV' | 'COMPOSTING';
 
@@ -609,8 +616,50 @@ const SEGREGATION_BINS = [
 ];
 
 // Educational portal offering video guides, regulatory articles, composting techniques, and reading timer rewards.
+
+// Colour treatment for each waste stream (selector card and detail panel).
+const BIN_STYLE: Record<
+  string,
+  { bar: string; soft: string; text: string; border: string; solid: string; ring: string }
+> = {
+  biodegradable: { bar: 'bg-emerald-500', soft: 'bg-emerald-50', text: 'text-emerald-900', border: 'border-emerald-200', solid: 'bg-emerald-600', ring: 'ring-emerald-500' },
+  recyclable: { bar: 'bg-sky-500', soft: 'bg-sky-50', text: 'text-sky-900', border: 'border-sky-200', solid: 'bg-sky-600', ring: 'ring-sky-500' },
+  residual: { bar: 'bg-slate-600', soft: 'bg-slate-100', text: 'text-slate-900', border: 'border-slate-300', solid: 'bg-slate-700', ring: 'ring-slate-500' },
+  special: { bar: 'bg-rose-500', soft: 'bg-rose-50', text: 'text-rose-900', border: 'border-rose-200', solid: 'bg-rose-600', ring: 'ring-rose-500' },
+};
+
+// Colour treatment for each guide category.
+const CATEGORY_STYLE: Record<string, { box: string; chip: string; bar: string }> = {
+  VIDEOS: { box: 'bg-sky-100 text-sky-700', chip: 'bg-sky-50 text-sky-800', bar: 'bg-sky-500' },
+  SEGREGATION: { box: 'bg-emerald-100 text-emerald-700', chip: 'bg-emerald-50 text-emerald-800', bar: 'bg-emerald-500' },
+  SUSTAINABLE_DEV: { box: 'bg-violet-100 text-violet-700', chip: 'bg-violet-50 text-violet-800', bar: 'bg-violet-500' },
+  COMPOSTING: { box: 'bg-amber-100 text-amber-700', chip: 'bg-amber-50 text-amber-800', bar: 'bg-amber-500' },
+};
+
+const TOPIC_TABS: { key: TopicCategory; label: string; icon: React.ElementType }[] = [
+  { key: 'ALL', label: 'All topics', icon: Globe },
+  { key: 'VIDEOS', label: 'Watch & learn', icon: Video },
+  { key: 'SEGREGATION', label: 'Waste segregation', icon: Recycle },
+  { key: 'SUSTAINABLE_DEV', label: 'SDGs & RA 9003', icon: Sparkles },
+  { key: 'COMPOSTING', label: 'Home composting', icon: Leaf },
+];
+
+// Splits "Biodegradable (Nabubulok) - Green" into its parts for the selector cards.
+function parseBinTitle(title: string) {
+  const [name, color = ''] = title.split(' - ');
+  const local = name.match(/\(([^)]+)\)/)?.[1] ?? '';
+  return { main: name.replace(/\s*\([^)]*\)/, '').trim(), local, color };
+}
+
+// Splits "Step 1: Preparation" into its number and label.
+function parseStep(badge: string) {
+  const m = badge.match(/Step\s+(\d+):\s*(.+)/i);
+  return m ? { n: m[1], label: m[2] } : { n: '', label: badge };
+}
+
 export default function AwarenessHubPage() {
   const [selectedCategory, setSelectedCategory] = useState<TopicCategory>('ALL');
+  const [selectedBinId, setSelectedBinId] = useState<string>(SEGREGATION_BINS[0].id);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModalItem, setActiveModalItem] = useState<EducationalItem | null>(null);
   const [activeFeaturedVideoIndex, setActiveFeaturedVideoIndex] = useState(0);
@@ -882,834 +931,860 @@ export default function AwarenessHubPage() {
     return matchesCategory && matchesSearch;
   });
 
+  const dailyPts = readingStatus?.awards_today ?? 0;
+  const dailyLimit = readingStatus?.daily_limit ?? 20;
+  const dailyPct = Math.min(100, Math.round((dailyPts / dailyLimit) * 100));
+  const selectedBin = SEGREGATION_BINS.find((b) => b.id === selectedBinId) ?? SEGREGATION_BINS[0];
+  const binStyle = BIN_STYLE[selectedBin.id] ?? BIN_STYLE.residual;
+  const SelectedBinIcon = selectedBin.icon;
+  const modalPts = activeModalItem ? Math.min(5, resourcePointsMap[activeModalItem.id] ?? 0) : 0;
+  const modalMastered = modalPts >= 5;
+  const showVideos = (selectedCategory === 'ALL' || selectedCategory === 'VIDEOS') && !searchQuery;
+  const showSegregation = selectedCategory === 'ALL' || selectedCategory === 'SEGREGATION';
+
   return (
-    <div className="space-y-8">
-      {/* AwarenessHub Header Banner */}
-      <section className="bg-gradient-to-r from-civic-forest via-emerald-800 to-teal-900 rounded-3xl p-6 sm:p-8 text-white shadow-soft-raised relative overflow-hidden">
-        <div className="relative z-10 max-w-3xl space-y-3">
-          <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-white/15 text-emerald-200 text-xs font-semibold backdrop-blur-sm border border-white/10">
-            <BookOpen className="w-3.5 h-3.5 text-emerald-300" />
-            <span>Civic Environmental Education • Barangay Sabang, Lipa City</span>
-          </div>
+    <div className={`${display.variable} space-y-5`}>
+      {/* ============ Hero ============ */}
+      <section className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0b5d3f] via-[#0a6b48] to-[#0f5a52] p-5 text-white shadow-[0_24px_60px_-28px_rgba(6,78,59,0.65)] sm:p-7">
+        <div className="pointer-events-none absolute -right-24 -top-24 h-[26rem] w-[26rem] rounded-full border border-white/10" />
+        <div className="pointer-events-none absolute -right-10 -top-10 h-[17rem] w-[17rem] rounded-full border border-white/10" />
+        <BookOpen className="pointer-events-none absolute -right-4 top-4 h-44 w-44 rotate-12 text-white/[0.05]" aria-hidden="true" />
+        <div className="pointer-events-none absolute -bottom-28 left-1/4 h-60 w-60 rounded-full bg-[#b6f23a]/10 blur-3xl" />
 
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            AwarenessHub: Waste, SDGs &amp; Climate Action
-          </h1>
-
-          <p className="text-xs sm:text-sm text-emerald-100/95 leading-relaxed max-w-2xl">
-            Welcome to the SABTRACK Awareness Hub Content Engine. Educating our community on Republic Act 9003, mandatory waste segregation at source, collection schedule discipline, and practical zero-waste living.
-          </p>
-
-          <div className="space-y-1 text-xs text-emerald-100/95" aria-live="polite">
-            <p>Earn 1 SAB-Point automatically every 45 seconds of active reading or watching.</p>
-            <p>Earn up to 5 points per guide, with a daily awareness limit of 20 points.</p>
-            {readingStatus && (
-              <p className="font-semibold">
-                Today&apos;s article awards: {readingStatus.awards_today} / {readingStatus.daily_limit}
-              </p>
-            )}
-          </div>
-          {readingStatusError && (
-            <p role="alert" className="text-sm text-amber-100">{readingStatusError}</p>
-          )}
-
-          <div className="pt-2 flex flex-wrap gap-2 text-xs">
-            <span className="bg-black/25 px-2.5 py-1 rounded-lg border border-white/10 text-emerald-100 flex items-center">
-              <Scale className="w-3 h-3 mr-1 text-emerald-300" />
-              RA 9003 Legal Mandate
-            </span>
-            <span className="bg-black/25 px-2.5 py-1 rounded-lg border border-white/10 text-emerald-100 flex items-center">
-              <Recycle className="w-3 h-3 mr-1 text-emerald-300" />
-              No Segregation, No Collection
-            </span>
-            <span className="bg-black/25 px-2.5 py-1 rounded-lg border border-white/10 text-emerald-100 flex items-center">
-              <Video className="w-3 h-3 mr-1 text-emerald-300" />
-              Verified Official Video Catalog
-            </span>
-          </div>
-        </div>
-
-        {/* Ambient backdrop glow */}
-        <div className="absolute right-0 bottom-0 translate-x-12 translate-y-12 w-72 h-72 bg-emerald-400/10 rounded-full blur-3xl pointer-events-none" />
-      </section>
-
-      {/* 4 Content Pillars Summary Grid */}
-      <section className="bg-[#FAFDFB] rounded-3xl border border-slate-200/80 shadow-soft-raised p-5 sm:p-6 space-y-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-civic-forest">
-            <Sparkles className="w-3.5 h-3.5 text-civic-emerald" />
-            <span>Core Environmental Pillars</span>
-          </div>
-          <h2 className="text-base sm:text-lg font-bold text-slate-900">
-            Four Core Pillars of SABTRACK Awareness
-          </h2>
-          <p className="text-xs text-slate-500">
-            Barangay Sabang&apos;s solid waste governance standard under Philippine environmental law
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
-          {/* Pillar 1 */}
-          <div className="p-4 rounded-2xl bg-white border border-emerald-100 shadow-sm space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold text-xs">
-              01
-            </div>
-            <h3 className="text-xs font-bold text-slate-900 flex items-center">
-              <Scale className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
-              RA 9003 &amp; Local Law
-            </h3>
-            <p className="text-[11px] text-slate-600 leading-relaxed">
-              Mandatory segregation at source. Strict <strong>&ldquo;No Segregation, No Collection&rdquo;</strong> policy. Zero tolerance &amp; fines for open burning (<em>pagsisiga</em>) and illegal dumping.
+        <div className="relative z-10 grid gap-6 lg:grid-cols-12 lg:items-center">
+          <div className="min-w-0 lg:col-span-7">
+            <p className="text-sm font-medium text-emerald-50/75">
+              Civic environmental education for Barangay Sabang, Lipa City
             </p>
-          </div>
-
-          {/* Pillar 2 */}
-          <div className="p-4 rounded-2xl bg-white border border-blue-100 shadow-sm space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-xs">
-              02
-            </div>
-            <h3 className="text-xs font-bold text-slate-900 flex items-center">
-              <Recycle className="w-3.5 h-3.5 mr-1.5 text-blue-600" />
-              Standard Classification
-            </h3>
-            <p className="text-[11px] text-slate-600 leading-relaxed">
-              4 distinct waste streams: Green (Nabubulok), Blue (Nareresiklo), Black (Residual), and Red (Special/Hazardous). Always practice <strong>&ldquo;Banlawan at Patuyuin&rdquo;</strong>.
+            <h1 className={`${D} mt-1 text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl`}>
+              AwarenessHub
+            </h1>
+            <p className={`${D} mt-0.5 text-lg font-bold text-[#d5fb8a] sm:text-xl`}>
+              Waste, SDGs &amp; climate action
             </p>
-          </div>
-
-          {/* Pillar 3 */}
-          <div className="p-4 rounded-2xl bg-white border border-amber-100 shadow-sm space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center font-bold text-xs">
-              03
-            </div>
-            <h3 className="text-xs font-bold text-slate-900 flex items-center">
-              <Calendar className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
-              Schedule Discipline
-            </h3>
-            <p className="text-[11px] text-slate-600 leading-relaxed">
-              Place bins outside <strong>ONLY</strong> on assigned Purok days and truck windows. Never leave garbage overnight to prevent stray animals from tearing bags across streets.
+            <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-emerald-50/85">
+              Learn what Republic Act 9003 asks of every household: how to segregate at source, when to put bins
+              out, and how to start zero-waste habits at home.
             </p>
-          </div>
-
-          {/* Pillar 4 */}
-          <div className="p-4 rounded-2xl bg-white border border-teal-100 shadow-sm space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center font-bold text-xs">
-              04
-            </div>
-            <h3 className="text-xs font-bold text-slate-900 flex items-center">
-              <Leaf className="w-3.5 h-3.5 mr-1.5 text-teal-600" />
-              Practical DIY Reduction
-            </h3>
-            <p className="text-[11px] text-slate-600 leading-relaxed">
-              Household container and backyard aerobic composting for raw kitchen scraps. Eco-bricking for non-recyclable wrappers and safe household upcycling.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Filter and Search Bar */}
-      <section className="bg-[#FAFDFB] rounded-2xl border border-slate-200/70 shadow-soft-raised p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          {/* Topic Category Tabs */}
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Topic Categories">
-            {[
-              { key: 'ALL', label: 'All Topics', icon: Globe },
-              { key: 'VIDEOS', label: 'Watch & Learn', icon: Video },
-              { key: 'SEGREGATION', label: 'Waste Segregation', icon: Recycle },
-              { key: 'SUSTAINABLE_DEV', label: 'SDGs & RA 9003', icon: Sparkles },
-              { key: 'COMPOSTING', label: 'Home Composting', icon: Leaf },
-            ].map(({ key, label, icon: Icon }) => (
-              <button
-                key={key}
-                role="tab"
-                aria-selected={selectedCategory === key}
-                onClick={() => setSelectedCategory(key as TopicCategory)}
-                className={cn(
-                  'inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-150',
-                  selectedCategory === key
-                    ? 'bg-civic-forest text-white shadow-soft-raised'
-                    : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/80 active:shadow-soft-pressed'
-                )}
-              >
-                <Icon className="w-3.5 h-3.5 mr-1.5" />
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {/* Search Input */}
-          <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search tutorials & guides..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="neu-input w-full pl-9 pr-3 py-2 text-xs rounded-xl focus:border-civic-emerald focus:outline-none text-slate-800 placeholder-slate-400"
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* Verified Official Video Catalog & Interactive Player */}
-      {(selectedCategory === 'ALL' || selectedCategory === 'VIDEOS') && !searchQuery && (
-        <section className="neu-card rounded-3xl border border-slate-200/80 shadow-neu-raised p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <div className="flex items-center space-x-2.5">
-              <div className="p-2 bg-emerald-100 text-civic-forest rounded-xl shadow-soft-pressed">
-                <Video className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="text-base font-bold text-civic-slate">
-                  Verified Video Catalog &amp; Masterclass
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Strictly verified video guides authorized by the SABTRACK Environmental Council
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-2">
-              <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200 flex items-center">
-                <ShieldCheck className="w-3 h-3 mr-1 text-emerald-600" />
-                Verified Educational Media
+            <div className="mt-4 flex flex-wrap gap-2 text-sm">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-semibold">
+                <Scale className="h-3.5 w-3.5 text-[#d5fb8a]" />
+                RA 9003 legal mandate
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-semibold">
+                <Recycle className="h-3.5 w-3.5 text-[#d5fb8a]" />
+                No segregation, no collection
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-semibold">
+                <Video className="h-3.5 w-3.5 text-[#d5fb8a]" />
+                Verified video catalog
               </span>
             </div>
           </div>
 
-          {/* Video Selector Pills */}
-          <div className="flex flex-wrap gap-2">
-            {VERIFIED_VIDEOS.map((vid, idx) => (
+          {/* Points you can earn by learning */}
+          <div className="rounded-3xl bg-white/10 p-5 ring-1 ring-white/15 backdrop-blur-sm lg:col-span-5" aria-live="polite">
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium text-emerald-50/80">SAB-Points earned today</p>
+                <p className={`${D} mt-0.5 text-4xl font-extrabold leading-none tabular-nums`}>
+                  {readingStatus ? dailyPts : '–'}
+                  <span className="ml-1 text-lg font-bold text-emerald-50/60">/ {dailyLimit}</span>
+                </p>
+              </div>
+              <Trophy className="h-9 w-9 text-[#b6f23a]" aria-hidden="true" />
+            </div>
+            <div
+              className="mt-3 h-2 overflow-hidden rounded-full bg-black/20"
+              role="progressbar"
+              aria-valuenow={dailyPts}
+              aria-valuemin={0}
+              aria-valuemax={dailyLimit}
+              aria-label="Daily awareness points"
+            >
+              <div className="h-full rounded-full bg-[#b6f23a] transition-all duration-700" style={{ width: `${dailyPct}%` }} />
+            </div>
+            <ul className="mt-4 space-y-2 text-sm text-emerald-50/90">
+              <li className="flex items-center gap-2.5">
+                <Timer className="h-4 w-4 shrink-0 text-[#d5fb8a]" />
+                1 point every 45 seconds of active reading or watching
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Target className="h-4 w-4 shrink-0 text-[#d5fb8a]" />
+                Up to 5 points per guide
+              </li>
+            </ul>
+            {readingStatusError && (
+              <p role="alert" className="mt-3 rounded-xl bg-amber-300/15 px-3 py-2 text-sm text-amber-100">
+                {readingStatusError}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* ============ Four pillars ============ */}
+      <section aria-labelledby="pillars-title" className="space-y-3">
+        <div className="px-1">
+          <h2 id="pillars-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
+            Four things every household should know
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-500">
+            Barangay Sabang&apos;s solid waste rules, based on Philippine environmental law.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              icon: Scale,
+              box: 'bg-emerald-100 text-emerald-700',
+              title: 'RA 9003 & local law',
+              body: (
+                <>
+                  Segregation at source is required. Under the{' '}
+                  <strong className="font-semibold text-slate-800">&ldquo;No Segregation, No Collection&rdquo;</strong>{' '}
+                  policy, open burning (<em>pagsisiga</em>) and illegal dumping are fined.
+                </>
+              ),
+            },
+            {
+              icon: Recycle,
+              box: 'bg-sky-100 text-sky-700',
+              title: 'Four waste streams',
+              body: (
+                <>
+                  Green (Nabubulok), Blue (Nareresiklo), Black (Residual) and Red (Special or hazardous). Always{' '}
+                  <strong className="font-semibold text-slate-800">&ldquo;Banlawan at Patuyuin&rdquo;</strong>.
+                </>
+              ),
+            },
+            {
+              icon: Calendar,
+              box: 'bg-amber-100 text-amber-700',
+              title: 'Schedule discipline',
+              body: (
+                <>
+                  Put bins out <strong className="font-semibold text-slate-800">only</strong> on your Purok&apos;s
+                  collection day and window. Garbage left overnight gets torn open by stray animals.
+                </>
+              ),
+            },
+            {
+              icon: Leaf,
+              box: 'bg-teal-100 text-teal-700',
+              title: 'Reduce at home',
+              body: <>Compost raw kitchen scraps in a container or backyard pit, and make eco-bricks from wrappers that can&apos;t be recycled.</>,
+            },
+          ].map(({ icon: Icon, box, title, body }) => (
+            <div key={title} className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
+              <span className={cn('flex h-10 w-10 items-center justify-center rounded-2xl', box)}>
+                <Icon className="h-5 w-5" />
+              </span>
+              <h3 className={`${D} mt-3 text-base font-bold text-[#082f23]`}>{title}</h3>
+              <p className="mt-1 text-sm leading-relaxed text-slate-600">{body}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* ============ Filter and search ============ */}
+      <div className="flex flex-col gap-2 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-center gap-1 overflow-x-auto" role="tablist" aria-label="Topic categories">
+          {TOPIC_TABS.map(({ key, label, icon: Icon }) => {
+            const active = selectedCategory === key;
+            return (
               <button
-                key={vid.id}
-                onClick={() => setActiveFeaturedVideoIndex(idx)}
+                key={key}
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSelectedCategory(key)}
                 className={cn(
-                  'text-xs px-3.5 py-2 rounded-xl font-medium transition-all text-left flex items-center space-x-2 border',
-                  activeFeaturedVideoIndex === idx
-                    ? 'bg-civic-forest text-white border-civic-forest shadow-soft-raised'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50/60'
+                  'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors',
+                  active ? 'bg-[#0b5d3f] text-white' : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
                 )}
               >
-                <Play className="w-3 h-3 flex-shrink-0" />
-                <span>{vid.topic}</span>
+                <Icon className={cn('h-4 w-4', active && 'text-[#b6f23a]')} />
+                {label}
               </button>
-            ))}
+            );
+          })}
+        </div>
+
+        <div className="relative w-full lg:w-72">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Search guides"
+            aria-label="Search guides"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full rounded-xl border border-slate-200 bg-[#f4f8f5] py-2.5 pl-9 pr-9 text-sm text-slate-800 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-slate-400 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ============ Video catalog ============ */}
+      {showVideos && (
+        <section aria-labelledby="videos-title" className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-6">
+          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 id="videos-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
+                Watch and learn
+              </h2>
+              <p className="mt-0.5 text-sm text-slate-500">
+                Video guides checked by the SABTRACK Environmental Council.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 sm:self-auto">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+              Verified educational media
+            </span>
           </div>
 
-          {/* Player & Details Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Interactive Video Embed Container */}
-            <div className="lg:col-span-7 aspect-video rounded-2xl overflow-hidden shadow-soft-raised border border-emerald-900/15 relative bg-slate-900">
-              <iframe
-                key={currentFeaturedVideo.embedUrl}
-                title={currentFeaturedVideo.title}
-                src={`${currentFeaturedVideo.embedUrl}?rel=0`}
-                className="w-full h-full border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
-            </div>
-
-            {/* Video Takeaways & Links */}
-            <div className="lg:col-span-5 space-y-3.5">
-              <div className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                {currentFeaturedVideo.topic}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Player and description */}
+            <div className="space-y-4 lg:col-span-8">
+              <div className="relative aspect-video overflow-hidden rounded-2xl bg-slate-900 shadow-md ring-1 ring-emerald-900/10">
+                <iframe
+                  key={currentFeaturedVideo.embedUrl}
+                  title={currentFeaturedVideo.title}
+                  src={`${currentFeaturedVideo.embedUrl}?rel=0`}
+                  className="h-full w-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
               </div>
 
-              <h3 className="text-base font-bold text-slate-900 leading-snug">
-                {currentFeaturedVideo.title}
-              </h3>
-
-              <p className="text-xs text-slate-600 leading-relaxed">
-                {currentFeaturedVideo.summary}
-              </p>
-
-              <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 space-y-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 block">
-                  Core Learning Takeaways:
+              <div>
+                <span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                  {currentFeaturedVideo.topic}
                 </span>
-                <ul className="space-y-1.5 text-xs text-slate-700">
+                <h3 className={`${D} mt-2 text-xl font-bold leading-snug text-[#082f23]`}>
+                  {currentFeaturedVideo.title}
+                </h3>
+                <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-slate-600">
+                  {currentFeaturedVideo.summary}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2.5">
+                  <a
+                    href={currentFeaturedVideo.watchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0b5d3f] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48]"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    Watch on YouTube
+                  </a>
+                  <button
+                    onClick={() => {
+                      const resourceMatch = EDUCATIONAL_RESOURCES.find((r) => r.id === currentFeaturedVideo.id);
+                      if (resourceMatch) setActiveModalItem(resourceMatch);
+                    }}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 text-sm font-bold text-emerald-900 transition-colors hover:bg-emerald-100"
+                  >
+                    <BookOpen className="h-4 w-4" />
+                    Read the full summary
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Playlist and takeaways */}
+            <div className="space-y-4 lg:col-span-4">
+              <div>
+                <h3 className="mb-2 px-1 text-sm font-bold text-slate-700">Playlist</h3>
+                <ul className="space-y-2">
+                  {VERIFIED_VIDEOS.map((vid, idx) => {
+                    const active = activeFeaturedVideoIndex === idx;
+                    return (
+                      <li key={vid.id}>
+                        <button
+                          onClick={() => setActiveFeaturedVideoIndex(idx)}
+                          aria-current={active}
+                          className={cn(
+                            'flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition-colors',
+                            active
+                              ? 'border-emerald-300 bg-emerald-50'
+                              : 'border-slate-200 bg-white hover:border-emerald-200 hover:bg-emerald-50/50'
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
+                              active ? 'bg-[#0b5d3f] text-[#b6f23a]' : 'bg-slate-100 text-slate-500'
+                            )}
+                          >
+                            <Play className="h-4 w-4 fill-current" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-bold text-slate-800">{vid.topic}</span>
+                            <span className="block text-xs text-slate-500">{vid.durationOrReadTime}</span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              <div className="rounded-2xl bg-[#f4f8f5] p-4">
+                <h3 className="text-sm font-bold text-[#082f23]">What you&apos;ll learn</h3>
+                <ul className="mt-2 space-y-2 text-sm text-slate-700">
                   {currentFeaturedVideo.keyTakeaways.map((item, i) => (
-                    <li key={i} className="flex items-start">
-                      <CheckCircle2 className="w-3.5 h-3.5 mr-2 text-emerald-600 flex-shrink-0 mt-0.5" />
+                    <li key={i} className="flex items-start gap-2">
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                      <span className="leading-relaxed">{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ============ Daily checklist ============ */}
+      {showSegregation && (
+        <section aria-labelledby="habits-title" className="space-y-3">
+          <div className="px-1">
+            <h2 id="habits-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
+              Your daily checklist
+            </h2>
+            <p className="mt-0.5 text-sm text-slate-500">
+              Six habits that keep our streets clean and pest-free, and keep your household compliant with RA 9003.
+            </p>
+          </div>
+
+          <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {CITIZEN_ACTION_CHECKLIST.map((habit) => {
+              const Icon = habit.icon;
+              const step = parseStep(habit.badge);
+              return (
+                <li
+                  key={habit.id}
+                  className="flex gap-4 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm"
+                >
+                  <span
+                    className={`${D} flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b5d3f] text-base font-extrabold text-[#b6f23a]`}
+                  >
+                    {step.n}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                      <Icon className="h-3.5 w-3.5" />
+                      {step.label}
+                    </p>
+                    <h3 className={`${D} mt-1 text-base font-bold leading-snug text-[#082f23]`}>{habit.title}</h3>
+                    <p className="mt-1 text-sm leading-relaxed text-slate-600">{habit.desc}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      )}
+
+      {/* ============ Segregation guide ============ */}
+      {showSegregation && (
+        <section aria-labelledby="bins-title" className="space-y-3">
+          <div className="flex flex-col gap-2 px-1 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 id="bins-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
+                What goes in which bin
+              </h2>
+              <p className="mt-0.5 text-sm text-slate-500">
+                Pick a bin to see what belongs in it, what to keep out, and when it gets collected.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 sm:self-auto">
+              <Recycle className="h-3.5 w-3.5 text-emerald-600" />
+              No segregation, no collection
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" role="tablist" aria-label="Waste streams">
+            {SEGREGATION_BINS.map((bin) => {
+              const s = BIN_STYLE[bin.id] ?? BIN_STYLE.residual;
+              const parts = parseBinTitle(bin.title);
+              const Icon = bin.icon;
+              const active = bin.id === selectedBin.id;
+              return (
+                <button
+                  key={bin.id}
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSelectedBinId(bin.id)}
+                  className={cn(
+                    'relative overflow-hidden rounded-2xl border bg-white p-4 text-left transition-all',
+                    active ? `ring-2 ${s.ring} border-transparent shadow-md` : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'
+                  )}
+                >
+                  <span className={cn('absolute inset-x-0 top-0 h-1.5', s.bar)} />
+                  <span className={cn('flex h-9 w-9 items-center justify-center rounded-xl text-white', s.solid)}>
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  <span className={`${D} mt-2.5 block text-base font-bold leading-tight text-[#082f23]`}>{parts.main}</span>
+                  <span className="mt-0.5 block text-xs text-slate-500">
+                    {parts.local}
+                    {parts.local && parts.color ? ' · ' : ''}
+                    {parts.color && `${parts.color} bin`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className={cn('overflow-hidden rounded-3xl border', binStyle.border, binStyle.soft)} role="tabpanel">
+            <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-start sm:justify-between sm:p-6">
+              <div className="flex items-start gap-3">
+                <span className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white', binStyle.solid)}>
+                  <SelectedBinIcon className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className={cn(D, 'text-lg font-bold leading-snug', binStyle.text)}>{selectedBin.title}</h3>
+                  <p className="text-sm text-slate-600">{selectedBin.subtitle}</p>
+                </div>
+              </div>
+              <p className="inline-flex items-start gap-2 self-start rounded-xl bg-white/80 px-3 py-2 text-sm font-semibold text-slate-800 ring-1 ring-black/5">
+                <Calendar className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+                {selectedBin.pickupDays}
+              </p>
+            </div>
+
+            <div className="mx-5 mb-4 flex items-start gap-2.5 rounded-2xl bg-white/80 p-3.5 text-sm font-medium text-slate-800 ring-1 ring-black/5 sm:mx-6">
+              <Info className={cn('mt-0.5 h-4 w-4 shrink-0', binStyle.text)} />
+              {selectedBin.ruleNotice}
+            </div>
+
+            <div className="grid grid-cols-1 gap-px bg-black/5 md:grid-cols-2">
+              <div className="bg-white p-5 sm:p-6">
+                <h4 className="flex items-center gap-2 text-sm font-bold text-emerald-800">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100">
+                    <Check className="h-3 w-3" strokeWidth={3} />
+                  </span>
+                  Goes in this bin
+                </h4>
+                <ul className="mt-3 space-y-2 text-sm text-slate-700">
+                  {selectedBin.allowed.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2.5">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" strokeWidth={2.5} />
                       <span>{item}</span>
                     </li>
                   ))}
                 </ul>
               </div>
-
-              <div className="pt-1 flex flex-wrap gap-2.5">
-                <a
-                  href={currentFeaturedVideo.watchUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold bg-civic-forest text-white shadow-soft-raised hover:bg-civic-forestHover transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-                  Watch on YouTube
-                </a>
-
-                <button
-                  onClick={() => {
-                    const resourceMatch = EDUCATIONAL_RESOURCES.find(
-                      (r) => r.id === currentFeaturedVideo.id
-                    );
-                    if (resourceMatch) setActiveModalItem(resourceMatch);
-                  }}
-                  className="inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-civic-forest border border-emerald-200 hover:bg-emerald-100 transition-colors shadow-soft-raised"
-                >
-                  <BookOpen className="w-3.5 h-3.5 mr-1.5" />
-                  Read Full Synopsis
-                </button>
+              <div className="bg-white p-5 sm:p-6">
+                <h4 className="flex items-center gap-2 text-sm font-bold text-rose-800">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-rose-100">
+                    <X className="h-3 w-3" strokeWidth={3} />
+                  </span>
+                  Never put in this bin
+                </h4>
+                <ul className="mt-3 space-y-2 text-sm text-slate-700">
+                  {selectedBin.notAllowed.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2.5">
+                      <X className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" strokeWidth={2.5} />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </div>
           </div>
         </section>
       )}
 
-      {/* Citizen Action Checklist: Practical Habits */}
-      {(selectedCategory === 'ALL' || selectedCategory === 'SEGREGATION') && (
-        <section className="bg-gradient-to-br from-emerald-50/70 via-teal-50/40 to-slate-50 rounded-3xl border border-emerald-100/80 shadow-soft-raised p-5 sm:p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="space-y-0.5">
-              <div className="inline-flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-civic-forest">
-                <CheckCircle2 className="w-3.5 h-3.5 text-civic-emerald" />
-                <span>Daily Civic Habits</span>
-              </div>
-              <h2 className="text-base sm:text-lg font-bold text-slate-950">
-                Barangay Sabang Citizen Action Checklist
-              </h2>
-              <p className="text-xs text-slate-600">
-                Six simple household practices that keep our purok streets clean, pest-free, and compliant with RA 9003
-              </p>
-            </div>
-            <span className="text-[11px] font-semibold text-emerald-800 bg-white/90 px-3 py-1 rounded-full border border-emerald-200 self-start sm:self-auto shadow-sm">
-              Discipline at Source
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-1">
-            {CITIZEN_ACTION_CHECKLIST.map((habit) => {
-              const Icon = habit.icon;
-              return (
-                <div
-                  key={habit.id}
-                  className="bg-white/95 rounded-2xl p-4 border border-slate-200/80 shadow-sm hover:shadow-soft-raised transition-all space-y-2 flex flex-col justify-between"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-civic-forest bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                        {habit.badge}
-                      </span>
-                      <Icon className="w-4 h-4 text-emerald-700" />
-                    </div>
-                    <h3 className="text-xs font-bold text-slate-900 leading-snug">
-                      {habit.title}
-                    </h3>
-                    <p className="text-[11px] text-slate-600 leading-relaxed">
-                      {habit.desc}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Interactive Segregation Matrix (Pillar 2: Tactile Color-Coded Bins) */}
-      {(selectedCategory === 'ALL' || selectedCategory === 'SEGREGATION') && (
-        <section className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-            <div className="space-y-0.5">
-              <h2 className="text-base font-bold text-civic-slate flex items-center">
-                <Recycle className="w-4 h-4 mr-2 text-civic-emerald" />
-                Barangay Sabang Waste Segregation Matrix
-              </h2>
-              <p className="text-xs text-slate-500">
-                Official 4-stream color-coded classification under RA 9003 and Barangay Council ordinances
-              </p>
-            </div>
-            <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200 self-start sm:self-auto">
-              No Segregation, No Collection
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {SEGREGATION_BINS.map((bin) => {
-              const Icon = bin.icon;
-              return (
-                <div
-                  key={bin.id}
-                  className={cn(
-                    'rounded-2xl border-2 p-4 shadow-soft-raised flex flex-col justify-between transition-all duration-150',
-                    bin.colorClass
-                  )}
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className={cn('px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider', bin.headerBadge)}>
-                        {bin.id}
-                      </span>
-                      <Icon className="w-4 h-4 opacity-80" />
-                    </div>
-
-                    <div>
-                      <h3 className="text-sm font-bold">{bin.title}</h3>
-                      <p className="text-[11px] font-medium opacity-90 mt-0.5">
-                        🗓️ {bin.pickupDays}
-                      </p>
-                    </div>
-
-                    <div className="bg-black/5 rounded-xl p-2.5 border border-black/5 text-[11px] font-medium">
-                      {bin.ruleNotice}
-                    </div>
-
-                    <div className="space-y-1.5 pt-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider block opacity-75">
-                        Allowed Items:
-                      </span>
-                      <ul className="text-xs space-y-1">
-                        {bin.allowed.map((item, idx) => (
-                          <li key={idx} className="flex items-start">
-                            <span className="mr-1.5 text-emerald-700 font-bold">✓</span>
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-black/10 mt-4 space-y-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider block opacity-75">
-                      Never Include:
-                    </span>
-                    <ul className="text-[11px] opacity-80 space-y-0.5">
-                      {bin.notAllowed.map((item, idx) => (
-                        <li key={idx} className="flex items-start">
-                          <span className="mr-1 text-red-600 font-bold">✗</span>
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Educational Articles & Guides Grid */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="space-y-0.5">
-            <h2 className="text-base font-bold text-civic-slate flex items-center">
-              <BookOpen className="w-4 h-4 mr-2 text-civic-emerald" />
-              Civic Knowledge Guides &amp; Video Tutorials
+      {/* ============ Guides ============ */}
+      <section aria-labelledby="guides-title" className="space-y-3">
+        <div className="flex flex-col gap-1 px-1 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 id="guides-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
+              Guides and tutorials
             </h2>
-            <p className="text-xs text-slate-500">
-              Browse guides covering RA 9003 legal mandates, collection discipline, DIY composting, eco-bricking, and UN SDGs
+            <p className="mt-0.5 text-sm text-slate-500">
+              Open a guide to read it here and earn SAB-Points while you learn.
             </p>
           </div>
-          <span className="text-xs text-slate-500 font-mono">
-            {filteredResources.length} {filteredResources.length === 1 ? 'guide' : 'guides'} available
+          <span className="text-sm font-semibold text-slate-500">
+            {filteredResources.length} {filteredResources.length === 1 ? 'guide' : 'guides'}
           </span>
         </div>
 
         {filteredResources.length === 0 ? (
-          <div className="bg-[#FAFDFB] rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-2">
-            <Info className="w-8 h-8 mx-auto text-slate-400" />
-            <h3 className="text-sm font-bold text-slate-700">No resources found</h3>
-            <p className="text-xs text-slate-500">
-              Try adjusting your search query or selecting &quot;All Topics&quot; to see all educational guides.
+          <div className="rounded-3xl border border-dashed border-slate-300 bg-white/60 p-10 text-center">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
+              <Info className="h-6 w-6" />
+            </div>
+            <h3 className={`${D} text-base font-bold text-[#082f23]`}>No guides found</h3>
+            <p className="mx-auto mt-1 max-w-sm text-sm text-slate-500">
+              Try a different word, or choose &quot;All topics&quot; to see every guide.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filteredResources.map((item) => (
-              <div
-                key={item.id}
-                className="bg-[#FAFDFB] rounded-2xl border border-slate-200/70 shadow-soft-raised p-5 flex flex-col justify-between hover:shadow-soft-raised-lg transition-all duration-200"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className={cn('px-2.5 py-0.5 rounded-full text-[10px] font-bold border', item.badgeColor)}>
-                      {item.badge}
-                    </span>
-                    {item.type === 'article' && readingStatus?.completed_article_ids.includes(item.id) && (
-                      <span className="text-[10px] font-bold text-emerald-800">Read ✓</span>
-                    )}
-                    <span className="text-[11px] font-mono text-slate-500 flex items-center">
-                      {item.type === 'video' ? <Video className="w-3 h-3 mr-1 text-slate-400" /> : <BookOpen className="w-3 h-3 mr-1 text-slate-400" />}
-                      {item.durationOrReadTime}
-                    </span>
-                  </div>
-
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900 leading-snug">
-                      {item.title}
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-1 line-clamp-2">
-                      {item.subtitle}
-                    </p>
-                  </div>
-
-                  <p className="text-xs text-slate-600 leading-relaxed line-clamp-3">
-                    {item.summary}
-                  </p>
-
-                  {item.sourceName && (
-                    <div className="pt-2 flex items-center text-[10px] text-slate-500 font-medium">
-                      <Globe className="w-3 h-3 mr-1 text-emerald-600 flex-shrink-0" />
-                      <span className="truncate">{item.sourceName}</span>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {filteredResources.map((item) => {
+              const cat = CATEGORY_STYLE[item.category] ?? CATEGORY_STYLE.SEGREGATION;
+              const TypeIcon = item.type === 'video' ? Video : BookOpen;
+              const pts = Math.min(5, resourcePointsMap[item.id] ?? 0);
+              const isRead = item.type === 'article' && readingStatus?.completed_article_ids.includes(item.id);
+              const extHref = item.type === 'video' ? item.externalWatchUrl || item.videoUrl : item.articleUrl;
+              return (
+                <article
+                  key={item.id}
+                  className="group relative flex flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm transition-shadow hover:shadow-md"
+                >
+                  <span className={cn('h-1.5 w-full', cat.bar)} />
+                  <div className="flex flex-1 flex-col p-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={cn('inline-flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold', cat.chip)}>
+                        <TypeIcon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{item.badge}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 text-xs text-slate-500">
+                        <Clock className="h-3.5 w-3.5 text-slate-400" />
+                        {item.durationOrReadTime}
+                      </span>
                     </div>
-                  )}
-                </div>
 
-                <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between gap-2">
-                  {item.type === 'video' && (item.externalWatchUrl || item.videoUrl) ? (
-                    <a
-                      href={item.externalWatchUrl || item.videoUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Watch video: ${item.title}`}
-                      className="inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-semibold bg-civic-forest text-white hover:bg-civic-forestHover transition-colors shadow-soft-raised"
-                    >
-                      <Play className="w-3.5 h-3.5 mr-1.5 fill-current" />
-                      Watch Video
-                      <ExternalLink className="w-3 h-3 ml-1.5 opacity-80" />
-                    </a>
-                  ) : item.articleUrl ? (
-                    <a
-                      href={item.articleUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Read guide: ${item.title}`}
-                      className="inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-semibold bg-civic-forest text-white hover:bg-civic-forestHover transition-colors shadow-soft-raised"
-                    >
-                      <BookOpen className="w-3.5 h-3.5 mr-1.5" />
-                      Read Guide
-                      <ExternalLink className="w-3 h-3 ml-1.5 opacity-80" />
-                    </a>
-                  ) : (
-                    <span className="text-[11px] font-semibold text-emerald-800 flex items-center">
-                      <BookOpen className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
-                      Read Guide
-                    </span>
-                  )}
-                  <button
-                    onClick={() => openResource(item)}
-                    className="inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-civic-forest hover:bg-civic-forest hover:text-white transition-colors shadow-soft-raised"
-                  >
-                    View Details
-                  </button>
-                </div>
-              </div>
-            ))}
+                    <h3 className={`${D} mt-3 text-lg font-bold leading-snug text-[#082f23]`}>{item.title}</h3>
+                    <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-slate-600">{item.summary}</p>
+
+                    {item.sourceName && (
+                      <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500">
+                        <Globe className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <span className="truncate">{item.sourceName}</span>
+                      </p>
+                    )}
+
+                    <div className="mt-auto pt-4">
+                      <div className="mb-3 flex items-center gap-2.5">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className="h-full rounded-full bg-[#b6f23a] transition-all"
+                            style={{ width: `${(pts / 5) * 100}%` }}
+                          />
+                        </div>
+                        <span className="text-xs font-semibold tabular-nums text-slate-500">
+                          {pts >= 5 ? 'Mastered' : `${pts} / 5 pts`}
+                        </span>
+                        {isRead && (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                            <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                            Read
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                        <button
+                          onClick={() => openResource(item)}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0b5d3f] px-3.5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48]"
+                        >
+                          {item.type === 'video' ? (
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                          ) : (
+                            <BookOpen className="h-3.5 w-3.5" />
+                          )}
+                          {item.type === 'video' ? 'Watch here' : 'Read here'}
+                        </button>
+                        {extHref && (
+                          <a
+                            href={extHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`${item.type === 'video' ? 'Watch video' : 'Read guide'} on the original site: ${item.title}`}
+                            className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-800 hover:underline"
+                          >
+                            {item.type === 'video' ? 'YouTube' : 'Original source'}
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>
 
-      {/* Community Waste Governance FAQ Section */}
-      <section className="bg-[#FAFDFB] rounded-3xl border border-slate-200/80 shadow-soft-raised p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="space-y-0.5">
-            <div className="inline-flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-civic-forest">
-              <HelpCircle className="w-3.5 h-3.5 text-civic-emerald" />
-              <span>Civic Knowledge Base</span>
+      {/* ============ FAQ and targets ============ */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <section aria-labelledby="faq-title" className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6 lg:col-span-8">
+          <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 id="faq-title" className={`${D} flex items-center gap-2 text-xl font-extrabold tracking-tight text-[#082f23]`}>
+                <HelpCircle className="h-5 w-5 text-emerald-600" />
+                Common questions
+              </h2>
+              <p className="mt-0.5 text-sm text-slate-500">
+                Collection rules and citizen guidelines in Barangay Sabang, Lipa City.
+              </p>
             </div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
-              Frequently Asked Community Waste Questions (FAQs)
-            </h2>
-            <p className="text-xs text-slate-500">
-              Official legal policies, collection rules, and citizen guidelines in Barangay Sabang, Lipa City
-            </p>
-          </div>
-          <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200 self-start sm:self-auto">
-            {CIVIC_FAQS.length} Key Policies
-          </span>
-        </div>
-
-        <div className="space-y-2.5 pt-1">
-          {CIVIC_FAQS.map((faq, idx) => {
-            const isOpen = openFaqIndex === idx;
-            return (
-              <div
-                key={idx}
-                className="rounded-2xl border border-slate-200/90 overflow-hidden bg-white transition-all shadow-sm"
-              >
-                <button
-                  type="button"
-                  onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
-                  aria-expanded={isOpen}
-                  className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-emerald-50/50 transition-colors"
-                >
-                  <span className="text-xs sm:text-sm font-bold text-slate-900 flex items-center">
-                    <span className="w-6 h-6 rounded-lg bg-emerald-100 text-civic-forest flex items-center justify-center font-mono text-xs mr-2.5 flex-shrink-0">
-                      {idx + 1}
-                    </span>
-                    {faq.q}
-                  </span>
-                  {isOpen ? (
-                    <ChevronUp className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                  )}
-                </button>
-                {isOpen && (
-                  <div className="px-4 pb-4 pt-1 text-xs text-slate-600 leading-relaxed border-t border-slate-100 bg-slate-50/50">
-                    <p className="pl-8.5">{faq.a}</p>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Community Environmental Benchmarks & MRF Operations Card */}
-      <section className="bg-gradient-to-r from-slate-900 via-slate-800 to-emerald-950 rounded-3xl p-6 sm:p-8 text-white shadow-soft-raised relative overflow-hidden">
-        <div className="relative z-10 space-y-4">
-          <div className="space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 bg-emerald-950/60 px-3 py-1 rounded-full border border-emerald-500/30 inline-block">
-              Barangay Sabang Sustainability Targets
+            <span className="self-start rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 sm:self-auto">
+              {CIVIC_FAQS.length} key policies
             </span>
-            <h2 className="text-lg sm:text-xl font-bold tracking-tight">
-              Community Waste Diversion &amp; Climate Action Framework
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {CIVIC_FAQS.map((faq, idx) => {
+              const isOpen = openFaqIndex === idx;
+              return (
+                <div key={idx}>
+                  <button
+                    type="button"
+                    onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
+                    aria-expanded={isOpen}
+                    className="flex w-full items-center justify-between gap-4 py-4 text-left"
+                  >
+                    <span className={cn('text-[15px] font-bold leading-snug', isOpen ? 'text-emerald-800' : 'text-slate-900')}>
+                      {faq.q}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        'h-5 w-5 shrink-0 text-slate-400 transition-transform',
+                        isOpen && 'rotate-180 text-emerald-700'
+                      )}
+                    />
+                  </button>
+                  {isOpen && (
+                    <p className="max-w-2xl pb-5 pr-9 text-[15px] leading-relaxed text-slate-600">{faq.a}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section
+          aria-labelledby="targets-title"
+          className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0b5d3f] to-[#082f23] p-5 text-white sm:p-6 lg:col-span-4"
+        >
+          <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-[#b6f23a]/10 blur-3xl" />
+          <div className="relative">
+            <h2 id="targets-title" className={`${D} text-xl font-extrabold leading-tight tracking-tight`}>
+              Sabang&apos;s waste targets
             </h2>
-            <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-              Under our 10-Year Solid Waste Management Plan in accordance with Section 16 of RA 9003, Barangay Sabang actively monitors diversion, source discipline, and composting operations.
+            <p className="mt-1 text-sm leading-relaxed text-emerald-50/75">
+              From our 10-Year Solid Waste Management Plan, under Section 16 of RA 9003.
             </p>
+
+            <dl className="mt-4 divide-y divide-white/10">
+              {[
+                { v: '≥ 45%', t: 'Landfill diversion target', d: 'Diverted through MRF recovery and home composting' },
+                { v: '4 streams', t: 'Mandatory sorting', d: 'Biodegradable, recyclable, residual and hazardous' },
+                { v: 'Zero', t: 'Open burning tolerance', d: 'Residential pagsisiga is banned (RA 8749)' },
+                { v: 'SAB-Points', t: 'Civic rewards', d: 'Earn points for clean community sorting' },
+              ].map((s) => (
+                <div key={s.t} className="py-3 first:pt-0 last:pb-0">
+                  <dt className={`${D} text-2xl font-extrabold leading-none text-[#b6f23a]`}>{s.v}</dt>
+                  <dd className="mt-1 text-sm font-semibold">{s.t}</dd>
+                  <dd className="text-sm text-emerald-50/70">{s.d}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
+        </section>
+      </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2">
-            <div className="bg-white/10 rounded-2xl p-4 backdrop-blur-sm border border-white/10 space-y-1">
-              <span className="text-xl sm:text-2xl font-black text-emerald-300 font-mono">≥ 45%</span>
-              <span className="text-[10px] uppercase font-bold text-slate-300 block">Landfill Diversion Target</span>
-              <p className="text-[10px] text-slate-400 leading-tight">Diverted via MRF recovery and home composting</p>
-            </div>
-            <div className="bg-white/10 rounded-2xl p-4 backdrop-blur-sm border border-white/10 space-y-1">
-              <span className="text-xl sm:text-2xl font-black text-blue-300 font-mono">4 Streams</span>
-              <span className="text-[10px] uppercase font-bold text-slate-300 block">Mandatory Sorting</span>
-              <p className="text-[10px] text-slate-400 leading-tight">Biodegradable, Recyclable, Residual &amp; Hazardous</p>
-            </div>
-            <div className="bg-white/10 rounded-2xl p-4 backdrop-blur-sm border border-white/10 space-y-1">
-              <span className="text-xl sm:text-2xl font-black text-amber-300 font-mono">Zero</span>
-              <span className="text-[10px] uppercase font-bold text-slate-300 block">Open Burning Tolerance</span>
-              <p className="text-[10px] text-slate-400 leading-tight">100% ban on residential pagsisiga (RA 8749)</p>
-            </div>
-            <div className="bg-white/10 rounded-2xl p-4 backdrop-blur-sm border border-white/10 space-y-1">
-              <span className="text-xl sm:text-2xl font-black text-teal-300 font-mono">SAB-Points</span>
-              <span className="text-[10px] uppercase font-bold text-slate-300 block">Civic Incentives</span>
-              <p className="text-[10px] text-slate-400 leading-tight">Gamified rewards for clean community sorting</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="absolute right-0 top-0 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-      </section>
-
-      {/* Reader / Video Modal Dialog */}
+      {/* ============ Reader / video dialog ============ */}
       {activeModalItem && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-title"
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#082f23]/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
         >
-          {/* Celebratory Floating Toast when points are earned */}
+          {/* Floating toast when points are earned */}
           {heartbeatToast && (
-            <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[70] bg-gradient-to-r from-civic-forest to-emerald-700 text-white px-5 py-3 rounded-2xl shadow-2xl border-2 border-emerald-300 flex items-center gap-3 animate-bounce">
-              <Sparkles className="w-5 h-5 text-emerald-200 animate-spin flex-shrink-0" />
+            <div
+              role="status"
+              className="fixed left-1/2 top-6 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-2xl bg-[#082f23] px-5 py-3 text-white shadow-2xl ring-2 ring-[#b6f23a]"
+            >
+              <Sparkles className="h-5 w-5 shrink-0 text-[#b6f23a]" />
               <div>
-                <p className="text-sm font-extrabold">{heartbeatToast}</p>
+                <p className="text-sm font-bold">{heartbeatToast}</p>
                 {refreshedPoints !== null && (
-                  <p className="text-[11px] text-emerald-100 font-medium">Current Balance: {refreshedPoints} SAB-Points</p>
+                  <p className="text-xs text-emerald-100/80">Balance: {refreshedPoints} SAB-Points</p>
                 )}
               </div>
             </div>
           )}
 
-          <div className="neu-modal rounded-3xl max-w-2xl w-full p-6 sm:p-8 border border-slate-200/70 shadow-neu-raised space-y-5 my-8 max-h-[90vh] overflow-y-auto relative">
-            {/* Sticky Floating Circular Auto-Earning Widget — Visible All Throughout Reading */}
-            <div className="sticky top-0 z-30 flex items-center justify-between -mx-6 sm:-mx-8 px-6 sm:px-8 py-2.5 bg-white/95 backdrop-blur-md border-b border-emerald-100/90 shadow-sm -mt-6 sm:-mt-8 mb-2">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-                <span className="text-xs font-bold text-slate-800 tracking-tight">
-                  {((resourcePointsMap[activeModalItem.id] ?? 0) >= 5)
-                    ? 'Guide Mastered (5/5 Pts)'
-                    : isPaused
-                    ? 'Auto-Points Paused'
-                    : 'Auto-Earning SAB-Points'}
+          <div className="relative flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
+            {/* Auto-earning bar, visible the whole time you read */}
+            <div className="flex shrink-0 items-center justify-between gap-3 bg-[#0b5d3f] px-5 py-2.5 text-white sm:px-7">
+              <div className="flex items-center gap-2.5">
+                <span className="relative flex h-2.5 w-2.5">
+                  {!isPaused && !modalMastered && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#b6f23a] opacity-75" />
+                  )}
+                  <span className={cn('relative inline-flex h-2.5 w-2.5 rounded-full', isPaused ? 'bg-amber-300' : 'bg-[#b6f23a]')} />
+                </span>
+                <span className="text-sm font-bold">
+                  {modalMastered ? 'Guide mastered' : isPaused ? 'Points paused' : 'Earning SAB-Points'}
                 </span>
               </div>
 
-              {/* The Literal Circle Itself */}
               <div className="flex items-center gap-3">
                 <div className="text-right">
-                  <span className="text-xs font-black text-emerald-950 font-mono block">
-                    {Math.min(5, resourcePointsMap[activeModalItem.id] ?? 0)} / 5 pts
-                  </span>
-                  <span className="text-[10px] text-emerald-700 font-medium block">
-                    {((resourcePointsMap[activeModalItem.id] ?? 0) >= 5)
-                      ? '✓ Mastered'
-                      : isPaused
-                      ? 'Inactive tab'
-                      : `+1 pt in ${secondsLeft}s`}
+                  <span className="block text-sm font-bold tabular-nums">{modalPts} / 5 pts</span>
+                  <span className="block text-xs text-emerald-100/80">
+                    {modalMastered ? 'All points earned' : isPaused ? 'Come back to this tab' : `+1 point in ${secondsLeft}s`}
                   </span>
                 </div>
-
-                {/* SVG Mini Circle */}
-                <div className="relative flex items-center justify-center flex-shrink-0 w-11 h-11">
-                  <svg width="44" height="44" className="transform -rotate-90">
+                <div className="relative flex h-11 w-11 shrink-0 items-center justify-center">
+                  <svg width="44" height="44" className="-rotate-90" aria-hidden="true">
+                    <circle cx="22" cy="22" r="18" stroke="rgba(255,255,255,0.2)" strokeWidth="3.5" fill="none" />
                     <circle
                       cx="22"
                       cy="22"
                       r="18"
-                      stroke="#E2E8F0"
+                      stroke="#b6f23a"
                       strokeWidth="3.5"
-                      fill="#F0FDF4"
-                    />
-                    <circle
-                      cx="22"
-                      cy="22"
-                      r="18"
-                      stroke={((resourcePointsMap[activeModalItem.id] ?? 0) >= 5) ? '#059669' : '#10B981'}
-                      strokeWidth="3.5"
-                      fill="transparent"
+                      fill="none"
                       strokeDasharray={2 * Math.PI * 18}
-                      strokeDashoffset={
-                        ((resourcePointsMap[activeModalItem.id] ?? 0) >= 5)
-                          ? 0
-                          : 2 * Math.PI * 18 * (secondsLeft / 45)
-                      }
+                      strokeDashoffset={modalMastered ? 0 : 2 * Math.PI * 18 * (secondsLeft / 45)}
                       strokeLinecap="round"
                       className="transition-all duration-1000 ease-linear"
                     />
                   </svg>
                   <div className="absolute inset-0 flex items-center justify-center">
-                    {((resourcePointsMap[activeModalItem.id] ?? 0) >= 5) ? (
-                      <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                    {modalMastered ? (
+                      <CheckCircle2 className="h-5 w-5 text-[#b6f23a]" />
                     ) : (
-                      <span className="text-[11px] font-extrabold font-mono text-emerald-950">
-                        {secondsLeft}s
-                      </span>
+                      <span className="text-xs font-bold tabular-nums">{secondsLeft}s</span>
                     )}
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1">
-                <span className={cn('px-2.5 py-0.5 rounded-full text-[10px] font-bold border inline-block', activeModalItem.badgeColor)}>
-                  {activeModalItem.badge} • {activeModalItem.durationOrReadTime}
-                </span>
-                <h2 id="modal-title" className="text-lg sm:text-xl font-bold text-slate-900">
-                  {activeModalItem.title}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {activeModalItem.subtitle}
-                </p>
-              </div>
-              <button
-                onClick={closeResource}
-                aria-label="Close modal"
-                className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* If Video: Render Player */}
-            {activeModalItem.type === 'video' && activeModalItem.videoUrl && (
-              <div className="space-y-2">
-                <div className="aspect-video rounded-2xl overflow-hidden shadow-soft-raised border border-slate-300 bg-slate-900">
-                  <iframe
-                    title={activeModalItem.title}
-                    src={`${activeModalItem.videoUrl}?rel=0`}
-                    className="w-full h-full border-0"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
+            {/* Scrolling article */}
+            <div
+              ref={articleContentRef}
+              onScroll={handleArticleScroll}
+              className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-8"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <span
+                    className={cn(
+                      'inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                      (CATEGORY_STYLE[activeModalItem.category] ?? CATEGORY_STYLE.SEGREGATION).chip
+                    )}
+                  >
+                    {activeModalItem.badge} · {activeModalItem.durationOrReadTime}
+                  </span>
+                  <h2 id="modal-title" className={`${D} mt-2 text-2xl font-extrabold leading-tight tracking-tight text-[#082f23]`}>
+                    {activeModalItem.title}
+                  </h2>
+                  <p className="mt-1.5 text-[15px] leading-relaxed text-slate-500">{activeModalItem.subtitle}</p>
                 </div>
-                {(activeModalItem.externalWatchUrl || activeModalItem.videoUrl) && (
-                  <div className="flex justify-between items-center pt-1">
-                    <span className="text-xs text-slate-500 font-medium">Official Video Link</span>
+                <button
+                  onClick={closeResource}
+                  aria-label="Close guide"
+                  className="shrink-0 rounded-full p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {activeModalItem.type === 'video' && activeModalItem.videoUrl && (
+                <div className="space-y-2">
+                  <div className="aspect-video overflow-hidden rounded-2xl bg-slate-900 shadow-md">
+                    <iframe
+                      title={activeModalItem.title}
+                      src={`${activeModalItem.videoUrl}?rel=0`}
+                      className="h-full w-full border-0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  </div>
+                  {(activeModalItem.externalWatchUrl || activeModalItem.videoUrl) && (
                     <a
                       href={activeModalItem.externalWatchUrl || activeModalItem.videoUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center text-xs font-semibold text-emerald-700 hover:text-emerald-900 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200 transition-colors"
+                      className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:underline"
                     >
-                      <Play className="w-3 h-3 mr-1.5 fill-current" />
-                      Watch Video on YouTube
-                      <ExternalLink className="w-3 h-3 ml-1.5 opacity-80" />
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      Watch on YouTube
+                      <ExternalLink className="h-3.5 w-3.5" />
                     </a>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Reading Content */}
-            <div
-              ref={articleContentRef}
-              role="region"
-              aria-label="Article content"
-              onScroll={handleArticleScroll}
-              className="max-h-60 overflow-y-auto space-y-3 text-xs sm:text-sm text-slate-700 leading-relaxed pr-2"
-            >
-              {activeModalItem.content.map((p, idx) => (
-                <p key={idx}>{p}</p>
-              ))}
-            </div>
-
-            {/* If Article with verified URL: Render Reliable Source Banner */}
-            {activeModalItem.type === 'article' && activeModalItem.articleUrl && (
-              <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-soft-pressed">
-                <div className="space-y-0.5">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                    Verified Reliable Internet Source
-                  </span>
-                  <p className="text-xs font-semibold text-slate-800">
-                    {activeModalItem.sourceName || 'Official External Reference'}
-                  </p>
+                  )}
                 </div>
-                <a
-                  href={activeModalItem.articleUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-semibold bg-civic-forest text-white hover:bg-civic-forestHover transition-colors shadow-soft-raised self-start sm:self-auto flex-shrink-0"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-                  Read Full Official Source
-                </a>
-              </div>
-            )}
+              )}
 
-            {/* Key Takeaways */}
-            <div className="bg-emerald-50/80 rounded-2xl p-4 border border-emerald-200/80 space-y-2">
-              <h4 className="text-xs font-bold text-emerald-950 uppercase tracking-wider flex items-center">
-                <Sparkles className="w-3.5 h-3.5 mr-1.5 text-emerald-700" />
-                Key Citizen Takeaways
-              </h4>
-              <ul className="text-xs text-emerald-900 space-y-1.5">
-                {activeModalItem.keyTakeaways.map((tip, idx) => (
-                  <li key={idx} className="flex items-start">
-                    <CheckCircle2 className="w-3.5 h-3.5 mr-2 text-emerald-600 flex-shrink-0 mt-0.5" />
-                    <span>{tip}</span>
-                  </li>
+              {/* Article text */}
+              <div role="region" aria-label="Article content" className="max-w-2xl space-y-4">
+                {activeModalItem.content.map((p, idx) => (
+                  <p
+                    key={idx}
+                    className={cn(
+                      idx === 0 ? 'text-lg font-medium leading-8 text-slate-800' : 'text-base leading-7 text-slate-700'
+                    )}
+                  >
+                    {p}
+                  </p>
                 ))}
-              </ul>
+              </div>
+
+              {/* Key takeaways */}
+              <div className="rounded-2xl bg-[#f4f8f5] p-5">
+                <h4 className={`${D} flex items-center gap-2 text-base font-bold text-[#082f23]`}>
+                  <Sparkles className="h-4 w-4 text-emerald-600" />
+                  Key takeaways
+                </h4>
+                <ul className="mt-3 space-y-2.5 text-[15px] text-slate-700">
+                  {activeModalItem.keyTakeaways.map((tip, idx) => (
+                    <li key={idx} className="flex items-start gap-2.5">
+                      <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-600" />
+                      <span className="leading-relaxed">{tip}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Source banner for articles */}
+              {activeModalItem.type === 'article' && activeModalItem.articleUrl && (
+                <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-500">Verified source</p>
+                    <p className="text-sm font-bold text-slate-800">
+                      {activeModalItem.sourceName || 'Official external reference'}
+                    </p>
+                  </div>
+                  <a
+                    href={activeModalItem.articleUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-10 shrink-0 items-center gap-1.5 self-start rounded-xl bg-[#0b5d3f] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] sm:self-auto"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    Read the full source
+                  </a>
+                </div>
+              )}
             </div>
 
-            {/* Close action */}
-            <div className="pt-2 flex justify-end">
+            <div className="flex shrink-0 justify-end border-t border-slate-100 bg-white px-5 py-3 sm:px-8">
               <button
                 onClick={closeResource}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-civic-forest text-white hover:bg-civic-forestHover transition-colors shadow-soft-raised"
+                className="h-10 rounded-xl bg-[#0b5d3f] px-5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48]"
               >
-                Close Guide
+                Close guide
               </button>
             </div>
           </div>
