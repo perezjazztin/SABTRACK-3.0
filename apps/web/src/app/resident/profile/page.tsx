@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { Bricolage_Grotesque } from 'next/font/google';
 import { useAuth } from '@/lib/auth-context';
 import {
-  User,
   Shield,
   Mail,
   Calendar,
@@ -14,7 +14,6 @@ import {
   Award,
   Bell,
   CheckCircle2,
-  AlertTriangle,
   Clock,
   Sparkles,
   FileText,
@@ -23,15 +22,17 @@ import {
   Save,
   X,
   RefreshCw,
-  Trash2,
   Layers,
   HeartHandshake,
   Lock,
-  ExternalLink,
+  Leaf,
 } from 'lucide-react';
 import { getMyPointsSummary, getMyReports } from '@/lib/api-client';
 import { ResidentPointsSummary } from '@/types/gamification';
 import { ReportListResponse } from '@/types/reports';
+
+const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
+const D = 'font-[family-name:var(--font-display)]';
 
 // Structure representing editable household contact details and notification channel preferences.
 interface ResidentPreferences {
@@ -54,6 +55,101 @@ const DEFAULT_PREFERENCES: ResidentPreferences = {
   reportNotifications: true,
 };
 
+const BADGES = [
+  {
+    icon: Sparkles,
+    box: 'bg-amber-100 text-amber-600',
+    chip: 'bg-emerald-50 text-emerald-800',
+    title: 'Model Segregator 2026',
+    desc: 'Maintained 100% proper segregation of compostable and recyclable wastes.',
+    tag: 'Earned Jan 2026',
+  },
+  {
+    icon: ShieldCheck,
+    box: 'bg-sky-100 text-sky-600',
+    chip: 'bg-sky-50 text-sky-800',
+    title: 'Vigilant Citizen',
+    desc: 'Reported open illegal dump sites that were verified and resolved by barangay staff.',
+    tag: 'Verified LGU report',
+  },
+  {
+    icon: Layers,
+    box: 'bg-emerald-100 text-emerald-600',
+    chip: 'bg-emerald-50 text-emerald-800',
+    title: 'Organic Composter',
+    desc: 'Diverted over 30kg of kitchen biodegradable waste into backyard soil composting.',
+    tag: 'Earned Feb 2026',
+  },
+  {
+    icon: HeartHandshake,
+    box: 'bg-teal-100 text-teal-600',
+    chip: 'bg-teal-50 text-teal-800',
+    title: 'Bayanihan Volunteer',
+    desc: 'Active participant in the Sabang Lingap Kalinisan community clean-up drive.',
+    tag: 'Community service',
+  },
+];
+
+const cleanName = (n?: string | null) => (n ?? '').replace(/\s*\(\s*fictional\s*\)/gi, '').trim();
+
+// One labelled fact in a details list.
+function InfoRow({
+  icon: Icon,
+  label,
+  hint,
+  tone = 'bg-emerald-50 text-emerald-700',
+  children,
+}: {
+  icon: React.ElementType;
+  label: string;
+  hint?: React.ReactNode;
+  tone?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex gap-3.5 py-3.5 first:pt-0 last:pb-0">
+      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tone}`}>
+        <Icon className="h-4 w-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-medium text-slate-500">{label}</p>
+        <div className="mt-0.5 text-[15px] font-semibold leading-snug text-slate-900">{children}</div>
+        {hint && <p className="mt-0.5 text-sm text-slate-500">{hint}</p>}
+      </div>
+    </div>
+  );
+}
+
+// Tappable on/off switch for a notification channel.
+function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (next: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className="flex w-full items-center justify-between gap-3 py-1.5 text-left"
+    >
+      <span className="text-sm font-medium text-slate-700">{label}</span>
+      <span
+        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${on ? 'bg-[#0b5d3f]' : 'bg-slate-300'}`}
+      >
+        <span
+          className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${
+            on ? 'left-[1.375rem]' : 'left-0.5'
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
+const inputClass =
+  'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20';
+const disabledClass =
+  'w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm font-medium text-slate-500';
+
 // Resident profile component displaying citizen ID credentials, contact preferences, and data privacy safeguards.
 export default function ResidentProfilePage() {
   const { user } = useAuth();
@@ -68,6 +164,7 @@ export default function ResidentProfilePage() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editForm, setEditForm] = useState<ResidentPreferences>(DEFAULT_PREFERENCES);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
+  const [savedResidentId, setSavedResidentId] = useState<string | null>(null);
 
   // Load preferences from localStorage on mount
   useEffect(() => {
@@ -82,6 +179,11 @@ export default function ResidentProfilePage() {
       } catch {
         // Fallback to default preferences
       }
+      try {
+        setSavedResidentId(localStorage.getItem('sabtrack_registered_resident_id'));
+      } catch {
+        // Ignore storage access errors
+      }
     }
   }, []);
 
@@ -90,10 +192,7 @@ export default function ResidentProfilePage() {
   const loadCivicData = useCallback(async () => {
     setLoadingStats(true);
     try {
-      const [pts, rep] = await Promise.allSettled([
-        getMyPointsSummary(),
-        getMyReports(),
-      ]);
+      const [pts, rep] = await Promise.allSettled([getMyPointsSummary(), getMyReports()]);
 
       if (pts.status === 'fulfilled') {
         setPointsSummary(pts.value);
@@ -133,625 +232,553 @@ export default function ResidentProfilePage() {
     setTimeout(() => setSaveSuccessNotice(false), 4000);
   };
 
+  // Flips one notification channel straight from the page and saves it.
+  const updateChannel = (key: 'smsAlerts' | 'emailBulletins' | 'reportNotifications', value: boolean) => {
+    const next = { ...preferences, [key]: value };
+    setPreferences(next);
+    setEditForm(next);
+    try {
+      localStorage.setItem('sabtrack_resident_profile_prefs', JSON.stringify(next));
+    } catch {
+      // Ignore localStorage quota errors
+    }
+    setSaveSuccessNotice(true);
+    setTimeout(() => setSaveSuccessNotice(false), 4000);
+  };
+
   // Formatted Resident ID (prioritizes backend resident_id_num or locally saved registration ID)
-  const savedResidentId = typeof window !== 'undefined' ? localStorage.getItem('sabtrack_registered_resident_id') : null;
-  const residentId = user?.resident_id_num || savedResidentId || (user?.id ? `SAB-2026-${String(user.id).padStart(4, '0')}` : 'SAB-2026-0001');
+  const residentId =
+    user?.resident_id_num ||
+    savedResidentId ||
+    (user?.id ? `SAB-2026-${String(user.id).padStart(4, '0')}` : 'SAB-2026-0001');
   const pointsBalance = pointsSummary?.total_points ?? 150;
   const ecoTier = pointsSummary?.tier ?? 'Green Champion';
   const totalReportsCount = reportsData?.total ?? 3;
   const resolvedReportsCount = reportsData?.items
     ? reportsData.items.filter((r) => r.status === 'RESOLVED').length
     : 2;
+  const fullName = cleanName(user?.full_name);
+
+  const channelRows: { key: 'smsAlerts' | 'emailBulletins' | 'reportNotifications'; text: string }[] = [
+    { key: 'smsAlerts', text: 'SMS truck arrival alerts (30 minutes before)' },
+    { key: 'emailBulletins', text: 'Weekly email collection bulletins' },
+    { key: 'reportNotifications', text: 'Live updates on your submitted reports' },
+  ];
 
   return (
-    <div className="space-y-8">
-      {/* Toast Notification */}
+    <div className={`${display.variable} space-y-4`}>
+      {/* Saved notice */}
       {saveSuccessNotice && (
-        <div className="neu-card rounded-2xl border-l-4 border-l-emerald-600 bg-emerald-50/90 p-4 shadow-neu-raised flex items-center justify-between text-emerald-900 transition-all">
-          <div className="flex items-center space-x-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
-            <p className="text-xs sm:text-sm font-semibold">
-              Residency preferences and notification settings have been updated successfully!
-            </p>
+        <div
+          role="status"
+          className="flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900"
+        >
+          <div className="flex items-center gap-3">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+            <p className="text-sm font-semibold">Your details and notification settings were saved.</p>
           </div>
           <button
             onClick={() => setSaveSuccessNotice(false)}
-            className="text-emerald-700 hover:text-emerald-950 p-1 rounded-lg"
+            className="rounded-lg p-1 text-emerald-700 hover:text-emerald-950"
             aria-label="Close alert"
           >
-            <X className="w-4 h-4" />
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
 
-      {/* Main Profile Header Card */}
-      <div className="neu-card rounded-3xl border border-slate-200/70 p-7 sm:p-9 shadow-neu-raised">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="flex items-start sm:items-center space-x-5">
-            <div className="neu-socket w-20 h-20 rounded-3xl flex items-center justify-center font-black text-3xl text-civic-forest shadow-neu-sunken flex-shrink-0 border border-slate-200/70">
-              {user?.full_name?.charAt(0) || 'R'}
-            </div>
-            <div className="space-y-1.5 min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-2xl sm:text-3xl font-black text-civic-slate tracking-tight">
-                  {user?.full_name || 'Resident Citizen'}
-                </h2>
-                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-civic-forest border border-emerald-300 shadow-neu-xs">
-                  <ShieldCheck className="w-3.5 h-3.5 mr-1 text-civic-forest" />
-                  Verified Citizen
-                </span>
-              </div>
-              <p className="text-xs sm:text-sm text-slate-500 font-medium">
-                {user?.email} &bull; Official Barangay Sabang Citizen Portal
-              </p>
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                <span className="font-mono px-2.5 py-0.5 rounded-lg bg-emerald-900/5 text-civic-forest font-bold border border-slate-200/70">
-                  ID: {residentId}
-                </span>
-                <span className="text-slate-500 font-medium flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-civic-emerald" />
-                  Barangay Sabang, Lipa City, 4217
-                </span>
-                <span className="text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full font-bold text-[11px] border border-emerald-200">
-                  Citizen in Good Standing
-                </span>
-              </div>
-            </div>
-          </div>
+      {/* ============ Identity header ============ */}
+      <section className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0b5d3f] via-[#0a6b48] to-[#0f5a52] p-5 text-white shadow-[0_24px_60px_-28px_rgba(6,78,59,0.65)] sm:p-7">
+        <div className="pointer-events-none absolute -right-24 -top-24 h-[26rem] w-[26rem] rounded-full border border-white/10" />
+        <div className="pointer-events-none absolute -right-10 -top-10 h-[17rem] w-[17rem] rounded-full border border-white/10" />
+        <div className="pointer-events-none absolute -bottom-28 left-1/4 h-60 w-60 rounded-full bg-[#b6f23a]/10 blur-3xl" />
 
-          {/* Action Buttons */}
-          <div className="flex items-center gap-3 self-start md:self-center">
-            <button
-              onClick={handleOpenEditModal}
-              className="neu-button inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold text-civic-forest hover:text-emerald-800 transition-all shadow-neu-raised"
-            >
-              <Edit3 className="w-4 h-4 text-civic-emerald" />
-              Edit Details
-            </button>
-            <button
-              onClick={loadCivicData}
-              disabled={loadingStats}
-              title="Refresh profile stats"
-              className="neu-button p-2.5 rounded-2xl text-slate-600 hover:text-civic-forest transition-all shadow-neu-raised"
-              aria-label="Refresh stats"
-            >
-              <RefreshCw className={`w-4 h-4 ${loadingStats ? 'animate-spin text-civic-forest' : ''}`} />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* KPI Stats Row: Eco Karma, Reports, Compliance, Purok Rank */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-        <div className="neu-card p-5 sm:p-6 rounded-3xl shadow-neu-raised space-y-2 border border-slate-200/70">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">
-              Eco-Karma Balance
-            </span>
-            <div className="neu-socket p-2 rounded-xl text-civic-forest">
-              <Award className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline space-x-2">
-            <span className="text-2xl sm:text-3xl font-black text-civic-forest">
-              {pointsBalance}
-            </span>
-            <span className="text-xs font-semibold text-slate-500">pts</span>
-          </div>
-          <p className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
-            <Sparkles className="w-3 h-3 text-civic-emerald" />
-            Tier: {ecoTier}
-          </p>
-        </div>
-
-        <div className="neu-card p-5 sm:p-6 rounded-3xl shadow-neu-raised space-y-2 border border-slate-200/70">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">
-              Reports Track Record
-            </span>
-            <div className="neu-socket p-2 rounded-xl text-civic-emerald">
-              <FileText className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline space-x-2">
-            <span className="text-2xl sm:text-3xl font-black text-slate-800">
-              {totalReportsCount}
-            </span>
-            <span className="text-xs font-semibold text-slate-500">filed</span>
-          </div>
-          <p className="text-[11px] font-bold text-slate-600">
-            {resolvedReportsCount} Resolved &bull; {totalReportsCount - resolvedReportsCount} Active
-          </p>
-        </div>
-
-        <div className="neu-card p-5 sm:p-6 rounded-3xl shadow-neu-raised space-y-2 border border-slate-200/70">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">
-              Segregation Rate
-            </span>
-            <div className="neu-socket p-2 rounded-xl text-emerald-600">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline space-x-2">
-            <span className="text-2xl sm:text-3xl font-black text-emerald-700">
-              98.5%
-            </span>
-            <span className="text-xs font-semibold text-emerald-600">rating</span>
-          </div>
-          <p className="text-[11px] font-bold text-emerald-700">
-            Zero Non-Compliance Violations
-          </p>
-        </div>
-
-        <div className="neu-card p-5 sm:p-6 rounded-3xl shadow-neu-raised space-y-2 border border-slate-200/70">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">
-              Civic Standing
-            </span>
-            <div className="neu-socket p-2 rounded-xl text-blue-600">
-              <Shield className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline space-x-2">
-            <span className="text-2xl sm:text-3xl font-black text-civic-slate">
-              Active
-            </span>
-          </div>
-          <p className="text-[11px] font-bold text-slate-600">
-            Clearance Valid for 2026
-          </p>
-        </div>
-      </div>
-
-      {/* Two Column Grid for Detailed Sections */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* Card 1: Household & Residency Demographics */}
-        <div className="neu-card rounded-3xl border border-slate-200/70 p-7 sm:p-8 shadow-neu-raised space-y-6">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-civic-slate uppercase tracking-wider flex items-center gap-2">
-              <Home className="w-4 h-4 text-civic-forest" />
-              Household &amp; Residency Details
-            </h3>
-            <span className="text-[11px] font-semibold text-slate-400">Sabang Census 2026</span>
-          </div>
-
-          <div className="space-y-4">
-            <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-start space-x-3.5">
-              <div className="neu-socket p-2.5 rounded-xl text-civic-forest flex-shrink-0">
-                <MapPin className="w-4 h-4" />
-              </div>
-              <div className="flex-1">
-                <span className="text-slate-400 uppercase tracking-wider text-[10px] font-bold">
-                  Assigned Purok / Area
-                </span>
-                <p className="font-bold text-slate-800 text-sm mt-0.5">
-                  {user?.area_id ? `Purok ${user.area_id} - Maharlika (Area ID #${user.area_id})` : 'Purok 2 - Maharlika, Barangay Sabang'}
-                </p>
-                <p className="text-xs text-slate-500 mt-0.5">{preferences.streetAddress}</p>
+        <div className="relative z-10 grid gap-6 lg:grid-cols-12 lg:items-center">
+          <div className="min-w-0 lg:col-span-7">
+            <div className="flex items-center gap-4 sm:gap-5">
+              <span
+                className={`${D} flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#b6f23a] text-3xl font-extrabold text-[#082f23] sm:h-20 sm:w-20 sm:text-4xl`}
+                aria-hidden="true"
+              >
+                {fullName.charAt(0).toUpperCase() || 'R'}
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-emerald-50/75">Your resident profile</p>
+                <h1 className={`${D} text-2xl font-extrabold leading-tight tracking-tight sm:text-[2rem]`}>
+                  {fullName || 'Resident Citizen'}
+                </h1>
+                <p className="mt-0.5 truncate text-sm text-emerald-50/80">{user?.email}</p>
               </div>
             </div>
 
-            <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-start space-x-3.5">
-              <div className="neu-socket p-2.5 rounded-xl text-civic-forest flex-shrink-0">
-                <Users className="w-4 h-4" />
-              </div>
-              <div className="flex-1">
-                <span className="text-slate-400 uppercase tracking-wider text-[10px] font-bold">
-                  Household Occupants
-                </span>
-                <p className="font-bold text-slate-800 text-sm mt-0.5">
-                  {preferences.householdMembers} Registered Family Members
-                </p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Residential Account Head: <span className="font-semibold">{user?.full_name}</span>
-                </p>
-              </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-semibold">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#d5fb8a]" />
+                Verified citizen
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-semibold">
+                <MapPin className="h-3.5 w-3.5 text-[#d5fb8a]" />
+                Barangay Sabang, Lipa City
+              </span>
             </div>
 
-            <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-start space-x-3.5">
-              <div className="neu-socket p-2.5 rounded-xl text-civic-forest flex-shrink-0">
-                <Layers className="w-4 h-4" />
-              </div>
-              <div className="flex-1">
-                <span className="text-slate-400 uppercase tracking-wider text-[10px] font-bold">
-                  Waste Generation Classification
-                </span>
-                <p className="font-bold text-slate-800 text-sm mt-0.5">
-                  {preferences.wasteCategory}
-                </p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Compliance Tier: Level 1 Segregation Mandatory (RA 9003)
-                </p>
-              </div>
-            </div>
-
-            <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-start space-x-3.5">
-              <div className="neu-socket p-2.5 rounded-xl text-civic-forest flex-shrink-0">
-                <Clock className="w-4 h-4" />
-              </div>
-              <div className="flex-1">
-                <span className="text-slate-400 uppercase tracking-wider text-[10px] font-bold">
-                  Collection Route &amp; Pickup Socket
-                </span>
-                <p className="font-bold text-slate-800 text-sm mt-0.5">
-                  Route A &bull; Bio (Mon/Wed/Fri 06:00 AM) &bull; Non-Bio (Tue/Sat 06:00 AM)
-                </p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Designated Drop Station: Curbside Sorting Socket #B-14
-                </p>
-              </div>
+            <div className="mt-5 flex items-center gap-2.5">
+              <button
+                onClick={handleOpenEditModal}
+                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#b6f23a] px-5 text-sm font-bold text-[#082f23] transition-colors hover:bg-[#c6f75c]"
+              >
+                <Edit3 className="h-4 w-4" />
+                Edit details
+              </button>
+              <button
+                onClick={loadCivicData}
+                disabled={loadingStats}
+                title="Refresh profile stats"
+                aria-label="Refresh stats"
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 text-white ring-1 ring-white/15 transition-colors hover:bg-white/20 disabled:opacity-60"
+              >
+                <RefreshCw className={`h-4 w-4 ${loadingStats ? 'animate-spin' : ''}`} />
+              </button>
             </div>
           </div>
-        </div>
 
-        {/* Card 2: Contact Information & Alert Channels */}
-        <div className="neu-card rounded-3xl border border-slate-200/70 p-7 sm:p-8 shadow-neu-raised space-y-6">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-civic-slate uppercase tracking-wider flex items-center gap-2">
-              <Phone className="w-4 h-4 text-civic-forest" />
-              Contact Information &amp; Hotlines
-            </h3>
-            <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-              Direct Desk Connected
-            </span>
-          </div>
-
-          <div className="space-y-4">
-            <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-start space-x-3.5">
-              <div className="neu-socket p-2.5 rounded-xl text-civic-forest flex-shrink-0">
-                <Mail className="w-4 h-4" />
-              </div>
-              <div className="flex-1">
-                <span className="text-slate-400 uppercase tracking-wider text-[10px] font-bold">
-                  Registered Email Address
-                </span>
-                <p className="font-bold text-slate-800 text-sm mt-0.5">{user?.email}</p>
-                <span className="inline-flex items-center text-[11px] font-medium text-emerald-700 mt-0.5">
-                  <CheckCircle2 className="w-3 h-3 mr-1 text-emerald-600" />
-                  Primary Authentication &amp; Notices Channel
-                </span>
-              </div>
-            </div>
-
-            <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-start space-x-3.5">
-              <div className="neu-socket p-2.5 rounded-xl text-civic-forest flex-shrink-0">
-                <Phone className="w-4 h-4" />
-              </div>
-              <div className="flex-1">
-                <span className="text-slate-400 uppercase tracking-wider text-[10px] font-bold">
-                  Mobile SMS Hotline Number
-                </span>
-                <p className="font-bold text-slate-800 text-sm mt-0.5">{preferences.phone}</p>
-                <span className="inline-flex items-center text-[11px] font-medium text-slate-500 mt-0.5">
-                  {preferences.smsAlerts ? '✓ SMS Truck Alerts Active' : '✕ SMS Alerts Muted'}
-                </span>
-              </div>
-            </div>
-
-            <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-start space-x-3.5">
-              <div className="neu-socket p-2.5 rounded-xl text-civic-forest flex-shrink-0">
-                <Bell className="w-4 h-4" />
-              </div>
-              <div className="flex-1">
-                <span className="text-slate-400 uppercase tracking-wider text-[10px] font-bold">
-                  Notification Dispatch Preferences
-                </span>
-                <div className="mt-1 flex flex-wrap gap-2 text-xs">
-                  <span className={`px-2 py-0.5 rounded-lg font-bold border ${preferences.smsAlerts ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
-                    SMS Reminders: {preferences.smsAlerts ? 'ON' : 'OFF'}
+          {/* Digital resident ID card */}
+          <div className="w-full max-w-md lg:col-span-5 lg:justify-self-end">
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-white/20 to-white/5 p-5 ring-1 ring-white/25 backdrop-blur-sm lg:-rotate-1">
+              <div className="pointer-events-none absolute -bottom-10 -right-8 h-36 w-36 rounded-full border border-white/15" />
+              <div className="pointer-events-none absolute -bottom-4 -right-2 h-24 w-24 rounded-full border border-white/15" />
+              <div className="relative flex items-center justify-between gap-3">
+                <span className="flex items-center gap-2 text-sm font-bold">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#b6f23a] text-[#082f23]">
+                    <Leaf className="h-4 w-4" />
                   </span>
-                  <span className={`px-2 py-0.5 rounded-lg font-bold border ${preferences.emailBulletins ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
-                    Email Bulletins: {preferences.emailBulletins ? 'ON' : 'OFF'}
-                  </span>
-                  <span className={`px-2 py-0.5 rounded-lg font-bold border ${preferences.reportNotifications ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
-                    Violation Updates: {preferences.reportNotifications ? 'ON' : 'OFF'}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-start space-x-3.5">
-              <div className="neu-socket p-2.5 rounded-xl text-red-500 flex-shrink-0">
-                <HeartHandshake className="w-4 h-4" />
-              </div>
-              <div className="flex-1">
-                <span className="text-slate-400 uppercase tracking-wider text-[10px] font-bold">
-                  Barangay Sabang Civic Hotlines
+                  SABTRACK Citizen ID
                 </span>
-                <p className="font-bold text-slate-800 text-xs mt-0.5">
-                  Barangay Hall: <span className="font-mono text-civic-forest font-bold">(043) 756-1234</span> &bull; Solid Waste Office: <span className="font-mono text-civic-forest font-bold">(043) 756-1235</span>
-                </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Lipa CDRRMO Emergency Hotline: 911 / (043) 756-2000
-                </p>
+                <span className="rounded-full bg-[#b6f23a] px-2.5 py-0.5 text-xs font-bold text-[#082f23]">
+                  Valid 2026
+                </span>
               </div>
-            </div>
-          </div>
-        </div>
-      </div>
 
-      {/* Civic Badges & Ecological Achievements */}
-      <div className="neu-card rounded-3xl border border-slate-200/70 p-7 sm:p-8 shadow-neu-raised space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-civic-slate uppercase tracking-wider flex items-center gap-2">
-              <Award className="w-4 h-4 text-civic-forest" />
-              Civic Eco-Badges &amp; Barangay Recognitions
-            </h3>
-            <p className="text-xs text-slate-500 mt-1">
-              Badges awarded by Barangay Sabang Solid Waste Management Committee for civic cooperation.
-            </p>
-          </div>
-          <span className="text-xs font-bold text-civic-forest bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full shadow-neu-xs">
-            4 Badges Earned
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-          <div className="neu-surface p-4.5 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-2">
-            <div className="neu-socket w-10 h-10 rounded-xl flex items-center justify-center text-amber-500">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="font-bold text-slate-800 text-sm">Model Segregator 2026</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Maintained 100% proper segregation of compostable and recyclable wastes.
+              <p className="relative mt-5 text-xs font-medium text-emerald-50/70">Resident ID</p>
+              <p className={`${D} relative text-2xl font-extrabold tracking-wide tabular-nums sm:text-3xl`}>
+                {residentId}
               </p>
-            </div>
-            <span className="inline-block text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-              Earned Jan 2026
-            </span>
-          </div>
 
-          <div className="neu-surface p-4.5 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-2">
-            <div className="neu-socket w-10 h-10 rounded-xl flex items-center justify-center text-blue-500">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="font-bold text-slate-800 text-sm">Vigilant Citizen</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Reported open illegal dump sites that were verified and resolved by barangay staff.
-              </p>
-            </div>
-            <span className="inline-block text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
-              Verified LGU Report
-            </span>
-          </div>
-
-          <div className="neu-surface p-4.5 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-2">
-            <div className="neu-socket w-10 h-10 rounded-xl flex items-center justify-center text-emerald-600">
-              <Layers className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="font-bold text-slate-800 text-sm">Organic Composter</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Diverted over 30kg of kitchen biodegradable waste into backyard soil composting.
-              </p>
-            </div>
-            <span className="inline-block text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-              Earned Feb 2026
-            </span>
-          </div>
-
-          <div className="neu-surface p-4.5 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-2">
-            <div className="neu-socket w-10 h-10 rounded-xl flex items-center justify-center text-teal-600">
-              <HeartHandshake className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="font-bold text-slate-800 text-sm">Bayanihan Volunteer</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Active participant in the Sabang Lingap Kalinisan community clean-up drive.
-              </p>
-            </div>
-            <span className="inline-block text-[10px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded">
-              Community Service
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Security, Data Privacy & Legal Compliance (RA 10173 & RA 9003) */}
-      <div className="neu-card rounded-3xl border border-slate-200/70 p-7 sm:p-8 shadow-neu-raised space-y-6">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-civic-slate uppercase tracking-wider flex items-center gap-2">
-            <Lock className="w-4 h-4 text-civic-forest" />
-            Data Privacy (RA 10173) &amp; Account Security
-          </h3>
-          <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
-            <Calendar className="w-3.5 h-3.5 text-civic-emerald" />
-            Enrolled: {user?.created_at ? new Date(user.created_at).toLocaleDateString() : 'Active 2026'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
-          <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-2">
-            <div className="flex items-center space-x-2 text-civic-forest font-bold text-xs">
-              <ShieldCheck className="w-4 h-4 text-civic-emerald" />
-              <span>RA 10173 Compliance</span>
-            </div>
-            <p className="text-slate-600 text-[11px] leading-relaxed">
-              Your household information and identity documents are stored in authenticated, encrypted storage. Personal data is never shared with third parties.
-            </p>
-          </div>
-
-          <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-2">
-            <div className="flex items-center space-x-2 text-civic-forest font-bold text-xs">
-              <Lock className="w-4 h-4 text-civic-emerald" />
-              <span>EXIF GPS Sanitization</span>
-            </div>
-            <p className="text-slate-600 text-[11px] leading-relaxed">
-              All incident photo evidence uploads undergo automated server-side EXIF/GPS scrubbing upon ingestion to safeguard resident location privacy.
-            </p>
-          </div>
-
-          <div className="neu-surface p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-2">
-            <div className="flex items-center space-x-2 text-civic-forest font-bold text-xs">
-              <CheckCircle2 className="w-4 h-4 text-civic-emerald" />
-              <span>Session &amp; CSRF Defense</span>
-            </div>
-            <p className="text-slate-600 text-[11px] leading-relaxed">
-              Active session secured with SHA-256 token hashing, HttpOnly browser isolation, and double-submit CSRF defense on state-mutating actions.
-            </p>
-          </div>
-        </div>
-
-        <div className="pt-2 border-t border-slate-200/70 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-500">
-          <p>
-            Need to request data modification or account deletion? Contact the Barangay Sabang Data Protection Officer at{' '}
-            <span className="font-semibold text-civic-forest">dpo@sabang-lipa.gov.ph</span>.
-          </p>
-          <span className="font-mono text-[10px] text-slate-400">
-            SABTRACK v3.0 &bull; BatStateU NEU Lipa &bull; RA 9003
-          </span>
-        </div>
-      </div>
-
-      {/* Edit Profile & Preferences Modal */}
-      {isEditModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
-          <div className="neu-card rounded-3xl border border-slate-200/70 p-6 sm:p-8 max-w-lg w-full shadow-neu-raised space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-200/70 pb-4">
-              <div className="flex items-center space-x-3">
-                <div className="neu-socket p-2.5 rounded-2xl text-civic-forest">
-                  <Edit3 className="w-5 h-5" />
+              <dl className="relative mt-4 grid grid-cols-2 gap-3 border-t border-white/15 pt-3 text-sm">
+                <div>
+                  <dt className="text-xs text-emerald-50/70">Assigned Purok</dt>
+                  <dd className="font-semibold">{user?.area_id ? `Purok ${user.area_id}` : 'Purok 2 - Maharlika'}</dd>
                 </div>
                 <div>
-                  <h3 className="text-lg font-black text-civic-slate">Edit Resident Profile</h3>
-                  <p className="text-xs text-slate-500">Update household details and alert channels</p>
+                  <dt className="text-xs text-emerald-50/70">Enrolled</dt>
+                  <dd className="font-semibold">
+                    {user?.created_at
+                      ? new Date(user.created_at).toLocaleDateString('en-PH', { month: 'short', year: 'numeric' })
+                      : '2026'}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ============ Stats ============ */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-slate-500">SAB-Points</span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+              <Award className="h-4 w-4" />
+            </span>
+          </div>
+          <p className={`${D} mt-2 text-3xl font-extrabold leading-none text-[#082f23] tabular-nums`}>
+            {pointsBalance}
+            <span className="ml-1 text-sm font-semibold text-slate-400">pts</span>
+          </p>
+          <p className="mt-3 inline-flex items-center gap-1 rounded-full bg-[#b6f23a]/30 px-2.5 py-1 text-sm font-bold text-[#082f23]">
+            <Sparkles className="h-3.5 w-3.5" />
+            {ecoTier}
+          </p>
+        </div>
+
+        <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-slate-500">Reports filed</span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-100 text-sky-700">
+              <FileText className="h-4 w-4" />
+            </span>
+          </div>
+          <p className={`${D} mt-2 text-3xl font-extrabold leading-none text-[#082f23] tabular-nums`}>
+            {totalReportsCount}
+          </p>
+          <div
+            className="mt-3 flex h-2 overflow-hidden rounded-full bg-slate-100"
+            role="img"
+            aria-label={`${resolvedReportsCount} resolved, ${totalReportsCount - resolvedReportsCount} active`}
+          >
+            <div
+              className="h-full bg-emerald-500"
+              style={{ width: `${totalReportsCount ? (resolvedReportsCount / totalReportsCount) * 100 : 0}%` }}
+            />
+            <div
+              className="h-full bg-amber-400"
+              style={{
+                width: `${totalReportsCount ? ((totalReportsCount - resolvedReportsCount) / totalReportsCount) * 100 : 0}%`,
+              }}
+            />
+          </div>
+          <p className="mt-2 text-sm font-semibold text-slate-600">
+            {resolvedReportsCount} resolved · {totalReportsCount - resolvedReportsCount} active
+          </p>
+        </div>
+
+        <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-slate-500">Segregation rate</span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+              <CheckCircle2 className="h-4 w-4" />
+            </span>
+          </div>
+          <p className={`${D} mt-2 text-3xl font-extrabold leading-none text-emerald-700 tabular-nums`}>98.5%</p>
+          <div
+            className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100"
+            role="progressbar"
+            aria-valuenow={98.5}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Segregation rate"
+          >
+            <div className="h-full rounded-full bg-emerald-500" style={{ width: '98.5%' }} />
+          </div>
+          <p className="mt-2 text-sm font-semibold text-slate-600">No violations on record</p>
+        </div>
+
+        <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-slate-500">Civic standing</span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
+              <Shield className="h-4 w-4" />
+            </span>
+          </div>
+          <p className={`${D} mt-2 flex items-center gap-2 text-3xl font-extrabold leading-none text-[#082f23]`}>
+            Active
+            <span className="h-2.5 w-2.5 rounded-full bg-[#b6f23a] ring-4 ring-[#b6f23a]/30" aria-hidden="true" />
+          </p>
+          <p className="mt-3 text-sm font-semibold text-slate-600">Clearance valid for 2026</p>
+        </div>
+      </div>
+
+      {/* ============ Household and contact ============ */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 className={`${D} flex items-center gap-2 text-lg font-extrabold tracking-tight text-[#082f23]`}>
+              <Home className="h-5 w-5 text-emerald-600" />
+              Household
+            </h2>
+            <span className="text-xs font-medium text-slate-400">Sabang Census 2026</span>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            <InfoRow icon={MapPin} label="Assigned Purok" hint={preferences.streetAddress}>
+              {user?.area_id
+                ? `Purok ${user.area_id} - Maharlika (Area ID #${user.area_id})`
+                : 'Purok 2 - Maharlika, Barangay Sabang'}
+            </InfoRow>
+            <InfoRow
+              icon={Users}
+              label="Household members"
+              hint={
+                <>
+                  Account head: <span className="font-semibold text-slate-700">{fullName}</span>
+                </>
+              }
+            >
+              {preferences.householdMembers} registered family members
+            </InfoRow>
+            <InfoRow icon={Layers} label="Waste classification" hint="Level 1 segregation is required (RA 9003)">
+              {preferences.wasteCategory}
+            </InfoRow>
+            <InfoRow icon={Clock} label="Collection route" hint="Drop station: Curbside Sorting Socket #B-14">
+              Route A · Bio (Mon/Wed/Fri 06:00 AM) · Non-bio (Tue/Sat 06:00 AM)
+            </InfoRow>
+          </div>
+        </section>
+
+        <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 className={`${D} flex items-center gap-2 text-lg font-extrabold tracking-tight text-[#082f23]`}>
+              <Phone className="h-5 w-5 text-emerald-600" />
+              Contact and alerts
+            </h2>
+            <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+              Barangay desk connected
+            </span>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            <InfoRow
+              icon={Mail}
+              label="Email address"
+              hint={
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Used for sign-in and notices
+                </span>
+              }
+            >
+              <span className="break-all">{user?.email}</span>
+            </InfoRow>
+            <InfoRow icon={Phone} label="Mobile number">
+              {preferences.phone}
+            </InfoRow>
+            <InfoRow icon={Bell} label="Notifications" hint="Changes save automatically">
+              <span className="mt-1 block divide-y divide-slate-100">
+                <Switch label="SMS truck alerts" on={preferences.smsAlerts} onChange={(v) => updateChannel('smsAlerts', v)} />
+                <Switch label="Email bulletins" on={preferences.emailBulletins} onChange={(v) => updateChannel('emailBulletins', v)} />
+                <Switch label="Report updates" on={preferences.reportNotifications} onChange={(v) => updateChannel('reportNotifications', v)} />
+              </span>
+            </InfoRow>
+            <InfoRow icon={HeartHandshake} label="Barangay hotlines" tone="bg-rose-50 text-rose-600">
+              <ul className="mt-1 space-y-1 text-sm font-medium text-slate-700">
+                <li className="flex justify-between gap-3">
+                  <span>Barangay Hall</span>
+                  <a href="tel:0437561234" className="font-bold text-emerald-800 hover:underline">
+                    (043) 756-1234
+                  </a>
+                </li>
+                <li className="flex justify-between gap-3">
+                  <span>Solid Waste Office</span>
+                  <a href="tel:0437561235" className="font-bold text-emerald-800 hover:underline">
+                    (043) 756-1235
+                  </a>
+                </li>
+                <li className="flex justify-between gap-3">
+                  <span>Lipa CDRRMO emergency</span>
+                  <span className="font-bold text-slate-800">911 / (043) 756-2000</span>
+                </li>
+              </ul>
+            </InfoRow>
+          </div>
+        </section>
+      </div>
+
+      {/* ============ Badges ============ */}
+      <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className={`${D} flex items-center gap-2 text-lg font-extrabold tracking-tight text-[#082f23]`}>
+              <Award className="h-5 w-5 text-emerald-600" />
+              Eco-badges and recognitions
+            </h2>
+            <p className="mt-0.5 text-sm text-slate-500">
+              Awarded by the Barangay Sabang Solid Waste Management Committee for civic cooperation.
+            </p>
+          </div>
+          <span className="self-start rounded-full bg-[#b6f23a] px-3 py-1 text-xs font-bold text-[#082f23] sm:self-auto">
+            {BADGES.length} badges earned
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {BADGES.map(({ icon: Icon, box, chip, title, desc, tag }) => (
+            <div key={title} className="flex flex-col rounded-2xl border border-slate-200/80 bg-[#f9fbf9] p-4">
+              <span className={`flex h-11 w-11 items-center justify-center rounded-2xl ${box}`}>
+                <Icon className="h-5 w-5" />
+              </span>
+              <h3 className={`${D} mt-3 text-base font-bold leading-snug text-[#082f23]`}>{title}</h3>
+              <p className="mt-1 flex-1 text-sm leading-relaxed text-slate-600">{desc}</p>
+              <span className={`mt-3 inline-flex self-start rounded-full px-2.5 py-1 text-xs font-semibold ${chip}`}>
+                {tag}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* ============ Privacy and security ============ */}
+      <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className={`${D} flex items-center gap-2 text-lg font-extrabold tracking-tight text-[#082f23]`}>
+            <Lock className="h-5 w-5 text-emerald-600" />
+            Data privacy and account security
+          </h2>
+          <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500">
+            <Calendar className="h-4 w-4 text-emerald-600" />
+            Enrolled {user?.created_at ? new Date(user.created_at).toLocaleDateString() : '2026'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {[
+            {
+              icon: ShieldCheck,
+              title: 'RA 10173 compliance',
+              body: 'Your household information and identity documents are stored in authenticated, encrypted storage. Personal data is never shared with third parties.',
+            },
+            {
+              icon: Lock,
+              title: 'Photo location scrubbing',
+              body: 'Incident photos have their EXIF and GPS data removed on upload, so your location stays private.',
+            },
+            {
+              icon: CheckCircle2,
+              title: 'Session and CSRF defense',
+              body: 'Your session uses SHA-256 token hashing, HttpOnly browser isolation, and double-submit CSRF defense on actions that change data.',
+            },
+          ].map(({ icon: Icon, title, body }) => (
+            <div key={title} className="rounded-2xl bg-[#f4f8f5] p-4">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-[#082f23]">
+                <Icon className="h-4 w-4 text-emerald-600" />
+                {title}
+              </h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{body}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-4 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between">
+          <p>
+            To change your data or delete your account, email the Barangay Sabang Data Protection Officer at{' '}
+            <a href="mailto:dpo@sabang-lipa.gov.ph" className="font-semibold text-emerald-800 hover:underline">
+              dpo@sabang-lipa.gov.ph
+            </a>
+            .
+          </p>
+          <span className="text-xs text-slate-400">SABTRACK v3.0 · BatStateU NEU Lipa · RA 9003</span>
+        </div>
+      </section>
+
+      {/* ============ Edit dialog ============ */}
+      {isEditModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-title"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#082f23]/50 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div className="flex max-h-[94vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-7">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                  <Edit3 className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 id="edit-title" className={`${D} text-lg font-extrabold leading-tight text-[#082f23]`}>
+                    Edit your details
+                  </h2>
+                  <p className="text-sm text-slate-500">Update household details and alert channels</p>
                 </div>
               </div>
               <button
                 onClick={() => setIsEditModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 p-1 rounded-xl transition-all"
+                className="rounded-full p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
                 aria-label="Close dialog"
               >
-                <X className="w-5 h-5" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSavePreferences} className="space-y-4 text-xs">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                  Full Name (LGU Registered)
-                </label>
-                <input
-                  type="text"
-                  value={user?.full_name || ''}
-                  disabled
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 cursor-not-allowed font-medium"
-                />
-                <span className="text-[10px] text-slate-400">Official name changes require Barangay Hall verification.</span>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                  Mobile SMS Hotline Number
-                </label>
-                <input
-                  type="text"
-                  value={editForm.phone}
-                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                  placeholder="+63 9XX XXX XXXX"
-                  required
-                  className="neu-input w-full px-3.5 py-2.5 rounded-xl font-medium text-slate-800"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                  Household Street / Subdivision Address
-                </label>
-                <input
-                  type="text"
-                  value={editForm.streetAddress}
-                  onChange={(e) => setEditForm({ ...editForm, streetAddress: e.target.value })}
-                  placeholder="Block / Lot / Street Name"
-                  required
-                  className="neu-input w-full px-3.5 py-2.5 rounded-xl font-medium text-slate-800"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
+            <form onSubmit={handleSavePreferences} className="flex min-h-0 flex-1 flex-col">
+              <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-7">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                    Registered Occupants
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={editForm.householdMembers}
-                    onChange={(e) => setEditForm({ ...editForm, householdMembers: parseInt(e.target.value) || 1 })}
-                    className="neu-input w-full px-3.5 py-2.5 rounded-xl font-medium text-slate-800"
-                  />
+                  <label className="mb-1 block text-sm font-semibold text-slate-700">Full name</label>
+                  <input type="text" value={fullName} disabled className={disabledClass} />
+                  <p className="mt-1 text-xs text-slate-400">Name changes need verification at the Barangay Hall.</p>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                    Assigned Purok
+                  <label htmlFor="edit-phone" className="mb-1 block text-sm font-semibold text-slate-700">
+                    Mobile number
                   </label>
                   <input
+                    id="edit-phone"
                     type="text"
-                    disabled
-                    value={user?.area_id ? `Purok ${user.area_id}` : 'Purok 2 - Maharlika'}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 cursor-not-allowed font-medium"
+                    value={editForm.phone}
+                    onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                    placeholder="+63 9XX XXX XXXX"
+                    required
+                    className={inputClass}
                   />
                 </div>
+
+                <div>
+                  <label htmlFor="edit-address" className="mb-1 block text-sm font-semibold text-slate-700">
+                    Street or subdivision address
+                  </label>
+                  <input
+                    id="edit-address"
+                    type="text"
+                    value={editForm.streetAddress}
+                    onChange={(e) => setEditForm({ ...editForm, streetAddress: e.target.value })}
+                    placeholder="Block / Lot / Street name"
+                    required
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="edit-members" className="mb-1 block text-sm font-semibold text-slate-700">
+                      Household members
+                    </label>
+                    <input
+                      id="edit-members"
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={editForm.householdMembers}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, householdMembers: parseInt(e.target.value) || 1 })
+                      }
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-sm font-semibold text-slate-700">Assigned Purok</label>
+                    <input
+                      type="text"
+                      disabled
+                      value={user?.area_id ? `Purok ${user.area_id}` : 'Purok 2 - Maharlika'}
+                      className={disabledClass}
+                    />
+                  </div>
+                </div>
+
+                <fieldset className="space-y-2 pt-1">
+                  <legend className="mb-1 text-sm font-semibold text-slate-700">Notification channels</legend>
+                  {channelRows.map(({ key, text }) => (
+                    <label
+                      key={key}
+                      className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 p-3 transition-colors hover:bg-emerald-50/50 has-[:checked]:border-emerald-300 has-[:checked]:bg-emerald-50/60"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={editForm[key]}
+                        onChange={(e) => setEditForm({ ...editForm, [key]: e.target.checked })}
+                        className="h-4 w-4 rounded border-slate-300 accent-[#0b5d3f]"
+                      />
+                      <span className="text-sm font-medium text-slate-700">{text}</span>
+                    </label>
+                  ))}
+                </fieldset>
               </div>
 
-              {/* Notification Toggles */}
-              <div className="pt-2 border-t border-slate-200/70 space-y-3">
-                <span className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                  Notification Channels
-                </span>
-
-                <label className="flex items-center space-x-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editForm.smsAlerts}
-                    onChange={(e) => setEditForm({ ...editForm, smsAlerts: e.target.checked })}
-                    className="w-4 h-4 rounded text-civic-forest focus:ring-civic-emerald"
-                  />
-                  <span className="text-slate-700 font-medium">Receive SMS truck arrival alerts (30 mins before)</span>
-                </label>
-
-                <label className="flex items-center space-x-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editForm.emailBulletins}
-                    onChange={(e) => setEditForm({ ...editForm, emailBulletins: e.target.checked })}
-                    className="w-4 h-4 rounded text-civic-forest focus:ring-civic-emerald"
-                  />
-                  <span className="text-slate-700 font-medium">Receive weekly email collection bulletins</span>
-                </label>
-
-                <label className="flex items-center space-x-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editForm.reportNotifications}
-                    onChange={(e) => setEditForm({ ...editForm, reportNotifications: e.target.checked })}
-                    className="w-4 h-4 rounded text-civic-forest focus:ring-civic-emerald"
-                  />
-                  <span className="text-slate-700 font-medium">Receive live updates on submitted reports</span>
-                </label>
-              </div>
-
-              {/* Actions */}
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200/70">
+              <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-100 px-5 py-3.5 sm:px-7">
                 <button
                   type="button"
                   onClick={() => setIsEditModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-slate-600 hover:text-slate-900 font-bold"
+                  className="h-10 rounded-xl px-4 text-sm font-semibold text-slate-600 hover:text-slate-900"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="neu-button-primary inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-white shadow-soft-raised"
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0b5d3f] px-5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48]"
                 >
-                  <Save className="w-4 h-4" />
-                  Save Changes
+                  <Save className="h-4 w-4" />
+                  Save changes
                 </button>
               </div>
             </form>

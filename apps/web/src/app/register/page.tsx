@@ -549,10 +549,10 @@ export default function RegisterPage() {
             <Recycle className="w-12 h-12 text-emerald-700" aria-hidden="true" />
           </div>
 
-          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight -mt-1 text-white">SABTRACK 3.0</h2>
+          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight -mt-1 text-white">SABTRACK</h2>
 
           <p className="text-xs sm:text-sm leading-relaxed text-emerald-100/90 font-normal max-w-[16rem]">
-            Join SABTRACK 3.0 to access collection schedules, submit violation reports, and earn
+            Join SABTRACK to access collection schedules, submit violation reports, and earn
             civic SAB-Points.
           </p>
         </div>

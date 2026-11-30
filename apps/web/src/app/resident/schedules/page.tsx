@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { Bricolage_Grotesque } from 'next/font/google';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
   Calendar,
@@ -21,6 +22,7 @@ import {
   Truck,
   ChevronDown,
   Search,
+  Leaf,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { getSchedules, subscribeScheduleNotification } from '@/lib/api-client';
@@ -66,7 +68,7 @@ export const SABANG_LOCATIONS: SabangLocation[] = [
     ['Centro', 'Cabal', 'Duhatan', 'South Valley', 'Sauz', 'Llamar', 'Liams', 'Ladeco', 'Lynville', 'Athenians'],
     {
       sectorId: 2,
-      sectorName: 'Sector 1 (Monday & Thursday)',
+      sectorName: 'Sector 1',
       days: 'Monday & Thursday',
       scheduleDays: [1, 4],
       timeWindow: STD_WINDOW,
@@ -78,7 +80,7 @@ export const SABANG_LOCATIONS: SabangLocation[] = [
     ['Monte Claro', 'P. Laygo', 'GBLMIS', 'Monte Flora', 'Monte Carlo', 'Silverlaz', 'Sona', 'Greenville', 'Mindanao', 'Malleta'],
     {
       sectorId: 3,
-      sectorName: 'Sector 2 (Tuesday & Friday)',
+      sectorName: 'Sector 2',
       days: 'Tuesday & Friday',
       scheduleDays: [2, 5],
       timeWindow: STD_WINDOW,
@@ -90,7 +92,7 @@ export const SABANG_LOCATIONS: SabangLocation[] = [
     ['City Park & 105', 'SVDL II (Phase 1-3)', 'SVDL III', 'Lucky Homes', 'Golden Homes', 'Bahayang Pilipino'],
     {
       sectorId: 4,
-      sectorName: 'Sector 3 (Wednesday & Saturday)',
+      sectorName: 'Sector 3',
       days: 'Wednesday & Saturday',
       scheduleDays: [3, 6],
       timeWindow: STD_WINDOW,
@@ -159,6 +161,9 @@ function formatSectorLabel(label: string): string {
 
 const LIME = 'bg-[#b6f23a]';
 
+const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
+const D = 'font-[family-name:var(--font-display)]';
+
 const DAYS_OF_WEEK: DayOfWeek[] = [
   'MONDAY',
   'TUESDAY',
@@ -169,37 +174,42 @@ const DAYS_OF_WEEK: DayOfWeek[] = [
   'SUNDAY',
 ];
 
+const DAY_BADGE = 'bg-emerald-50 text-emerald-800 border-emerald-200';
 const DAY_LABELS: Record<DayOfWeek, { short: string; full: string; badgeBg: string }> = {
-  MONDAY: { short: 'Mon', full: 'Monday', badgeBg: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  TUESDAY: { short: 'Tue', full: 'Tuesday', badgeBg: 'bg-teal-50 text-teal-800 border-teal-200' },
-  WEDNESDAY: { short: 'Wed', full: 'Wednesday', badgeBg: 'bg-sky-50 text-sky-800 border-sky-200' },
-  THURSDAY: { short: 'Thu', full: 'Thursday', badgeBg: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
-  FRIDAY: { short: 'Fri', full: 'Friday', badgeBg: 'bg-violet-50 text-violet-800 border-violet-200' },
-  SATURDAY: { short: 'Sat', full: 'Saturday', badgeBg: 'bg-cyan-50 text-cyan-800 border-cyan-200' },
-  SUNDAY: { short: 'Sun', full: 'Sunday', badgeBg: 'bg-rose-50 text-rose-800 border-rose-200' },
+  MONDAY: { short: 'Mon', full: 'Monday', badgeBg: DAY_BADGE },
+  TUESDAY: { short: 'Tue', full: 'Tuesday', badgeBg: DAY_BADGE },
+  WEDNESDAY: { short: 'Wed', full: 'Wednesday', badgeBg: DAY_BADGE },
+  THURSDAY: { short: 'Thu', full: 'Thursday', badgeBg: DAY_BADGE },
+  FRIDAY: { short: 'Fri', full: 'Friday', badgeBg: DAY_BADGE },
+  SATURDAY: { short: 'Sat', full: 'Saturday', badgeBg: DAY_BADGE },
+  SUNDAY: { short: 'Sun', full: 'Sunday', badgeBg: DAY_BADGE },
 };
 
 const WASTE_TYPE_CONFIG: Record<
   WasteType,
-  { label: string; badgeClass: string; icon: React.ElementType }
+  { label: string; short: string; badgeClass: string; icon: React.ElementType }
 > = {
   BIODEGRADABLE: {
     label: 'Biodegradable (Nabubulok)',
+    short: 'Biodegradable',
     badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
     icon: CheckCircle2,
   },
   NON_BIODEGRADABLE: {
     label: 'Non-Biodegradable (Di-nabubulok)',
-    badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
+    short: 'Non-biodegradable',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
     icon: Trash2,
   },
   RECYCLABLE: {
     label: 'Recyclable (Mareresiklo)',
+    short: 'Recyclable',
     badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
     icon: Recycle,
   },
   SPECIAL_HAZARDOUS: {
     label: 'Special / Hazardous Waste',
+    short: 'Hazardous',
     badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
     icon: AlertTriangle,
   },
@@ -268,15 +278,16 @@ function groupSchedules(items: ScheduleItem[]): ScheduleGroup[] {
   return groups;
 }
 
-function WasteChip({ type }: { type: WasteType }) {
+function WasteChip({ type, compact = false }: { type: WasteType; compact?: boolean }) {
   const config = WASTE_TYPE_CONFIG[type];
   const Icon = config.icon;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${config.badgeClass}`}
+      title={config.label}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${config.badgeClass}`}
     >
       <Icon className="h-3.5 w-3.5 flex-shrink-0" />
-      {config.label}
+      {compact ? config.short : config.label}
     </span>
   );
 }
@@ -341,6 +352,7 @@ export default function ResidentSchedulesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [roadReady, setRoadReady] = useState(false);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('table');
   const [selectedLocationName, setSelectedLocationName] = useState<string>('Monte Claro');
 
@@ -366,6 +378,12 @@ export default function ResidentSchedulesPage() {
     } catch {
       // Storage unavailable
     }
+  }, []);
+
+  // The truck drives to its spot once, right after the first paint.
+  useEffect(() => {
+    const t = setTimeout(() => setRoadReady(true), 120);
+    return () => clearTimeout(t);
   }, []);
 
   const loadData = useCallback(async (silent = false) => {
@@ -434,7 +452,7 @@ export default function ResidentSchedulesPage() {
     if (daysUntil === 0) relativeLabel = 'Today';
     else if (daysUntil === 1) relativeLabel = 'Tomorrow';
 
-    return { dayName: SUN_FIRST_LONG[targetDay], relativeLabel, daysUntil };
+    return { dayName: SUN_FIRST_LONG[targetDay], relativeLabel, daysUntil, dayIndex: targetDay };
   }, [activeLocation]);
 
   const filteredSchedules = useMemo(() => {
@@ -553,6 +571,13 @@ export default function ResidentSchedulesPage() {
   };
 
   const todayIdx = new Date().getDay();
+  // The strip shows this week only; a pickup that wraps into next week has no stop on it.
+  const nextThisWeek = Boolean(next && next.daysUntil === next.dayIndex - todayIdx);
+  const weekDates = SUN_FIRST_SHORT.map((_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() + (i - todayIdx));
+    return d.getDate();
+  });
 
   // Shared loading / empty state for the timetable (table and mobile list)
   const timetableStatus = loading ? (
@@ -576,17 +601,17 @@ export default function ResidentSchedulesPage() {
       : undefined;
 
   return (
-    <div className="space-y-4">
+    <div className={`${display.variable} space-y-4`}>
       {/* ============ 1. HERO ============ */}
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0b5d3f] via-[#0a6b48] to-[#0f5a52] p-4 text-white shadow-lg shadow-emerald-900/15 sm:p-6">
-        <div className="pointer-events-none absolute -right-16 -top-16 h-44 w-44 rounded-full border border-white/10" />
-        <div className="pointer-events-none absolute -bottom-16 left-1/3 h-40 w-40 rounded-full bg-[#b6f23a]/10 blur-3xl" />
+      <section className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0b5d3f] via-[#0a6b48] to-[#0f5a52] p-5 text-white shadow-[0_24px_60px_-28px_rgba(6,78,59,0.65)] sm:p-6">
+        <div className="pointer-events-none absolute -right-24 -top-24 h-[24rem] w-[24rem] rounded-full border border-white/10" />
+        <Leaf className="pointer-events-none absolute -bottom-6 left-1/3 h-40 w-40 -rotate-12 text-white/[0.05]" aria-hidden="true" />
+        <div className="pointer-events-none absolute -bottom-20 left-1/4 h-48 w-48 rounded-full bg-[#b6f23a]/10 blur-3xl" />
 
-        <div className="relative z-10 grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-8">
+        <div className="relative z-10 grid gap-5 lg:grid-cols-[minmax(0,1fr)_27rem] lg:gap-8">
           {/* Left: where, then when */}
-          <div className="flex flex-col gap-4">
-            {/* Location picker */}
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div className="flex flex-col justify-between gap-4">
+            <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
               <div className="w-full sm:max-w-xs">
                 <label
                   htmlFor="location-selector"
@@ -621,40 +646,39 @@ export default function ResidentSchedulesPage() {
                 <button
                   type="button"
                   onClick={() => setSelectedLocationName('')}
-                  className="self-start rounded-full border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold transition hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  className="mb-2.5 rounded-md text-xs font-semibold text-emerald-50/90 underline underline-offset-4 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
                 >
                   Show all sectors
                 </button>
               )}
             </div>
 
-            {/* Next pickup */}
             <div className="border-t border-white/10 pt-4">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-100/80">
-                <Calendar className="h-3.5 w-3.5 text-[#b6f23a]" />
+              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-100/80">
+                <Calendar className="h-4 w-4 text-[#b6f23a]" />
                 Next pickup
               </span>
 
               {activeLocation && next ? (
                 <>
-                  <h1 className="mt-1 text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">
+                  <h1 className={`${D} mt-1 text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl`}>
                     {next.relativeLabel}
                     <span className="text-white/60"> · {next.dayName}</span>
                   </h1>
 
                   <div className="mt-3 flex flex-wrap gap-2 text-sm">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 font-semibold ring-1 ring-white/15">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-semibold ring-1 ring-white/15">
                       <Clock className="h-4 w-4 text-[#b6f23a]" />
                       {activeLocation.timeWindow}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 ring-1 ring-white/15">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15">
                       <MapPin className="h-4 w-4 text-[#b6f23a]" />
                       {activeLocation.name}, {formatSectorLabel(activeLocation.sectorName)}
                     </span>
                   </div>
 
                   {next.daysUntil <= 1 && (
-                    <p className="mt-3 flex items-center gap-1.5 text-sm font-semibold text-[#b6f23a]">
+                    <p className="mt-3 flex items-center gap-1.5 text-sm font-semibold text-[#d5fb8a]">
                       <Truck className="h-4 w-4" />
                       Ilabas ang basura bago dumating ang trak.
                     </p>
@@ -662,7 +686,7 @@ export default function ResidentSchedulesPage() {
                 </>
               ) : (
                 <>
-                  <h1 className="mt-1 text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">
+                  <h1 className={`${D} mt-1 text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl`}>
                     Barangay Sabang
                     <span className="text-white/60"> · All sectors</span>
                   </h1>
@@ -674,54 +698,82 @@ export default function ResidentSchedulesPage() {
             </div>
           </div>
 
-          {/* Right: pickup days this week */}
-          <div className="flex flex-col justify-center rounded-xl bg-white/10 p-4 ring-1 ring-white/15">
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-emerald-100/80">
-              Pickup days this week
-            </h2>
-
-            <div className="grid grid-cols-7 gap-1.5">
-              {SUN_FIRST_SHORT.map((d, i) => {
-                const on = activeLocation?.scheduleDays.includes(i) ?? false;
-                const isToday = i === todayIdx;
-                return (
-                  <div
-                    key={d}
-                    className={`flex flex-col items-center gap-1 rounded-lg border py-2 text-center ${
-                      on
-                        ? `${LIME} border-transparent text-emerald-950`
-                        : 'border-white/15 bg-white/10 text-white/70'
-                    } ${isToday ? 'ring-2 ring-white' : ''}`}
-                  >
-                    <span className="text-xs font-bold">{d}</span>
-                    {on ? (
-                      <Truck className="h-4 w-4" />
-                    ) : (
-                      <span className="h-4 text-xs leading-4">·</span>
-                    )}
-                    <span className="sr-only">
-                      {on ? 'pickup day' : 'no pickup'}
-                      {isToday ? ', today' : ''}
-                    </span>
-                  </div>
-                );
-              })}
+          {/* Right: the week as a route, same as the dashboard */}
+          <div className="flex flex-col justify-center rounded-2xl bg-black/15 px-4 pb-3 pt-3.5 ring-1 ring-white/10">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold">Pickup days this week</h2>
+              {activeLocation && (
+                <ul className="hidden items-center gap-3 text-[11px] text-emerald-100/80 sm:flex">
+                  <li className="flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-[#b6f23a]" aria-hidden="true" />
+                    Pickup day
+                  </li>
+                  <li className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded bg-white/25 ring-1 ring-white/40" aria-hidden="true" />
+                    Today
+                  </li>
+                </ul>
+              )}
             </div>
 
-            {activeLocation ? (
-              <ul className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-emerald-100/80">
-                <li className="flex items-center gap-1.5">
-                  <span className={`h-2.5 w-2.5 rounded-sm ${LIME}`} aria-hidden="true" />
-                  Pickup day
-                </li>
-                <li className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm ring-2 ring-white" aria-hidden="true" />
-                  Today
-                </li>
-              </ul>
-            ) : (
-              <p className="mt-3 text-xs text-emerald-100/80">
-                Choose your street to highlight your pickup days.
+            <div className="relative">
+              <div
+                className="absolute inset-y-0.5 rounded-xl bg-white/10 ring-1 ring-white/15"
+                style={{ left: `${(todayIdx / 7) * 100}%`, width: `${100 / 7}%` }}
+              />
+
+              <div className="relative grid grid-cols-7 pt-2 text-center">
+                {SUN_FIRST_SHORT.map((d, i) => (
+                  <div key={d} className={i < todayIdx ? 'opacity-60' : ''}>
+                    <p className="text-[11px] font-semibold text-emerald-50/80">{d}</p>
+                    <p className={`${D} text-base font-extrabold leading-tight`}>{weekDates[i]}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="relative my-1 grid h-9 grid-cols-7">
+                {SUN_FIRST_SHORT.map((d, i) => {
+                  const on = activeLocation?.scheduleDays.includes(i) ?? false;
+                  const past = i < todayIdx;
+                  return (
+                    <div key={d} className="relative flex items-center justify-center">
+                      {i > 0 && (
+                        <span className={`absolute left-0 right-1/2 top-1/2 h-0.5 -translate-y-1/2 ${i <= todayIdx ? 'bg-[#b6f23a]/90' : 'bg-white/20'}`} />
+                      )}
+                      {i < 6 && (
+                        <span className={`absolute left-1/2 right-0 top-1/2 h-0.5 -translate-y-1/2 ${i < todayIdx ? 'bg-[#b6f23a]/90' : 'bg-white/20'}`} />
+                      )}
+                      {on ? (
+                        <span className={`relative z-10 h-3 w-3 rounded-full border-2 ${past ? 'border-[#b6f23a] bg-[#b6f23a]' : 'border-[#b6f23a] bg-[#0a5a3e]'}`} />
+                      ) : (
+                        <span className="relative z-10 h-1.5 w-1.5 rounded-full bg-white/30" />
+                      )}
+                      <span className="sr-only">
+                        {on ? 'pickup day' : 'no pickup'}
+                        {i === todayIdx ? ', today' : ''}
+                      </span>
+                    </div>
+                  );
+                })}
+
+                {activeLocation && nextThisWeek && next && (
+                  <span
+                    className="absolute top-1/2 z-20 grid h-8 w-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-[#b6f23a] text-emerald-950 shadow-lg shadow-black/30 ring-4 ring-[#0d6040] transition-[left] duration-[1400ms] ease-[cubic-bezier(.3,.8,.2,1)] motion-reduce:transition-none"
+                    style={{ left: roadReady ? `${((next.dayIndex + 0.5) / 7) * 100}%` : `${(0.5 / 7) * 100}%` }}
+                    aria-hidden="true"
+                  >
+                    <Truck className="h-4 w-4" />
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {!activeLocation && (
+              <p className="mt-1 text-xs text-emerald-100/80">Choose your street to highlight your pickup days.</p>
+            )}
+            {activeLocation && next && !nextThisWeek && (
+              <p className="mt-1 text-xs text-emerald-100/80">
+                No more pickups this week. Next one is {next.dayName} of next week.
               </p>
             )}
           </div>
@@ -745,53 +797,12 @@ export default function ResidentSchedulesPage() {
         </div>
       )}
 
-      {/* ============ 2. What to put out ============ */}
-      <section aria-label="What to put out" className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
-          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
-            <CheckCircle2 className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-sm font-bold text-emerald-900">
-              Biodegradable <span className="font-medium text-emerald-700">· Nabubulok</span>
-            </h2>
-            <p className="mt-1 text-sm leading-relaxed text-slate-600">
-              Food leftovers, vegetable peelings, fish bones, garden cuttings, dried leaves.
-            </p>
-            <p className="mt-2 text-xs font-bold text-emerald-800">
-              Pickup days: {activeLocation ? activeLocation.bioDays : 'Per sector, see the timetable below'}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-slate-700 text-white">
-            <Trash2 className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-sm font-bold text-slate-900">
-              Non-biodegradable <span className="font-medium text-slate-600">· Di-nabubulok</span>
-            </h2>
-            <p className="mt-1 text-sm leading-relaxed text-slate-600">
-              Plastics, sachets, candy wrappers, disposable diapers, napkins, styrofoam.
-            </p>
-            <p className="mt-2 text-xs font-bold text-slate-800">
-              Pickup days: {activeLocation ? activeLocation.nonBioDays : 'Per sector, see the timetable below'}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* ============ 3. Timetables ============ */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+      {/* ============ 2. Timetables ============ */}
+      <section className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-              Official timetable · Ordinance No. 01-2022
-            </span>
-            <h2 className="mt-1.5 text-lg font-bold tracking-tight text-slate-900">
-              Community waste collection timetables
-            </h2>
+            <h2 className={`${D} text-lg font-extrabold tracking-tight text-slate-900`}>Collection timetable</h2>
+            <p className="mt-0.5 text-xs text-slate-500">Official schedule under Ordinance No. 01-2022</p>
           </div>
 
           <div
@@ -863,7 +874,7 @@ export default function ResidentSchedulesPage() {
                   </p>
 
                   <div>
-                    <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <span className="mb-1.5 block text-xs font-semibold text-slate-500">
                       Covered subdivisions &amp; sitios
                     </span>
                     <div className="flex flex-wrap gap-1.5">
@@ -916,21 +927,21 @@ export default function ResidentSchedulesPage() {
           <div className="space-y-3">
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+                <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search day, sector or waste type"
                   aria-label="Search timetable"
-                  className="w-full rounded-full border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm text-slate-900 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className="w-full rounded-full border border-slate-200 bg-slate-50 py-2 pl-10 pr-4 text-sm text-slate-900 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
               </div>
               <select
                 value={selectedDay}
                 onChange={(e) => setSelectedDay(e.target.value)}
                 aria-label="Filter by day"
-                className="rounded-full border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="rounded-full border border-slate-200 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               >
                 <option value="">All days</option>
                 {DAYS_OF_WEEK.map((d) => (
@@ -943,7 +954,7 @@ export default function ResidentSchedulesPage() {
                 value={selectedWasteType}
                 onChange={(e) => setSelectedWasteType(e.target.value)}
                 aria-label="Filter by waste type"
-                className="rounded-full border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="rounded-full border border-slate-200 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               >
                 <option value="">All waste types</option>
                 {(Object.keys(WASTE_TYPE_CONFIG) as WasteType[]).map((w) => (
@@ -982,7 +993,7 @@ export default function ResidentSchedulesPage() {
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {group.items.map((item) => (
-                            <WasteChip key={item.id} type={item.waste_type} />
+                            <WasteChip key={item.id} type={item.waste_type} compact />
                           ))}
                         </div>
                         <div
@@ -1010,7 +1021,7 @@ export default function ResidentSchedulesPage() {
                 <div className="hidden overflow-hidden rounded-2xl border border-slate-200 md:block">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
-                      <thead className="border-b border-slate-200 bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-600">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
                         <tr>
                           <th scope="col" className="px-4 py-3">Day &amp; time</th>
                           <th scope="col" className="px-4 py-3">Waste type</th>
@@ -1040,7 +1051,7 @@ export default function ResidentSchedulesPage() {
                               <td className="px-4 py-3.5 align-middle">
                                 <div className="flex flex-wrap gap-1.5">
                                   {group.items.map((item) => (
-                                    <WasteChip key={item.id} type={item.waste_type} />
+                                    <WasteChip key={item.id} type={item.waste_type} compact />
                                   ))}
                                 </div>
                               </td>
@@ -1071,47 +1082,48 @@ export default function ResidentSchedulesPage() {
         )}
       </section>
 
-      {/* ============ 4. Penalties (calm, compact) ============ */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-            <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
-              <AlertTriangle className="h-4 w-4" />
+      {/* ============ 3. What to put out ============ */}
+      <section
+        aria-label="What to put out"
+        className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm"
+      >
+        <div className="grid grid-cols-1 divide-y divide-slate-100 md:grid-cols-2 md:divide-x md:divide-y-0">
+          <div className="flex items-start gap-3 p-4 sm:p-5">
+            <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+              <CheckCircle2 className="h-5 w-5" />
             </span>
-            Ordinance No. 01-2022 &amp; RA 9003 penalties
-          </h2>
-          <span className="self-start rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
-            Epektibo: Ika-3 ng Pebrero 2025
-          </span>
-        </div>
-
-        <p className="mt-3 text-sm leading-relaxed text-slate-600">
-          Ang paglalabas ng basura ay <strong className="text-slate-800">dapat magkahiwalay ang nabubulok at
-          hindi nabubulok</strong>. Ang sinumang lalabag ay papatawan ng kaukulang parusa:
-        </p>
-
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {[
-            { label: 'Unang Paglabag', fine: '₱500' },
-            { label: 'Ikalawang Paglabag', fine: '₱750' },
-            { label: 'Ikatlong Paglabag', fine: '₱1,000' },
-          ].map((p) => (
-            <div
-              key={p.label}
-              className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 sm:block"
-            >
-              <span className="block text-xs font-semibold text-slate-600">{p.label}</span>
-              <p className="text-base font-extrabold text-rose-700 sm:mt-0.5">
-                {p.fine}
-                <span className="ml-1.5 text-xs font-medium text-slate-500">+ Community Service</span>
+            <div className="min-w-0">
+              <h2 className={`${D} text-base font-extrabold tracking-tight text-slate-900`}>
+                Biodegradable <span className="whitespace-nowrap font-semibold text-emerald-700">· Nabubulok</span>
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                Food leftovers, vegetable peelings, fish bones, garden cuttings, dried leaves.
+              </p>
+              <p className="mt-2 inline-flex flex-wrap items-center gap-x-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
+                <span className="font-medium text-emerald-700">Pickup days</span>
+                {activeLocation ? activeLocation.bioDays : 'Per sector, see the timetable below'}
               </p>
             </div>
-          ))}
-        </div>
+          </div>
 
-        <p className="mt-4 text-center text-xs font-bold uppercase tracking-wider text-emerald-800">
-          &ldquo;Masigla, Maunlad at Maipagmamalaking Barangay Sabang&rdquo;
-        </p>
+          <div className="flex items-start gap-3 p-4 sm:p-5">
+            <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+              <Trash2 className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <h2 className={`${D} text-base font-extrabold tracking-tight text-slate-900`}>
+                Non-biodegradable <span className="whitespace-nowrap font-semibold text-amber-700">· Di-nabubulok</span>
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                Plastics, sachets, candy wrappers, disposable diapers, napkins, styrofoam.
+              </p>
+              <p className="mt-2 inline-flex flex-wrap items-center gap-x-2 rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">
+                <span className="font-medium text-amber-700">Pickup days</span>
+                {activeLocation ? activeLocation.nonBioDays : 'Per sector, see the timetable below'}
+              </p>
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* ============ 5. Notify modal ============ */}
@@ -1178,7 +1190,7 @@ export default function ResidentSchedulesPage() {
               </div>
               {notifyGroup.notes.length > 0 && (
                 <div className="mt-2 space-y-1.5 border-t border-slate-200 pt-2.5">
-                  <span className="block text-xs font-bold uppercase tracking-wider text-emerald-900">
+                  <span className="block text-xs font-bold text-emerald-900">
                     Pickup guidelines &amp; rules
                   </span>
                   {notifyGroup.notes.map((note) => (

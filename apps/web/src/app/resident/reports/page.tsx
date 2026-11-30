@@ -2,65 +2,38 @@
 
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Bricolage_Grotesque } from 'next/font/google';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
-  AlertCircle,
-  CheckCircle2,
-  Clock,
-  FileText,
-  MapPin,
-  Plus,
-  Send,
-  ShieldAlert,
-  ChevronDown,
-  ChevronUp,
-  RefreshCw,
-  Camera,
-  ZoomIn,
+  AlertCircle, Check, CheckCircle2, Clock, FileText, MapPin, Plus, Send,
+  ShieldAlert, ChevronDown, RefreshCw, ZoomIn, X,
 } from 'lucide-react';
 import { createReport, getMyReports, resolveImageUrl } from '@/lib/api-client';
 import { WasteReport, ReportCategory, ReportStatus } from '@/types/reports';
 import { ImageUpload } from '@/components/ImageUpload';
 import { PhotoZoomModal } from '@/components/PhotoZoomModal';
 
+const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
+const D = 'font-[family-name:var(--font-display)]';
+const CARD =
+  'rounded-3xl border border-white bg-white/95 shadow-[0_12px_32px_-16px_rgba(6,78,59,0.35)] ring-1 ring-emerald-900/5';
+
 const CATEGORY_LABELS: Record<ReportCategory, string> = {
-  UNCOLLECTED_GARBAGE: 'Uncollected Garbage',
-  ILLEGAL_DUMPING: 'Illegal Dumping',
-  IMPROPER_SEGREGATION: 'Improper Segregation',
-  HAZARDOUS_WASTE: 'Hazardous Waste',
-  OVERFLOWING_BIN: 'Overflowing Bin',
-  OTHER: 'Other Concern',
+  UNCOLLECTED_GARBAGE: 'Uncollected garbage',
+  ILLEGAL_DUMPING: 'Illegal dumping',
+  IMPROPER_SEGREGATION: 'Improper segregation',
+  HAZARDOUS_WASTE: 'Hazardous waste',
+  OVERFLOWING_BIN: 'Overflowing bin',
+  OTHER: 'Other concern',
 };
 
-const STATUS_CONFIG: Record<
-  ReportStatus,
-  { label: string; badgeClass: string; icon: React.ElementType }
-> = {
-  SUBMITTED: {
-    label: 'Submitted',
-    badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
-    icon: Clock,
-  },
-  UNDER_REVIEW: {
-    label: 'Under Review',
-    badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
-    icon: AlertCircle,
-  },
-  IN_PROGRESS: {
-    label: 'In Progress',
-    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
-    icon: RefreshCw,
-  },
-  RESOLVED: {
-    label: 'Resolved',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-300',
-    icon: CheckCircle2,
-  },
-  REJECTED: {
-    label: 'Rejected',
-    badgeClass: 'bg-red-50 text-red-700 border-red-200',
-    icon: ShieldAlert,
-  },
+const STATUS_CONFIG: Record<ReportStatus, { label: string; badgeClass: string; icon: React.ElementType }> = {
+  SUBMITTED: { label: 'Submitted', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200', icon: Clock },
+  UNDER_REVIEW: { label: 'Under review', badgeClass: 'bg-sky-50 text-sky-700 border-sky-200', icon: AlertCircle },
+  IN_PROGRESS: { label: 'In progress', badgeClass: 'bg-amber-50 text-amber-700 border-amber-200', icon: RefreshCw },
+  RESOLVED: { label: 'Resolved', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: CheckCircle2 },
+  REJECTED: { label: 'Rejected', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200', icon: ShieldAlert },
 };
 
 // Resident portal page for submitting waste incident reports and tracking resolution status.
@@ -81,6 +54,87 @@ function ResidentReportsContent() {
   }
 
   // State variables for submitted reports list, modal toggle, and filter criteria.
+const FLOW: { key: ReportStatus; label: string }[] = [
+  { key: 'SUBMITTED', label: 'Submitted' },
+  { key: 'UNDER_REVIEW', label: 'Reviewed' },
+  { key: 'IN_PROGRESS', label: 'In progress' },
+  { key: 'RESOLVED', label: 'Resolved' },
+];
+
+const FILTERS: { key: string; label: string }[] = [
+  { key: 'ALL', label: 'All' },
+  { key: 'SUBMITTED', label: 'Submitted' },
+  { key: 'UNDER_REVIEW', label: 'Under review' },
+  { key: 'IN_PROGRESS', label: 'In progress' },
+  { key: 'RESOLVED', label: 'Resolved' },
+  { key: 'REJECTED', label: 'Rejected' },
+];
+
+const fmtDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' });
+
+const fmtDateTime = (iso: string) =>
+  new Date(iso).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+const statusLabel = (s: string) => STATUS_CONFIG[s as ReportStatus]?.label ?? s;
+
+function StatusBadge({ status, className = '' }: { status: ReportStatus; className?: string }) {
+  const meta = STATUS_CONFIG[status] || STATUS_CONFIG.SUBMITTED;
+  const Icon = meta.icon;
+  return (
+    <span className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-bold ${meta.badgeClass} ${className}`}>
+      <Icon className="mr-1.5 h-3.5 w-3.5" />
+      {meta.label}
+    </span>
+  );
+}
+
+// Four-step tracker: labels on desktop, numbers only on small screens.
+function ProgressTrack({ status }: { status: ReportStatus }) {
+  if (status === 'REJECTED') {
+    return (
+      <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700">
+        <ShieldAlert className="h-3.5 w-3.5 flex-shrink-0" />
+        This report was not accepted. See the official note for the reason.
+      </p>
+    );
+  }
+  const current = Math.max(0, FLOW.findIndex((f) => f.key === status));
+  return (
+    <ol className="flex w-full items-center" aria-label={`Progress: ${statusLabel(status)}`}>
+      {FLOW.map((step, i) => {
+        const done = i < current || status === 'RESOLVED';
+        const active = i === current && status !== 'RESOLVED';
+        return (
+          <li key={step.key} className={`flex items-center ${i < FLOW.length - 1 ? 'flex-1' : ''}`}>
+            <span className="flex items-center gap-1.5">
+              <span
+                className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
+                  done ? 'bg-emerald-600 text-white'
+                    : active ? 'bg-[#b6f23a] text-[#082f23] ring-4 ring-[#b6f23a]/30'
+                    : 'bg-slate-100 text-slate-400'
+                }`}
+              >
+                {done ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}
+              </span>
+              <span className={`hidden text-xs sm:inline ${done || active ? 'font-semibold text-slate-700' : 'text-slate-400'}`}>
+                {step.label}
+              </span>
+            </span>
+            {i < FLOW.length - 1 && (
+              <span className={`mx-2 h-0.5 flex-1 rounded-full ${done ? 'bg-emerald-500' : 'bg-slate-100'}`} />
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+const inputClass =
+  'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20';
+
+export default function ResidentReportsPage() {
   const [reports, setReports] = useState<WasteReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -109,8 +163,8 @@ function ResidentReportsContent() {
     title: string;
     reportId: number | string;
   } | null>(null);
+  const [zoomedPhoto, setZoomedPhoto] = useState<{ url: string; title: string; reportId: number | string } | null>(null);
 
-  // Form state
   const [category, setCategory] = useState<ReportCategory>('UNCOLLECTED_GARBAGE');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -141,7 +195,6 @@ function ResidentReportsContent() {
     e.preventDefault();
     setMessage(null);
 
-    // Enforce required evidence photo attachment
     if (!photoUrl || !photoUrl.trim()) {
       setMessage({
         type: 'error',
@@ -151,233 +204,192 @@ function ResidentReportsContent() {
     }
 
     setSubmitting(true);
-
     try {
       const newReport = await createReport({
-        category,
-        title,
-        description,
-        location_text: locationText,
-        photo_url: photoUrl.trim(),
+        category, title, description, location_text: locationText, photo_url: photoUrl.trim(),
       });
-
       setReports((prev) => [newReport, ...prev]);
-      setMessage({
-        type: 'success',
-        text: 'Your report was successfully submitted to Barangay Sabang officials!',
-      });
-      // Reset form
+      setMessage({ type: 'success', text: 'Your report was successfully submitted to Barangay Sabang officials!' });
       setTitle('');
       setDescription('');
       setLocationText('');
       setPhotoUrl('');
       setShowForm(false);
     } catch (err: unknown) {
-      const errMessage = err instanceof Error ? err.message : 'Submission failed';
-      setMessage({ type: 'error', text: errMessage });
+      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Submission failed' });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const filteredReports = reports.filter((r) => {
-    if (filterStatus === 'ALL') return true;
-    return r.status === filterStatus;
-  });
+  const filteredReports = reports.filter((r) => filterStatus === 'ALL' || r.status === filterStatus);
+  const openCount = reports.filter((r) => ['SUBMITTED', 'UNDER_REVIEW', 'IN_PROGRESS'].includes(r.status)).length;
+  const resolvedCount = reports.filter((r) => r.status === 'RESOLVED').length;
 
   return (
-    <div className="space-y-8">
-      {/* Page Header */}
-      <div className="neu-card rounded-3xl border border-slate-200/70 p-7 sm:p-8 shadow-neu-raised flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-        <div className="space-y-2">
-          <div className="flex items-center space-x-2">
-            <span className="text-[11px] font-bold text-civic-forest uppercase tracking-wider bg-emerald-100/70 px-2.5 py-0.5 rounded-full border border-emerald-200/50">
-              Barangay Sabang Resident Services
-            </span>
-            <span className="text-xs text-slate-400">&bull;</span>
-            <span className="text-xs text-slate-500 font-medium">RA 9003 &bull; RA 10173</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-civic-slate tracking-tight">Community Waste Reports</h1>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-2xl leading-relaxed">
-            Submit waste violations, uncollected garbage reports, and track their resolution by Barangay Sabang staff in real-time.
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5 flex-shrink-0">
-          <button
-            type="button"
-            onClick={() => fetchReports()}
-            disabled={loading}
-            className="neu-button inline-flex items-center px-4 py-3 text-slate-700 rounded-xl text-xs font-bold shadow-neu-xs hover:text-civic-forest transition-all disabled:opacity-50"
-            title="Refresh reports list"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? 'animate-spin text-civic-forest' : ''}`} />
-            Refresh
-          </button>
-          <button
-            onClick={() => setShowForm(!showForm)}
-            className="inline-flex items-center px-5 py-3 bg-civic-forest text-white rounded-xl text-xs font-bold shadow-neu-green hover:bg-civic-forestHover transition-all flex-shrink-0"
-          >
-            {showForm ? 'Cancel Submission' : <><Plus className="w-4 h-4 mr-2" /> Submit New Report</>}
-          </button>
-        </div>
+    <div className={`${display.variable} relative space-y-4`}>
+      {/* page-wide background */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+        <div className="absolute inset-0 bg-gradient-to-br from-emerald-50 via-[#f3faf5] to-lime-50" />
+        <div className="absolute inset-x-0 top-0 h-[28rem] bg-gradient-to-b from-emerald-200/50 to-transparent" />
+        <div className="absolute -left-32 top-1/4 h-[32rem] w-[32rem] rounded-full bg-emerald-400/25 blur-3xl" />
+        <div className="absolute -right-32 top-10 h-[30rem] w-[30rem] rounded-full bg-[#b6f23a]/30 blur-3xl" />
+        <div className="absolute -bottom-32 left-1/3 h-[30rem] w-[30rem] rounded-full bg-teal-400/25 blur-3xl" />
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundImage: 'radial-gradient(rgba(6,95,70,0.18) 1px, transparent 1px)',
+            backgroundSize: '24px 24px',
+            maskImage: 'linear-gradient(to bottom, black 0%, rgba(0,0,0,0.35) 60%, transparent 100%)',
+            WebkitMaskImage: 'linear-gradient(to bottom, black 0%, rgba(0,0,0,0.35) 60%, transparent 100%)',
+          }}
+        />
       </div>
+
+      {/* ===== HERO ===== */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0b5d3f] via-[#0a6b48] to-[#0f5a52] p-5 text-white shadow-[0_20px_50px_-24px_rgba(6,78,59,0.65)] sm:p-7">
+        <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full border border-white/10" />
+        <div className="pointer-events-none absolute -right-8 -top-8 h-44 w-44 rounded-full border border-white/10" />
+        <FileText className="pointer-events-none absolute -right-4 top-4 h-44 w-44 rotate-12 text-white/[0.06]" aria-hidden="true" />
+        <div className="pointer-events-none absolute -bottom-24 left-1/3 h-52 w-52 rounded-full bg-[#b6f23a]/10 blur-3xl" />
+
+        <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-emerald-50/75">See a problem? Tell the barangay.</p>
+            <h1 className={`${D} mt-1 text-2xl font-extrabold leading-tight tracking-tight sm:text-3xl`}>
+              Community waste reports
+            </h1>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold">
+              <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/10">
+                <span className="h-2 w-2 rounded-full bg-amber-400" /> {openCount} open
+              </span>
+              <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/10">
+                <span className="h-2 w-2 rounded-full bg-[#b6f23a]" /> {resolvedCount} resolved
+              </span>
+              <span className="text-emerald-50/65">of {reports.length} sent</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => fetchReports()}
+              disabled={loading}
+              title="Refresh reports list"
+              className="inline-flex h-11 items-center gap-2 rounded-full border border-white/25 bg-white/10 px-4 text-sm font-semibold backdrop-blur transition hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            <button
+              onClick={() => setShowForm(!showForm)}
+              className="inline-flex h-11 items-center gap-2 rounded-full bg-[#b6f23a] px-5 text-sm font-bold text-emerald-950 shadow-lg shadow-lime-400/20 transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              {showForm ? <><X className="h-4 w-4" /> Cancel</> : <><Plus className="h-4 w-4" /> New report</>}
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* Notifications */}
       {message && (
         <div
-          className={`p-4 rounded-xl text-sm border flex items-center justify-between ${
-            message.type === 'success'
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-red-50 text-red-800 border-red-200'
+          role="status"
+          className={`flex items-center justify-between rounded-2xl border p-4 text-sm ${
+            message.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'
           }`}
         >
           <span>{message.text}</span>
-          <button
-            onClick={() => setMessage(null)}
-            className="text-xs font-bold underline ml-4"
-          >
-            Dismiss
-          </button>
+          <button onClick={() => setMessage(null)} className="ml-4 text-xs font-bold underline">Dismiss</button>
         </div>
       )}
 
-      {/* Submission Form */}
+      {/* Submission form */}
       {showForm && (
-        <form
-          onSubmit={handleSubmit}
-          className="neu-card rounded-3xl border border-slate-200/70 p-7 sm:p-9 shadow-neu-raised space-y-6"
-        >
-          <div className="flex items-center justify-between border-b border-slate-200/70 pb-4">
-            <h2 className="text-base font-bold text-civic-slate flex items-center">
-              <div className="w-8 h-8 rounded-xl bg-emerald-100 flex items-center justify-center text-civic-forest mr-2.5">
-                <FileText className="w-4 h-4" />
-              </div>
-              New Waste Incident Report
+        <form onSubmit={handleSubmit} className={`${CARD} space-y-5 p-5 sm:p-7`}>
+          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+            <h2 className={`${D} flex items-center text-lg font-bold text-[#082f23]`}>
+              <span className="mr-2.5 flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
+                <FileText className="h-[18px] w-[18px]" />
+              </span>
+              New waste report
             </h2>
-            <span className="text-xs font-mono text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200/60 font-semibold">
-              RA 10173 Protected
+            <span className="rounded-full border border-emerald-200/70 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+              Protected by RA 10173
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
-                Waste Category *
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as ReportCategory)}
-                className="w-full text-sm neu-input rounded-xl px-4 py-2.5 bg-white text-slate-800 focus:outline-none"
-                required
-              >
+              <label className="block text-xs font-bold text-slate-700">Waste category *</label>
+              <select value={category} onChange={(e) => setCategory(e.target.value as ReportCategory)} className={inputClass} required>
                 {Object.entries(CATEGORY_LABELS).map(([catKey, label]) => (
-                  <option key={catKey} value={catKey}>
-                    {label}
-                  </option>
+                  <option key={catKey} value={catKey}>{label}</option>
                 ))}
               </select>
             </div>
-
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
-                Location / Sitio / Landmark *
-              </label>
+              <label className="block text-xs font-bold text-slate-700">Location / sitio / landmark *</label>
               <input
-                type="text"
-                value={locationText}
-                onChange={(e) => setLocationText(e.target.value)}
-                placeholder="e.g. Sitio Sampaguita, corner of Main Street"
-                className="w-full text-sm neu-input rounded-xl px-4 py-2.5 text-slate-800 focus:outline-none placeholder:text-slate-400"
-                required
-                minLength={3}
+                type="text" value={locationText} onChange={(e) => setLocationText(e.target.value)}
+                placeholder="e.g. Sitio Sampaguita, corner of Main Street" className={inputClass} required minLength={3}
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">
-              Report Summary / Title *
-            </label>
+            <label className="block text-xs font-bold text-slate-700">Report title *</label>
             <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Uncollected garbage bags piled on sidewalk"
-              className="w-full text-sm neu-input rounded-xl px-4 py-2.5 text-slate-800 focus:outline-none placeholder:text-slate-400"
-              required
-              minLength={5}
+              type="text" value={title} onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Uncollected garbage bags piled on sidewalk" className={inputClass} required minLength={5}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">
-              Detailed Description *
-            </label>
+            <label className="block text-xs font-bold text-slate-700">Details *</label>
             <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Describe what waste is present, how long it has been there, and any hazards..."
-              rows={3}
-              className="w-full text-sm neu-input rounded-xl px-4 py-2.5 text-slate-800 focus:outline-none placeholder:text-slate-400 resize-none"
-              required
-              minLength={10}
+              value={description} onChange={(e) => setDescription(e.target.value)}
+              placeholder="Describe what waste is there, how long it has been there, and any hazards..."
+              rows={3} className={`${inputClass} resize-none`} required minLength={10}
             />
           </div>
 
-          {/* Mandatory Photo Evidence Upload */}
           <div className="space-y-1.5">
             <ImageUpload
               value={photoUrl}
               onChange={(url) => {
                 setPhotoUrl(url);
-                if (url && message?.type === 'error') {
-                  setMessage(null);
-                }
+                if (url && message?.type === 'error') setMessage(null);
               }}
-              label="Incident Photo Evidence *"
-              helperText="Upload or take a photo of the waste or violation (JPEG, PNG, WebP up to 30MB). Photo attachment is required for verification."
+              label="Photo evidence *"
+              helperText="Upload or take a photo of the waste or violation (JPEG, PNG, WebP up to 30MB). A photo is required for verification."
             />
             {!photoUrl && (
-              <p className="text-[11px] text-amber-700 font-medium">
-                * Paalala: Kinakailangan ang larawan bilang patunay ng insidente bago ma-submit ang report.
+              <p className="text-xs font-medium text-amber-700">
+                Paalala: Kinakailangan ang larawan bilang patunay ng insidente bago ma-submit ang report.
               </p>
             )}
           </div>
 
-          <div className="flex justify-end space-x-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setShowForm(false)}
-              className="px-4.5 py-2.5 border border-slate-300 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50 transition-colors"
-            >
+          <div className="flex justify-end gap-3 pt-1">
+            <button type="button" onClick={() => setShowForm(false)} className="rounded-full border border-slate-200 px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50">
               Cancel
             </button>
             <button
-              type="submit"
-              disabled={submitting || !photoUrl.trim()}
-              className="inline-flex items-center px-6 py-2.5 bg-civic-forest text-white rounded-xl text-xs font-bold shadow-neu-green hover:bg-civic-forestHover transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              type="submit" disabled={submitting || !photoUrl.trim()}
+              className="inline-flex items-center rounded-full bg-[#0b5d3f] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#0a6b48] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {submitting ? (
-                <>Submitting...</>
-              ) : (
-                <>
-                  <Send className="w-3.5 h-3.5 mr-1.5" /> Submit Report
-                </>
-              )}
+              {submitting ? 'Submitting...' : <><Send className="mr-1.5 h-4 w-4" /> Submit report</>}
             </button>
           </div>
         </form>
       )}
 
-      {/* Filter Tabs */}
-      <div className="neu-card p-2 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-center space-x-2 overflow-x-auto text-xs">
-        {['ALL', 'SUBMITTED', 'UNDER_REVIEW', 'IN_PROGRESS', 'RESOLVED', 'REJECTED'].map((sKey) => {
-          const count =
-            sKey === 'ALL'
-              ? reports.length
-              : reports.filter((r) => r.status === sKey).length;
-          const isActive = filterStatus === sKey;
-
+      {/* Filter tabs */}
+      <div className={`${CARD} flex items-center gap-1.5 overflow-x-auto p-1.5`}>
+        {FILTERS.map(({ key, label }) => {
+          const count = key === 'ALL' ? reports.length : reports.filter((r) => r.status === key).length;
+          const isActive = filterStatus === key;
           return (
             <button
               key={sKey}
@@ -386,14 +398,14 @@ function ResidentReportsContent() {
                 isActive
                   ? 'bg-civic-forest text-white shadow-neu-green'
                   : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/70'
+              key={key}
+              onClick={() => setFilterStatus(key)}
+              className={`flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${
+                isActive ? 'bg-[#0b5d3f] text-white' : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
               }`}
             >
-              <span>{sKey.replace('_', ' ')}</span>
-              <span
-                className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${
-                  isActive ? 'bg-emerald-800 text-white' : 'bg-slate-200 text-slate-600'
-                }`}
-              >
+              {label}
+              <span className={`min-w-[1.25rem] rounded-full px-1.5 py-0.5 text-center text-[11px] font-bold ${isActive ? 'bg-[#b6f23a] text-[#082f23]' : 'bg-slate-100 text-slate-500'}`}>
                 {count}
               </span>
             </button>
@@ -401,182 +413,130 @@ function ResidentReportsContent() {
         })}
       </div>
 
-      {/* Reports List */}
+      {/* Reports list */}
       {loading ? (
-        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
-          <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
-          Loading your submitted reports...
+        <div className={`${CARD} p-14 text-center text-sm text-slate-400`}>
+          <RefreshCw className="mx-auto mb-3 h-7 w-7 animate-spin text-emerald-700" />
+          Loading your reports...
         </div>
       ) : filteredReports.length === 0 ? (
-        <div className="neu-card p-14 text-center rounded-3xl border border-slate-200/70 shadow-neu-raised space-y-3.5">
-          <div className="neu-socket w-14 h-14 rounded-full flex items-center justify-center mx-auto text-slate-400">
-            <FileText className="w-7 h-7" />
+        <div className="rounded-3xl border border-dashed border-emerald-900/20 bg-white/70 p-10 text-center">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
+            <FileText className="h-6 w-6" />
           </div>
-          <h3 className="text-sm font-bold text-slate-700">No reports found</h3>
-          <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
+          <h3 className={`${D} text-base font-bold text-[#082f23]`}>No reports here yet</h3>
+          <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-slate-500">
             {filterStatus === 'ALL'
-              ? "You haven't submitted any waste reports yet. Click 'Submit New Report' above to report an issue."
-              : `No reports currently match status '${filterStatus}'.`}
+              ? 'Seen uncollected garbage or illegal dumping? Send a report with a photo and staff will follow up.'
+              : `You have no reports marked “${statusLabel(filterStatus)}”.`}
           </p>
+          {filterStatus === 'ALL' && !showForm && (
+            <button onClick={() => setShowForm(true)} className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#0b5d3f] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#0a6b48]">
+              <Plus className="h-4 w-4" /> New report
+            </button>
+          )}
         </div>
       ) : (
-        <div className="space-y-5 sm:space-y-6">
+        <div className="space-y-3">
           {filteredReports.map((report) => {
-            const statusMeta = STATUS_CONFIG[report.status] || STATUS_CONFIG.SUBMITTED;
-            const StatusIcon = statusMeta.icon;
             const isExpanded = expandedReportId === report.id;
+            const photo = report.photo_url ? resolveImageUrl(report.photo_url) : null;
+            const openPhoto = () => photo && setZoomedPhoto({ url: photo, title: report.title, reportId: report.id });
 
             return (
-              <div
-                key={report.id}
-                className="neu-card rounded-3xl border border-slate-200/70 shadow-neu-raised overflow-hidden"
-              >
-                <div className="p-6 sm:p-7 space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center space-x-2">
-                        <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-50 text-civic-forest border border-emerald-100">
-                          {CATEGORY_LABELS[report.category] || report.category}
-                        </span>
-                        <span className="text-xs font-mono text-slate-400">
-                          Report #{report.id} &bull; {new Date(report.created_at).toLocaleDateString()}
-                        </span>
-                      </div>
-                      <h3 className="text-base sm:text-lg font-bold text-civic-slate">
-                        {report.title}
-                      </h3>
-                    </div>
-
-                    <span
-                      className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold border ${statusMeta.badgeClass}`}
+              <article key={report.id} className={`${CARD} overflow-hidden transition-shadow hover:shadow-[0_16px_40px_-14px_rgba(6,78,59,0.4)]`}>
+                <div className="flex gap-4 p-4 sm:p-5">
+                  {photo && (
+                    <button
+                      type="button" onClick={openPhoto} title="Zoom in on evidence photo"
+                      className="group relative hidden h-28 w-28 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-emerald-100/60 sm:block"
                     >
-                      <StatusIcon className="w-3.5 h-3.5 mr-1.5" />
-                      {statusMeta.label}
-                    </span>
-                  </div>
-
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    {report.description}
-                  </p>
-
-                  {/* Photo Evidence Preview if present */}
-                  {report.photo_url && (
-                    <div className="pt-2 flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setZoomedPhoto({
-                            url: resolveImageUrl(report.photo_url),
-                            title: report.title,
-                            reportId: report.id,
-                          })
-                        }
-                        title="Click to zoom in on evidence photo"
-                        className="group relative flex items-center gap-2.5 rounded-xl border border-slate-200/70 bg-slate-50 p-1.5 pr-3 hover:bg-emerald-50/50 hover:border-emerald-300 transition-all text-left"
-                      >
-                        <div className="relative h-12 w-12 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 flex-shrink-0">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={resolveImageUrl(report.photo_url)}
-                            alt={`Photo evidence for report #${report.id}`}
-                            className="h-full w-full object-cover group-hover:scale-105 transition-transform"
-                            crossOrigin="use-credentials"
-                          />
-                        </div>
-                        <div className="text-left">
-                          <div className="flex items-center text-xs font-bold text-slate-700 group-hover:text-civic-forest">
-                            <ZoomIn className="w-3.5 h-3.5 mr-1 text-slate-400 group-hover:text-civic-forest" />
-                            View Attached Evidence Photo
-                          </div>
-                          <span className="text-[10px] text-slate-400">RA 10173 Sanitized &bull; Click to zoom in</span>
-                        </div>
-                      </button>
-                    </div>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={photo} alt={`Photo evidence for report #${report.id}`}
+                        className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                        crossOrigin="use-credentials"
+                      />
+                      <span className="absolute inset-0 flex items-center justify-center bg-[#082f23]/0 text-white opacity-0 transition-all group-hover:bg-[#082f23]/40 group-hover:opacity-100">
+                        <ZoomIn className="h-5 w-5" />
+                      </span>
+                    </button>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 pt-3 border-t border-slate-200/70">
-                    <span className="inline-flex items-center">
-                      <MapPin className="w-3.5 h-3.5 mr-1.5 text-slate-400" />
-                      {report.location_text}
-                    </span>
-                    {report.admin_notes && (
-                      <span className="inline-flex items-center text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg text-[11px] border border-emerald-200 font-medium">
-                        Official Note: {report.admin_notes}
-                      </span>
-                    )}
-                  </div>
+                  <div className="min-w-0 flex-1 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                            {CATEGORY_LABELS[report.category] || report.category}
+                          </span>
+                          <span className="text-xs text-slate-400">#{report.id} · {fmtDate(report.created_at)}</span>
+                        </div>
+                        <h3 className={`${D} mt-1.5 text-lg font-bold leading-snug text-[#082f23]`}>{report.title}</h3>
+                        <StatusBadge status={report.status} className="mt-2 sm:hidden" />
+                      </div>
+                      <StatusBadge status={report.status} className="hidden sm:inline-flex" />
+                    </div>
 
-                  {/* Toggle Timeline */}
-                  <div className="pt-2 flex justify-between items-center">
-                    <button
-                      onClick={() =>
-                        setExpandedReportId(isExpanded ? null : report.id)
-                      }
-                      className="text-xs font-bold text-civic-forest hover:text-emerald-900 inline-flex items-center transition-colors"
-                    >
-                      {isExpanded ? (
-                        <>Hide Status History <ChevronUp className="w-3.5 h-3.5 ml-1" /></>
-                      ) : (
-                        <>View Status History ({report.status_history?.length || 1}) <ChevronDown className="w-3.5 h-3.5 ml-1" /></>
+                    <p className="line-clamp-2 text-sm leading-relaxed text-slate-600">{report.description}</p>
+
+                    <div className="flex flex-col gap-1.5 text-xs text-slate-500">
+                      <span className="inline-flex items-start">
+                        <MapPin className="mr-1.5 mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-slate-400" />
+                        {report.location_text}
+                      </span>
+                      {photo && (
+                        <button type="button" onClick={openPhoto} className="inline-flex w-fit items-center font-semibold text-emerald-800 hover:underline sm:hidden">
+                          <ZoomIn className="mr-1 h-3.5 w-3.5" /> View photo
+                        </button>
                       )}
-                    </button>
-                    {report.photo_url && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setZoomedPhoto({
-                            url: resolveImageUrl(report.photo_url),
-                            title: report.title,
-                            reportId: report.id,
-                          })
-                        }
-                        className="text-xs text-slate-500 hover:text-civic-forest hover:underline flex items-center transition-colors cursor-pointer"
-                        title="Zoom in on attached evidence photo"
-                      >
-                        <ZoomIn className="w-3.5 h-3.5 mr-1 text-slate-400 group-hover:text-civic-forest" /> View Full Photo
-                      </button>
+                    </div>
+
+                    {report.admin_notes && (
+                      <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-900">
+                        <span className="font-bold">Note from barangay:</span> {report.admin_notes}
+                      </p>
                     )}
                   </div>
                 </div>
 
-                {/* Immutable Status Timeline Drawer */}
+                <div className="flex flex-col gap-3 border-t border-slate-100 bg-[#f6faf7] px-4 py-3 sm:flex-row sm:items-center sm:gap-6 sm:px-5">
+                  <div className="min-w-0 flex-1"><ProgressTrack status={report.status} /></div>
+                  <button
+                    onClick={() => setExpandedReportId(isExpanded ? null : report.id)}
+                    aria-expanded={isExpanded}
+                    className="inline-flex shrink-0 items-center text-xs font-bold text-emerald-800 transition-colors hover:text-emerald-950"
+                  >
+                    {isExpanded ? 'Hide history' : `History (${report.status_history?.length || 1})`}
+                    <ChevronDown className={`ml-1 h-3.5 w-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                  </button>
+                </div>
+
                 {isExpanded && (
-                  <div className="bg-[#e9eff5] border-t border-slate-200/70 p-6 space-y-3.5">
-                    <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                      Immutable Status Transition History
-                    </h4>
-                    <div className="space-y-3 border-l-2 border-emerald-600/30 ml-2 pl-4">
+                  <div className="border-t border-slate-100 bg-white p-5">
+                    <h4 className="mb-3 text-sm font-bold text-slate-800">Status history</h4>
+                    <ol className="ml-2 space-y-4 border-l-2 border-emerald-600/25 pl-5">
                       {report.status_history?.map((h, idx) => (
-                        <div key={h.id || idx} className="relative text-xs space-y-1">
-                          <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-civic-forest border-2 border-white" />
-                          <div className="flex items-center space-x-2">
-                            <span className="font-bold text-slate-800">
-                              {h.new_status}
-                            </span>
-                            <span className="text-[10px] text-slate-400">
-                              by {h.changed_by_name} ({h.changed_by_role})
-                            </span>
-                            <span className="text-[10px] text-slate-400">
-                              &bull; {new Date(h.created_at).toLocaleString()}
-                            </span>
+                        <li key={h.id || idx} className="relative text-xs">
+                          <span className="absolute -left-[27px] top-0.5 h-3 w-3 rounded-full border-2 border-white bg-emerald-600 ring-1 ring-emerald-600/30" />
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="text-sm font-bold text-slate-800">{statusLabel(h.new_status)}</span>
+                            <span className="text-slate-400">{fmtDateTime(h.created_at)} · {h.changed_by_name} ({h.changed_by_role})</span>
                           </div>
                           {h.remarks && (
-                            <p className="text-slate-600 neu-socket p-2.5 rounded-xl border border-slate-200/70 mt-1 shadow-neu-xs">
-                              &ldquo;{h.remarks}&rdquo;
-                            </p>
+                            <p className="mt-1.5 rounded-xl bg-slate-50 px-3 py-2 leading-relaxed text-slate-600">&ldquo;{h.remarks}&rdquo;</p>
                           )}
-                        </div>
+                        </li>
                       ))}
-                    </div>
+                    </ol>
                   </div>
                 )}
-              </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      {/* Lightbox / Interactive Photo Zoom Viewer */}
       {zoomedPhoto && (
         <PhotoZoomModal
           isOpen={!!zoomedPhoto}
@@ -604,4 +564,5 @@ export default function ResidentReportsPage() {
       <ResidentReportsContent />
     </Suspense>
   );
+}
 }

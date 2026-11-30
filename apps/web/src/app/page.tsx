@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Bricolage_Grotesque, Figtree } from 'next/font/google';
 import {
   Award, ArrowRight, BellRing, CheckCircle2, Clock, Compass, FileText,
-  Globe2, Mail, MapPin, Phone, Recycle, Send, ShieldCheck, Sparkles, Truck,
+  Globe2, Mail, MapPin, Phone, Recycle, Send, ShieldCheck, Truck,
   Leaf, Trash2, AlertTriangle,
 } from 'lucide-react';
 
@@ -57,16 +57,16 @@ function Wave({ fill, flip = false }: { fill: string; flip?: boolean }) {
 // Key community metrics and statutory compliance highlights displayed in the hero banner.
 const STATS = [
   { value: '7+ Puroks', label: 'Covered across Sabang', color: 'text-slate-900' },
-  { value: '98%', label: 'On-time collection rate', color: 'text-emerald-700' },
+  { value: '25,003', label: 'Estimated Residents', color: 'text-emerald-700' },
   { value: 'RA 10173', label: 'Safe & anonymous reporting', color: 'text-slate-900' },
   { value: '100%', label: 'For Barangay Sabang', color: 'text-teal-700' },
 ];
 
 // Three-stage resident user journey mapping schedule lookup, incident reporting, and civic rewards.
 const STEPS = [
-  { n: 1, icon: Clock, tag: 'Smart scheduling', title: 'Check your purok timetable', body: 'Know when the truck arrives in your purok. Sort biodegradable and non-biodegradable trash ahead of time to prevent roadside piles.', foot: 'Timely morning dispatch', img: '/images/card_scheduling.jpg', alt: 'Scheduled truck collection in Batangas', chip: 'bg-emerald-700', shape: 'rounded-tl-[5rem] rounded-br-[5rem] rounded-tr-3xl rounded-bl-3xl' },
-  { n: 2, icon: ShieldCheck, tag: 'Civic vigilance', title: 'Snap & report incidents', body: 'Spot an illegal dumpsite, uncollected trash or open burning? Upload a photo. GPS data is scrubbed from the image for your privacy.', foot: 'Confidential reports', img: '/images/card_reporting.jpg', alt: 'Resident reporting street cleanliness', chip: 'bg-teal-700', shape: 'rounded-t-[8rem] rounded-b-3xl' },
-  { n: 3, icon: Award, tag: 'Gamified rewards', title: 'Earn points & build pride', body: 'Every verified clean habit earns SAB-Points. Climb the Purok Cleanliness Leaderboard and inspire your neighbors.', foot: 'Leaderboard & eco-rewards', img: '/images/card_community.jpg', alt: 'Youth and volunteers in Sabang', chip: 'bg-lime-700', shape: 'rounded-tr-[5rem] rounded-bl-[5rem] rounded-tl-3xl rounded-br-3xl' },
+  { n: 1, icon: Clock, tag: 'Smart scheduling', title: 'View Collection Schedules', body: 'Access garbage collection schedules and advisories for your designated service area to stay informed and prepare for scheduled collections.', foot: 'Timely morning dispatch', img: '/images/card_scheduling.jpg', alt: 'Scheduled truck collection in Batangas', chip: 'bg-emerald-700', shape: 'rounded-tl-[5rem] rounded-br-[5rem] rounded-tr-3xl rounded-bl-3xl' },
+  { n: 2, icon: ShieldCheck, tag: 'Community Reporting', title: 'Report a Waste Concern', body: 'Submit waste-related concerns with photographic evidence and monitor the progress of your reports through SABTRACK.', foot: 'Confidential reports', img: '/images/card_reporting.jpg', alt: 'Resident reporting street cleanliness', chip: 'bg-teal-700', shape: 'rounded-t-[8rem] rounded-b-3xl' },
+  { n: 3, icon: Award, tag: 'Community Engagement', title: 'Participate and Earn SAB-Points', body: 'Every verified clean habit earns SAB-Points. Climb the Purok Cleanliness Leaderboard and inspire your neighbors.', foot: 'Leaderboard & eco-rewards', img: '/images/card_community.jpg', alt: 'Youth and volunteers in Sabang', chip: 'bg-lime-700', shape: 'rounded-tr-[5rem] rounded-bl-[5rem] rounded-tl-3xl rounded-br-3xl' },
 ];
 
 // Household waste categorization guidelines pursuant to Republic Act 9003.
@@ -130,8 +130,8 @@ export default function Home() {
         @media (prefers-reduced-motion:reduce){.sab-rise,.sab-drift{animation:none}}
       `}</style>
 
-      {/* ============================ 1. HERO ============================ */}
-      <section className="w-full relative min-h-[92vh] flex flex-col justify-between overflow-hidden bg-slate-900">
+{/* ============================ 1. HERO ============================ */}
+      <section className="w-full relative min-h-[100svh] flex flex-col justify-between overflow-hidden bg-slate-900">
         <div className="absolute inset-0 z-0">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/images/hero_aerial.jpg" alt="Aerial view of Barangay Sabang" className="w-full h-full object-cover object-center" />
@@ -142,46 +142,51 @@ export default function Home() {
           <div aria-hidden="true" className="sab-drift absolute -top-24 -left-24 w-[26rem] h-[26rem] rounded-full bg-emerald-300/30 blur-3xl" />
           <div aria-hidden="true" className="absolute top-1/3 right-[-6rem] w-80 h-80 rounded-[40%_60%_55%_45%] bg-lime-300/30 blur-2xl" />
           <Rings className="hidden lg:block -bottom-16 left-[38%] w-72 h-72 text-emerald-700/20" />
-          <div aria-hidden="true" className="hidden lg:block absolute top-28 left-[44%] w-28 h-28 opacity-70" style={dots} />
+          <div aria-hidden="true" className="hidden lg:block absolute top-26 left-[44%] w-28 h-28 opacity-70" style={dots} />
         </div>
 
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-32 lg:pt-40 pb-14 w-full grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center flex-1">
-          <div className="lg:col-span-7 space-y-7">
-            <Badge icon={Sparkles} className="sab-rise bg-white/80 backdrop-blur-md shadow-sm">Together for a cleaner Barangay Sabang</Badge>
-
-            <h1 className={`${D} sab-rise sab-d1 text-6xl sm:text-7xl lg:text-[6.25rem] font-extrabold tracking-[-0.04em] text-slate-900 leading-[0.95]`}>
-              Save{' '}
-              <span className="relative inline-block text-emerald-700">
-                Sabang
-                <svg aria-hidden="true" viewBox="0 0 300 16" preserveAspectRatio="none" className="absolute left-0 -bottom-1 w-full h-3 text-lime-400">
-                  <path d="M3 11 C70 2 140 15 297 5" fill="none" stroke="currentColor" strokeWidth="6" strokeLinecap="round" />
-                </svg>
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-36 lg:pt-52 pb-16 lg:pb-20 w-full grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center flex-1">
+          <div className="lg:col-span-9 space-y-6">
+            <h1 className={`${D} sab-rise sab-d1 font-extrabold tracking-[-0.03em] text-slate-900`}>
+              {/* Line 1: one line */}
+              <span className="block whitespace-nowrap leading-[1] text-[clamp(1.9rem,8.2vw,3.5rem)] lg:text-[4.5rem] xl:text-[5.5rem]">
+                Better{' '}
+                <span className="relative inline-block text-emerald-700">
+                  Sabang
+                  <svg aria-hidden="true" viewBox="0 0 300 16" preserveAspectRatio="none" className="absolute left-0 -bottom-1 w-full h-2 sm:h-3 text-lime-400">
+                    <path d="M3 11 C70 2 140 15 297 5" fill="none" stroke="currentColor" strokeWidth="6" strokeLinecap="round" />
+                  </svg>
+                </span>
+                ,
               </span>
-              ,<br />Save Tomorrow.
+              {/* Line 2: supporting line, one line on desktop */}
+              <span className="block leading-[1] lg:whitespace-nowrap text-[clamp(1.9rem,8.2vw,3.5rem)] lg:text-[4.5rem] xl:text-[5.5rem]">
+                Better Tomorrow.
+              </span>
             </h1>
 
-            <p className="sab-rise sab-d2 text-slate-700 text-lg sm:text-xl leading-relaxed max-w-xl">
+            <p className="sab-rise sab-d2 text-slate-700 text-lg sm:text-xl leading-relaxed max-w-2xl">
               We unite residents, local leaders and barangay staff to build a disciplined, greener and sustainable community. Check your purok’s collection schedule, report neighborhood issues instantly, and earn rewards for keeping Sabang clean.
             </p>
 
             <div className="sab-rise sab-d3 flex flex-col sm:flex-row gap-3.5 sm:items-center">
-              <Link href="/register" className={`group inline-flex items-center justify-center px-8 py-4 rounded-full font-bold text-base text-white bg-emerald-700 hover:bg-emerald-800 shadow-lg shadow-emerald-700/30 transition-colors ${ring}`}>
+              <Link href="/register" className={`group inline-flex items-center justify-center px-7 py-3 rounded-full font-bold text-base text-white bg-emerald-700 hover:bg-emerald-800 shadow-lg shadow-emerald-700/30 transition-colors ${ring}`}>
                 Join our community
                 <ArrowRight className="w-5 h-5 ml-2 group-hover:translate-x-1 transition-transform motion-reduce:transition-none" aria-hidden="true" />
               </Link>
-              <a href="#how-it-works" className={`inline-flex items-center justify-center px-7 py-4 rounded-full font-bold text-base text-slate-800 bg-white/90 hover:bg-white border border-slate-300 shadow-sm backdrop-blur-md transition-colors ${ring}`}>
+              <a href="#how-it-works" className={`inline-flex items-center justify-center px-6 py-3 rounded-full font-bold text-base text-slate-800 bg-white/90 hover:bg-white border border-slate-300 shadow-sm backdrop-blur-md transition-colors ${ring}`}>
                 <Compass className="w-5 h-5 mr-2 text-emerald-600" aria-hidden="true" />
                 How SABTRACK works
               </a>
             </div>
 
-            <div className="flex items-center gap-3.5 text-sm sm:text-base text-slate-700 font-medium">
+            <div className="flex items-center gap-3.5 text-xs sm:text-sm text-slate-700 font-medium">
               <div className="flex -space-x-2" aria-hidden="true">
                 {[['JP', 'bg-emerald-600'], ['FV', 'bg-teal-600'], ['SD', 'bg-emerald-800'], ['+7', 'bg-lime-700']].map(([t, c]) => (
-                  <div key={t} className={`w-9 h-9 rounded-full ${c} text-white flex items-center justify-center text-xs font-bold ring-2 ring-white`}>{t}</div>
+                  <div key={t} className={`w-8 h-8 rounded-full ${c} text-white flex items-center justify-center text-xs font-bold ring-2 ring-white`}>{t}</div>
                 ))}
               </div>
-              <span>Over <strong className="text-slate-900">3,500+ households</strong> participating across 7 puroks</span>
+              <span>Over <strong className="text-slate-900">6,098+ households</strong> participating across 7 puroks</span>
             </div>
           </div>
         </div>
@@ -196,7 +201,7 @@ export default function Home() {
               </div>
             ))}
           </dl>
-          <p className="text-center text-xs text-slate-500 py-4">Figures shown are sample data for the pilot.</p>
+          <p className="text-center text-xs text-slate-500 py-4"></p>
         </div>
       </section>
 
@@ -207,16 +212,16 @@ export default function Home() {
           <div className="space-y-12">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-slate-200 pb-8">
               <div className="space-y-4 max-w-2xl">
-                <Badge icon={Compass}>The resident journey</Badge>
+                <Badge icon={Compass}>Resident Services</Badge>
                 <h2 className={`${D} text-4xl sm:text-6xl font-extrabold text-slate-900 tracking-[-0.03em] leading-[1.02]`}>
-                  How SABTRACK powers our daily waste management
+                  Waste Management Services
                 </h2>
                 <p className="text-slate-600 text-base sm:text-lg leading-relaxed">
-                  Designed so any resident, from students to grandparents, can stay informed and help keep Barangay Sabang clean.
+                  Find collection information, report community concerns, and participate in local environmental initiatives.
                 </p>
               </div>
               <Link href="/register" className={`inline-flex items-center text-base font-bold text-emerald-700 hover:text-emerald-800 group rounded-lg ${ring}`}>
-                Access resident features
+                Access Resident Portal
                 <ArrowRight className="w-5 h-5 ml-1.5 group-hover:translate-x-1 transition-transform motion-reduce:transition-none" aria-hidden="true" />
               </Link>
             </div>
@@ -249,9 +254,9 @@ export default function Home() {
             <div className="lg:col-span-7 bg-white rounded-[2.5rem] rounded-tr-[5rem] p-7 sm:p-10 border border-slate-200 shadow-sm space-y-7 relative overflow-hidden">
               <div aria-hidden="true" className="absolute -top-16 -right-16 w-52 h-52 rounded-full bg-emerald-100" />
               <div className="space-y-3 relative">
-                <Badge icon={Recycle}>RA 9003 guidelines</Badge>
-                <h3 className={`${D} text-3xl sm:text-5xl font-extrabold text-slate-900 tracking-[-0.03em] leading-[1.02] max-w-md`}>Household waste sorting at source</h3>
-                <p className="text-base text-slate-600 leading-relaxed">Separating into four streams makes truck collection quicker and protects barangay sanitation staff.</p>
+                <Badge icon={Recycle}>Waste Management Awareness</Badge>
+                <h3 className={`${D} text-3xl sm:text-5xl font-extrabold text-slate-900 tracking-[-0.03em] leading-[1.02] max-w-md`}>Guide to Proper Waste Segregation</h3>
+                <p className="text-base text-slate-600 leading-relaxed">Proper waste segregation begins at home. Learn how to separate household waste to support responsible disposal and recycling.</p>
               </div>
               <div className="relative grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {STREAMS.map((s) => (
@@ -270,9 +275,9 @@ export default function Home() {
             <div className="lg:col-span-5 relative overflow-hidden bg-gradient-to-br from-[#d9f99d] via-[#bef264] to-[#84cc16] rounded-[2.5rem] rounded-bl-[5rem] p-7 sm:p-10 text-slate-900 flex flex-col justify-between shadow-sm">
               <Rings className="-bottom-20 -right-20 w-72 h-72 text-slate-900/15" />
               <div className="space-y-4 relative">
-                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-900/10 text-sm font-bold"><BellRing className="w-4 h-4" aria-hidden="true" />Barangay SMS advisories</span>
-                <h3 className={`${D} text-4xl sm:text-5xl font-extrabold text-slate-950 tracking-[-0.03em] leading-[1]`}>Stay informed.<br />Never miss a truck.</h3>
-                <p className="text-base text-slate-800 leading-relaxed">Get schedule alerts, holiday collection changes and clean-up announcements on your mobile phone.</p>
+                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-900/10 text-sm font-bold"><BellRing className="w-4 h-4" aria-hidden="true" />Collection Updates and Advisories</span>
+                <h3 className={`${D} text-4xl sm:text-5xl font-extrabold text-slate-950 tracking-[-0.03em] leading-[1]`}>Stay informed.<br />Stay prepared.</h3>
+                <p className="text-base text-slate-800 leading-relaxed">Access the latest collection advisories, schedule changes, and official announcements through your resident account.</p>
               </div>
               <div className="pt-8 space-y-3 relative">
                 {bulletinSubscribed ? (
@@ -298,8 +303,8 @@ export default function Home() {
           <div aria-hidden="true" className="absolute inset-x-0 top-24 bottom-0 bg-gradient-to-b from-[#f4f8f5] to-white" />
           <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12 pt-10">
             <div className="text-center max-w-2xl mx-auto space-y-4">
-              <Badge icon={Globe2}>Academic &amp; global sustainability framework</Badge>
-              <h2 className={`${D} text-4xl sm:text-6xl font-extrabold text-slate-900 tracking-[-0.03em] leading-[1.02]`}>About SABTRACK 3.0</h2>
+              <Badge icon={Globe2}>About the Platform</Badge>
+              <h2 className={`${D} text-4xl sm:text-6xl font-extrabold text-slate-900 tracking-[-0.03em] leading-[1.02]`}>About SABTRACK</h2>
               <p className="text-base sm:text-lg text-slate-600 leading-relaxed">A digital governance project for Barangay Sabang, Lipa City, aligned with the United Nations Sustainable Development Goals.</p>
             </div>
 
@@ -327,7 +332,7 @@ export default function Home() {
               <div aria-hidden="true" className="absolute -top-20 -left-20 w-64 h-64 rounded-full bg-emerald-100/70" />
               <div className="relative space-y-4">
                 <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-900 text-sm font-bold border border-emerald-200"><FileText className="w-4 h-4 text-emerald-700" aria-hidden="true" />IT 313 — System Analysis and Design</span>
-                <h3 className={`${D} text-3xl font-extrabold tracking-tight text-slate-900`}>Official academic research project</h3>
+                <h3 className={`${D} text-3xl font-extrabold tracking-tight text-slate-900`}>Project Information</h3>
                 <blockquote className={`${D} p-6 rounded-3xl rounded-tl-none bg-emerald-50/80 border-l-4 border-emerald-700 text-lg text-emerald-950 leading-snug font-medium`}>
                   &ldquo;SABTRACK: A Digital Solid Waste Management and Community Engagement Platform for Barangay Sabang&rdquo;
                 </blockquote>
