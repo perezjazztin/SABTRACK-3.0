@@ -3,7 +3,6 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Raleway } from 'next/font/google';
 import { useAuth } from '@/lib/auth-context';
 import {
   AlertCircle,
@@ -19,7 +18,7 @@ import {
 } from 'lucide-react';
 import FaceCaptureModal from '@/components/verification/FaceCaptureModal';
 
-const raleway = Raleway({ subsets: ['latin'], weight: ['400', '500', '600', '700', '800'] });
+const raleway = { className: 'font-sans' };
 
 const ADMIN_ROLES = ['BARANGAY_STAFF', 'BARANGAY_ADMIN'];
 

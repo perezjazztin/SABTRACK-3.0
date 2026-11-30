@@ -218,7 +218,11 @@ def open_article_reading_session(
     resident_id: int,
     article_id: str,
 ) -> ArticleReadingSessionRead:
-    if article_id not in ELIGIBLE_ARTICLE_IDS:
+    if article_id not in ELIGIBLE_ARTICLE_IDS and not (
+        article_id.startswith("article-custom-")
+        or article_id.startswith("video-custom-")
+        or article_id.startswith("custom-")
+    ):
         raise ValueError("This article is not eligible for a reading reward.")
 
     resident = db.scalar(select(User).where(User.id == resident_id).with_for_update())
@@ -382,7 +386,11 @@ def record_awareness_heartbeat(
     resource_id: str,
     session_id: Optional[UUID] = None,
 ) -> AwarenessHeartbeatResponse:
-    if resource_id not in AWARENESS_RESOURCES:
+    if resource_id not in AWARENESS_RESOURCES and not (
+        resource_id.startswith("article-custom-")
+        or resource_id.startswith("video-custom-")
+        or resource_id.startswith("custom-")
+    ):
         raise ValueError(f"Unknown awareness resource: {resource_id}")
 
     resident = db.scalar(select(User).where(User.id == resident_id).with_for_update())
@@ -1224,6 +1232,71 @@ def get_civic_tasks(db: Session, resident_id: int) -> List[CivicTaskItem]:
             is_repeatable=False,
             action_type="SUBMIT_REPORT",
             image_url="/images/tasks/reporting_violations_with_evidence.jpg",
+        ),
+        CivicTaskItem(
+            id="community_cleanup_volunteer",
+            title="Community Clean-Up Volunteer",
+            description="Participate in an organized barangay riverbank, drainage, or street cleanup drive.",
+            points_reward=50,
+            category="COMMUNITY_CLEANUP",
+            status="AVAILABLE",
+            progress_current=0,
+            progress_target=1,
+            is_repeatable=True,
+            action_type="SUBMIT_REPORT",
+            image_url="/images/tasks/community_cleanup.jpg",
+        ),
+        CivicTaskItem(
+            id="tree_planting_greening",
+            title="Urban Greening & Tree Planting",
+            description="Participate in planting native saplings and urban buffer strips with Barangay Sabang.",
+            points_reward=60,
+            category="COMMUNITY_CLEANUP",
+            status="AVAILABLE",
+            progress_current=0,
+            progress_target=1,
+            is_repeatable=True,
+            action_type="SUBMIT_REPORT",
+            image_url="/images/tasks/tree_planting.jpg",
+        ),
+        CivicTaskItem(
+            id="compost_champion",
+            title="Home Composting Master",
+            description="Turn kitchen leftovers and fruit rinds into organic compost with zero-odor methods.",
+            points_reward=40,
+            category="SEGREGATION",
+            status="AVAILABLE",
+            progress_current=0,
+            progress_target=1,
+            is_repeatable=True,
+            action_type="CLAIM_SEGREGATION",
+            image_url="/images/tasks/home_composting.jpg",
+        ),
+        CivicTaskItem(
+            id="eco_brick_turnover",
+            title="Eco-Brick Turnover Drive",
+            description="Turn in tightly packed plastic eco-bricks to the Barangay MRF for community park projects.",
+            points_reward=45,
+            category="SEGREGATION",
+            status="AVAILABLE",
+            progress_current=0,
+            progress_target=1,
+            is_repeatable=True,
+            action_type="CLAIM_SEGREGATION",
+            image_url="/images/tasks/eco_brick.jpg",
+        ),
+        CivicTaskItem(
+            id="ewaste_surrender",
+            title="Household E-Waste Surrender",
+            description="Safely drop off busted fluorescent bulbs, batteries, or electronics at the MRF chamber.",
+            points_reward=50,
+            category="COMPLIANCE",
+            status="AVAILABLE",
+            progress_current=0,
+            progress_target=1,
+            is_repeatable=True,
+            action_type="SUBMIT_REPORT",
+            image_url="/images/tasks/ewaste_surrender.jpg",
         ),
     ]
 

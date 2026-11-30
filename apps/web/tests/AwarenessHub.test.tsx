@@ -145,7 +145,7 @@ describe('AwarenessHubPage Component', () => {
     await waitForStatusLoad();
 
     expect(
-      screen.getByText(/AwarenessHub: Waste, SDGs & Climate Action/i)
+      screen.getByText(/Awareness\s*Hub: Waste, SDGs & Climate Action/i)
     ).toBeInTheDocument();
     expect(
       screen.getByText(/Four Core Pillars of SABTRACK Awareness/i)

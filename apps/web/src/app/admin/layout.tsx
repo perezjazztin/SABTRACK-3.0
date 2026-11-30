@@ -1,73 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/lib/auth-context';
-import {
-  LayoutDashboard,
-  FileCheck2,
-  CalendarDays,
-  Award,
-  BarChart3,
-  Megaphone,
-  Users,
-  Lock,
-  Menu,
-  X,
-} from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { Menu, X } from 'lucide-react';
 import { DashboardFooter } from '@/components/DashboardFooter';
+import { ADMIN_NAV, AdminNavMenu } from '@/components/AdminNavigation';
 
-// Navigation link items for the barangay staff and administrator sidebar menu.
-export const ADMIN_NAV = [
-  {
-    label: 'Overview',
-    href: '/admin',
-    icon: LayoutDashboard,
-    minRole: 'BARANGAY_STAFF',
-  },
-  {
-    label: 'Report Management',
-    href: '/admin/reports',
-    icon: FileCheck2,
-    minRole: 'BARANGAY_STAFF',
-  },
-  {
-    label: 'Collection Schedules',
-    href: '/admin/schedules',
-    icon: CalendarDays,
-    minRole: 'BARANGAY_STAFF',
-    viewOnlyForStaff: true,
-  },
-  {
-    label: 'Community Participation',
-    href: '/admin/participation',
-    icon: Award,
-    minRole: 'BARANGAY_STAFF',
-  },
-  {
-    label: 'Analytics & Insights',
-    href: '/admin/analytics',
-    icon: BarChart3,
-    minRole: 'BARANGAY_STAFF',
-    viewOnlyForStaff: true,
-  },
-  {
-    label: 'Announcements',
-    href: '/admin/announcements',
-    icon: Megaphone,
-    minRole: 'BARANGAY_STAFF',
-  },
-  {
-    label: 'User Management',
-    href: '/admin/users',
-    icon: Users,
-    minRole: 'BARANGAY_STAFF',
-    viewOnlyForStaff: true,
-  },
-];
+export { ADMIN_NAV } from '@/components/AdminNavigation';
+export type { AdminNavItem, AdminSubNavItem } from '@/components/AdminNavigation';
 
 export default function AdminLayout({
   children,
@@ -79,7 +21,13 @@ export default function AdminLayout({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const currentNav =
-    ADMIN_NAV.find((item) => item.href === pathname) || ADMIN_NAV[0];
+    ADMIN_NAV.find((item) => {
+      if (item.staffOnly && user?.role === 'BARANGAY_ADMIN') return false;
+      if (item.minRole === 'BARANGAY_ADMIN' && user?.role !== 'BARANGAY_ADMIN') return false;
+      if (item.href === pathname) return true;
+      if (item.href !== '/admin' && pathname?.startsWith(item.href)) return true;
+      return false;
+    }) || ADMIN_NAV[0];
 
   return (
     <ProtectedRoute
@@ -117,108 +65,14 @@ export default function AdminLayout({
         {/* Mobile Drawer (Collapsed by default, opens via the three horizontal lines) */}
         {mobileMenuOpen && (
           <div className="md:hidden bg-white border-b border-slate-200/70 p-4 space-y-3 shadow-neu-sm animate-fadeIn">
-            <nav className="space-y-1.5" aria-label="Mobile Administrative Portal Navigation">
-              {ADMIN_NAV.map((item) => {
-                const isActive = pathname === item.href;
-                const Icon = item.icon;
-                const requiresAdmin = item.minRole === 'BARANGAY_ADMIN';
-                const isPermitted = user?.role === 'BARANGAY_ADMIN' || !requiresAdmin;
-                const isViewOnly = user?.role === 'BARANGAY_STAFF' && (item as any).viewOnlyForStaff;
-
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={cn(
-                      'group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors duration-150',
-                      isActive
-                        ? 'bg-civic-forest text-white font-bold shadow-neu-xs'
-                        : isPermitted
-                        ? 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/60'
-                        : 'text-slate-400 opacity-60 cursor-not-allowed'
-                    )}
-                  >
-                    <div className="flex items-center space-x-3">
-                      <Icon
-                        className={cn(
-                          'w-4 h-4 flex-shrink-0 transition-colors',
-                          isActive ? 'text-white' : 'text-slate-400 group-hover:text-emerald-700'
-                        )}
-                      />
-                      <span>{item.label}</span>
-                    </div>
-
-                    {isViewOnly && !isActive && (
-                      <span className="inline-flex items-center text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded font-mono border border-slate-200">
-                        View Only
-                      </span>
-                    )}
-
-                    {!isPermitted && (
-                      <span className="inline-flex items-center text-[10px] text-rose-500 bg-rose-50 px-1.5 py-0.5 rounded font-mono border border-rose-200/60">
-                        <Lock className="w-2.5 h-2.5 mr-0.5" />
-                        Admin
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
-            </nav>
+            <AdminNavMenu onNavigate={() => setMobileMenuOpen(false)} />
           </div>
         )}
 
         {/* Full-Height Sticky Sidebar Flush to Left for Desktop (Hidden on mobile) */}
         <aside className="hidden md:flex md:w-64 lg:w-72 flex-shrink-0 bg-white border-r border-slate-200/70 md:sticky md:top-16 md:h-[calc(100vh-4rem)] flex-col justify-between overflow-y-auto p-4 lg:p-5 shadow-neu-xs">
           <div className="space-y-4">
-            {/* Navigation Menu */}
-            <nav className="space-y-1.5" aria-label="Administrative Portal Navigation">
-              {ADMIN_NAV.map((item) => {
-                const isActive = pathname === item.href;
-                const Icon = item.icon;
-                const requiresAdmin = item.minRole === 'BARANGAY_ADMIN';
-                const isPermitted = user?.role === 'BARANGAY_ADMIN' || !requiresAdmin;
-                const isViewOnly = user?.role === 'BARANGAY_STAFF' && (item as any).viewOnlyForStaff;
-
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={cn(
-                      'group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors duration-150',
-                      isActive
-                        ? 'bg-civic-forest text-white font-bold shadow-neu-xs'
-                        : isPermitted
-                        ? 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/60'
-                        : 'text-slate-400 opacity-60 cursor-not-allowed'
-                    )}
-                  >
-                    <div className="flex items-center space-x-3">
-                      <Icon
-                        className={cn(
-                          'w-4 h-4 flex-shrink-0 transition-colors',
-                          isActive ? 'text-white' : 'text-slate-400 group-hover:text-emerald-700'
-                        )}
-                      />
-                      <span>{item.label}</span>
-                    </div>
-
-                    {isViewOnly && !isActive && (
-                      <span className="inline-flex items-center text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded font-mono border border-slate-200">
-                        View Only
-                      </span>
-                    )}
-
-                    {!isPermitted && (
-                      <span className="inline-flex items-center text-[10px] text-rose-500 bg-rose-50 px-1.5 py-0.5 rounded font-mono border border-rose-200/60">
-                        <Lock className="w-2.5 h-2.5 mr-0.5" />
-                        Admin
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
-            </nav>
+            <AdminNavMenu />
           </div>
 
           {/* Sidebar Footer Attribution */}

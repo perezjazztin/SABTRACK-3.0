@@ -84,4 +84,39 @@ describe('AdminParticipationPage', () => {
     });
     expect(reviewClaim.mock.calls[0][1]).not.toHaveProperty('points_awarded');
   });
+
+  it('renders community participation activities and clean-up campaigns list', async () => {
+    vi.spyOn(apiClient, 'getInitiatives').mockResolvedValue([
+      {
+        id: 1,
+        title: 'Barangay Sabang Riverbank Clean-Up Drive',
+        description: 'Community clean-up along the Sabang creek and river pathways.',
+        points_reward: 50,
+        event_date: 'November 7, 2026',
+        location: 'Barangay Sabang Plaza',
+        is_active: true,
+        is_demo_data: true,
+        created_at: '2026-11-01T00:00:00Z',
+      },
+      {
+        id: 2,
+        title: 'Urban Tree Planting & Green Buffer Zone Drive',
+        description: 'Plant native saplings along river buffer zones.',
+        points_reward: 60,
+        event_date: 'December 5, 2026',
+        location: 'Sabang Eco-Park',
+        is_active: true,
+        is_demo_data: true,
+        created_at: '2026-11-01T00:00:00Z',
+      },
+    ]);
+
+    render(<AdminParticipationPage />);
+
+    expect(await screen.findByText(/Community Participation Activities & Clean-Up Campaigns \(2\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Barangay Sabang Riverbank Clean-Up Drive')).toBeInTheDocument();
+    expect(screen.getByText('Urban Tree Planting & Green Buffer Zone Drive')).toBeInTheDocument();
+    expect(screen.getByText('+50 SAB-Points')).toBeInTheDocument();
+    expect(screen.getByText('+60 SAB-Points')).toBeInTheDocument();
+  });
 });

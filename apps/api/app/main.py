@@ -1,3 +1,6 @@
+import os
+os.environ.setdefault("DISABLE_SQLALCHEMY_CEXT", "1")
+
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware

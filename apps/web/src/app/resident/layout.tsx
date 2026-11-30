@@ -1,36 +1,20 @@
 'use client';
 
 import React, { useState } from 'react';
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
-import {
-  Calendar,
-  FileText,
-  Award,
-  Bell,
-  User,
-  LayoutDashboard,
-  BookOpen,
-  PhoneCall,
-  Menu,
-  X,
-} from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { Menu, X } from 'lucide-react';
 import { DashboardFooter } from '@/components/DashboardFooter';
+import {
+  RESIDENT_NAV,
+  ResidentNavMenu,
+  BarangayDeskCard,
+} from '@/components/ResidentNavigation';
 
-// Resident portal navigation items linking to resident features.
-export const RESIDENT_NAV = [
-  { label: 'Dashboard', href: '/resident', icon: LayoutDashboard },
-  { label: 'Collection Schedules', href: '/resident/schedules', icon: Calendar },
-  { label: 'My Reports', href: '/resident/reports', icon: FileText },
-  { label: 'SAB-Points', href: '/resident/points', icon: Award },
-  { label: 'Announcements', href: '/resident/announcements', icon: Bell },
-  { label: 'AwarenessHub', href: '/resident/awareness', icon: BookOpen },
-  { label: 'Profile', href: '/resident/profile', icon: User },
-];
+// Re-export resident portal navigation hierarchy for backwards compatibility and tests
+export { RESIDENT_NAV };
 
-// Layout shell providing sidebar navigation and RBAC route protection for resident portal views.
+// Layout shell providing hierarchical collapsible sidebar navigation and RBAC route protection
 export default function ResidentLayout({
   children,
 }: {
@@ -40,7 +24,11 @@ export default function ResidentLayout({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const currentNav =
-    RESIDENT_NAV.find((item) => item.href === pathname) || RESIDENT_NAV[0];
+    RESIDENT_NAV.find(
+      (item) =>
+        item.href === pathname ||
+        (item.href !== '/resident' && pathname.startsWith(item.href))
+    ) || RESIDENT_NAV[0];
 
   return (
     <ProtectedRoute
@@ -48,7 +36,7 @@ export default function ResidentLayout({
       moduleName="Resident Portal"
     >
       <div className="flex flex-col md:flex-row flex-1 min-h-[calc(100vh-4rem)] w-full">
-        {/* Mobile Header Bar with Three Horizontal Lines (Visible only when minimized / mobile screens) */}
+        {/* Mobile Header Bar with Hamburger Menu (Visible only on mobile screens) */}
         <div className="md:hidden sticky top-16 z-30 bg-white border-b border-slate-200/70 px-4 py-3 flex items-center justify-between shadow-neu-xs">
           <div className="flex items-center space-x-3">
             <button
@@ -78,105 +66,26 @@ export default function ResidentLayout({
           </span>
         </div>
 
-        {/* Mobile Drawer (Collapsed by default, opens via the three horizontal lines) */}
+        {/* Mobile Drawer (Collapsed by default, opens via hamburger toggle) */}
         {mobileMenuOpen && (
           <div className="md:hidden bg-white border-b border-slate-200/70 p-4 space-y-4 shadow-neu-sm animate-fadeIn">
-            <nav className="space-y-1.5" aria-label="Mobile Resident Portal Navigation">
-              {RESIDENT_NAV.map((item) => {
-                const isActive = pathname === item.href;
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={cn(
-                      'group flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors duration-150',
-                      isActive
-                        ? 'bg-civic-forest text-white font-bold shadow-neu-xs'
-                        : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/60'
-                    )}
-                  >
-                    <Icon
-                      className={cn(
-                        'w-4 h-4 flex-shrink-0 transition-colors',
-                        isActive ? 'text-white' : 'text-slate-500 group-hover:text-emerald-700'
-                      )}
-                    />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
-            </nav>
-
+            <ResidentNavMenu
+              onNavigate={() => setMobileMenuOpen(false)}
+              ariaLabel="Mobile Resident Portal Navigation"
+            />
             {/* Mobile Civic Assistance Card */}
-            <div className="pt-3 border-t border-slate-200/60">
-              <div className="neu-card p-3.5 rounded-2xl shadow-neu-sm border border-slate-200/70 flex items-center justify-between">
-                <div className="flex items-center space-x-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-700 shadow-neu-xs">
-                    <PhoneCall className="w-3.5 h-3.5" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
-                      Barangay Desk Hotline
-                    </span>
-                    <span className="text-xs font-bold text-slate-900">(043) 756-1234</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <BarangayDeskCard />
           </div>
         )}
 
         {/* Full-Height Sticky Neumorphic Sidebar for Desktop (Hidden on mobile) */}
         <aside className="hidden md:flex md:w-64 lg:w-72 flex-shrink-0 bg-white border-r border-slate-200/70 md:sticky md:top-16 md:h-[calc(100vh-4rem)] flex-col justify-between overflow-y-auto p-4 lg:p-5 shadow-neu-xs">
           <div className="space-y-4">
-            {/* Flat Navigation Menu inside Neumorphic Sidebar */}
-            <nav className="space-y-1.5" aria-label="Resident Portal Navigation">
-              {RESIDENT_NAV.map((item) => {
-                const isActive = pathname === item.href;
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={cn(
-                      'group flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors duration-150',
-                      isActive
-                        ? 'bg-civic-forest text-white font-bold shadow-neu-xs'
-                        : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/60'
-                    )}
-                  >
-                    <Icon
-                      className={cn(
-                        'w-4 h-4 flex-shrink-0 transition-colors',
-                        isActive ? 'text-white' : 'text-slate-500 group-hover:text-emerald-700'
-                      )}
-                    />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
-            </nav>
+            <ResidentNavMenu ariaLabel="Resident Portal Navigation" />
           </div>
 
-          {/* Neumorphic Civic Assistance Card at Bottom of Sidebar */}
-          <div className="pt-4 border-t border-slate-200/60 mt-6 space-y-3">
-            <div className="neu-card p-4 rounded-2xl shadow-neu-sm border border-slate-200/70 space-y-2">
-              <div className="flex items-center space-x-2 text-emerald-800 font-bold text-[11px] uppercase tracking-wider">
-                <div className="w-6 h-6 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-700 shadow-neu-xs">
-                  <PhoneCall className="w-3.5 h-3.5" />
-                </div>
-                <span>Barangay Desk</span>
-              </div>
-              <p className="text-xs font-bold text-slate-900">
-                Hotline: (043) 756-1234
-              </p>
-              <p className="text-[10px] text-slate-500 leading-tight">
-                Brgy. Sabang Solid Waste Management Office &bull; Lipa City
-              </p>
-            </div>
-          </div>
+          {/* Neumorphic Civic Assistance Card with SABTRACK Visual Identity */}
+          <BarangayDeskCard />
         </aside>
 
         {/* Main Content Area */}

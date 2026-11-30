@@ -109,7 +109,9 @@ describe('AdminUsersPage Component', () => {
     });
   });
 
-  it('renders View-Only mode for BARANGAY_STAFF: displays directory, hides provision button and status toggle actions', async () => {
+  it('permits BARANGAY_STAFF access to Users page KPIs but hides the User / Role Assignment / Access Controls table', async () => {
+    vi.spyOn(apiClient, 'getUsers').mockResolvedValueOnce(mockUsersData);
+
     vi.spyOn(authContext, 'useAuth').mockReturnValue({
       user: {
         id: 2,
@@ -119,7 +121,7 @@ describe('AdminUsersPage Component', () => {
         is_active: true,
         created_at: new Date().toISOString(),
       },
-      permissions: ['users:read', 'reports:review'],
+      permissions: ['reports:review', 'users:read'],
       loading: false,
       error: null,
       isAuthenticated: true,
@@ -133,27 +135,26 @@ describe('AdminUsersPage Component', () => {
       refreshSession: vi.fn(),
     });
 
-    vi.spyOn(apiClient, 'getUsers').mockResolvedValue(mockUsersData);
-
     render(<AdminUsersPage />);
 
-    // View-only banner must be shown
-    expect(screen.getByText('Staff View-Only Access Mode')).toBeInTheDocument();
-    expect(screen.getByText('Read-Only')).toBeInTheDocument();
+    // Staff has legitimate access to the page and KPI metrics (no 403 Forbidden screen)
+    expect(screen.queryByText('403 — Access Forbidden')).not.toBeInTheDocument();
+    expect(screen.getByText(/User & Personnel Governance/i)).toBeInTheDocument();
+    expect(screen.getByText('Total Accounts')).toBeInTheDocument();
+    expect(screen.getByText('Barangay Personnel')).toBeInTheDocument();
 
-    // Provision button must NOT be present
+    // Provision button is hidden for staff
     expect(screen.queryByText('Provision Account')).not.toBeInTheDocument();
 
-    // User rows must be visible
-    await waitFor(() => {
-      expect(screen.getByText('Barangay Captain Admin')).toBeInTheDocument();
-      expect(screen.getByText('Citizen Resident')).toBeInTheDocument();
-    });
-
-    // Mutative toggle buttons (Deactivate/Reactivate) must NOT be present, replaced with "View Only" chips
+    // The User / Role Assignment / Account Status / Access Controls table is strictly excluded for staff
+    expect(screen.queryByText('Role Assignment')).not.toBeInTheDocument();
+    expect(screen.queryByText('Access Controls')).not.toBeInTheDocument();
     expect(screen.queryByText('Reactivate')).not.toBeInTheDocument();
     expect(screen.queryByText('Deactivate')).not.toBeInTheDocument();
-    const viewOnlyChips = screen.getAllByText('View Only');
-    expect(viewOnlyChips.length).toBeGreaterThanOrEqual(1);
+
+    // Restricted notice is rendered
+    expect(
+      screen.getByText(/User Roster & Access Controls Restricted/i)
+    ).toBeInTheDocument();
   });
 });

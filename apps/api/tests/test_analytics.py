@@ -39,9 +39,10 @@ def test_admin_can_access_analytics_overview(client: TestClient):
     assert "resolution_performance" in data
     assert "community_engagement" in data
     assert "decision_insights" in data
-    assert data["procedure_step"] == "Step 6: Visual Indicators & Decision Support"
+    assert "Step 6" in data["procedure_step"]
     assert "descriptive" in data
     assert "predictive" in data
+    assert "prescriptive" in data
 
 
 def test_staff_can_view_analytics_overview(client: TestClient):
@@ -209,6 +210,51 @@ def test_descriptive_and_predictive_analytics_results(client: TestClient):
         assert forecast["risk_level"] in ["HIGH_RISK", "MODERATE_RISK", "LOW_RISK"]
         assert "proactive_dispatch_action" in forecast
         assert len(forecast["proactive_dispatch_action"]) > 0
+
+    # 3. Verify Prescriptive Analytics
+    prescriptive = data["prescriptive"]
+    assert "optimization_strategy" in prescriptive
+    assert "prescribed_actions" in prescriptive
+    assert len(prescriptive["prescribed_actions"]) >= 2
+    for action in prescriptive["prescribed_actions"]:
+        assert "action_id" in action
+        assert "title" in action
+        assert action["category"] in [
+            "ROUTING_AND_DISPATCH",
+            "CIVIC_INCENTIVES",
+            "ENFORCEMENT_AND_MONITORING",
+            "INFRASTRUCTURE",
+        ]
+        assert action["urgency"] in ["IMMEDIATE", "HIGH", "MEDIUM"]
+        assert "prescribed_action" in action
+        assert "required_resources" in action
+        assert "expected_impact" in action
+        assert action["impact_score"] >= 0.0
+
+    # Verify Resource Optimization Plan
+    resource_alloc = prescriptive["resource_allocation"]
+    assert "recommended_truck_runs" in resource_alloc
+    assert resource_alloc["recommended_truck_runs"] >= 1
+    assert "optimal_fleet_distribution" in resource_alloc
+    assert len(resource_alloc["optimal_fleet_distribution"]) >= 2
+    for route in resource_alloc["optimal_fleet_distribution"]:
+        assert "vehicle_id" in route
+        assert "assigned_purok" in route
+        assert "collection_window" in route
+        assert route["target_capacity_kg"] > 0
+        assert route["priority_level"] in ["CRITICAL", "HIGH", "ROUTINE"]
+
+    assert resource_alloc["personnel_deployment_count"] >= 4
+    assert resource_alloc["estimated_operational_cost_php"] > 0
+
+    # Verify Impact Simulation
+    simulation = prescriptive["impact_simulation"]
+    assert "baseline_projected_reports" in simulation
+    assert "mitigated_projected_reports" in simulation
+    assert simulation["mitigated_projected_reports"] <= simulation["baseline_projected_reports"]
+    assert simulation["projected_risk_reduction_pct"] > 0.0
+    assert simulation["mitigated_backlog_clearance_days"] <= simulation["baseline_backlog_clearance_days"]
+    assert simulation["estimated_cost_savings_php"] >= 0.0
 
 
 

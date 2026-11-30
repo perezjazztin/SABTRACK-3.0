@@ -59,7 +59,7 @@ describe('ResidentLayout Component', () => {
       { label: 'My Reports', href: '/resident/reports' },
       { label: 'SAB-Points', href: '/resident/points' },
       { label: 'Announcements', href: '/resident/announcements' },
-      { label: 'AwarenessHub', href: '/resident/awareness' },
+      { label: 'Awareness Hub', href: '/resident/awareness' },
       { label: 'Profile', href: '/resident/profile' },
     ];
 
@@ -123,5 +123,48 @@ describe('ResidentLayout Component', () => {
     expect(screen.getByText('v3.0.0')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Open Help & Support dialog/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Open Privacy Policy dialog/i })).toBeInTheDocument();
+  });
+
+  it('toggles hierarchical parent submenus using collapsible chevron buttons', () => {
+    render(
+      <ResidentLayout>
+        <div>Content</div>
+      </ResidentLayout>
+    );
+
+    // Chevron toggle for My Reports
+    const toggleReports = screen.getByRole('button', { name: /Toggle My Reports submenu/i });
+    expect(toggleReports).toBeInTheDocument();
+    expect(toggleReports).toHaveAttribute('aria-expanded', 'false');
+
+    // Click to expand My Reports submenu
+    fireEvent.click(toggleReports);
+    expect(toggleReports).toHaveAttribute('aria-expanded', 'true');
+
+    // Submodules now visible
+    expect(screen.getByRole('link', { name: /Submitted/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Under Review/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /In Progress/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Resolved/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Rejected/i })).toBeInTheDocument();
+
+    // Click chevron again to collapse
+    fireEvent.click(toggleReports);
+    expect(toggleReports).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: /Under Review/i })).not.toBeInTheDocument();
+  });
+
+  it('renders the signature SABTRACK Barangay Desk assistance card with hotline', () => {
+    render(
+      <ResidentLayout>
+        <div>Content</div>
+      </ResidentLayout>
+    );
+
+    expect(screen.getAllByText('Barangay Desk').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Hotline: (043) 756-1234').length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/Brgy. Sabang Solid Waste Management Office/i).length
+    ).toBeGreaterThan(0);
   });
 });

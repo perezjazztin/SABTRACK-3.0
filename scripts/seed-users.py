@@ -299,8 +299,9 @@ def seed_database() -> None:
 
         # Seed gamification initiatives and points ledger
         existing_inits = db.scalars(select(Initiative)).all()
-        if not existing_inits:
-            init1 = Initiative(
+        existing_titles = {i.title for i in existing_inits}
+        all_demo_inits = [
+            Initiative(
                 title="Barangay Sabang Riverbank Clean-Up Drive",
                 description="Community clean-up along the Sabang creek and river pathways. Refreshments and certificates provided.",
                 points_reward=50,
@@ -308,8 +309,8 @@ def seed_database() -> None:
                 location="Barangay Sabang Plaza",
                 is_active=True,
                 is_demo_data=True,
-            )
-            init2 = Initiative(
+            ),
+            Initiative(
                 title="Purok Recyclable Plastic Bottle Collection Campaign",
                 description="Drop off segregated and cleaned plastic bottles at the barangay materials recovery station.",
                 points_reward=35,
@@ -317,9 +318,72 @@ def seed_database() -> None:
                 location="Barangay Materials Recovery Facility (MRF)",
                 is_active=True,
                 is_demo_data=True,
-            )
-            db.add_all([init1, init2])
+            ),
+            Initiative(
+                title="Urban Tree Planting & Green Buffer Zone Drive",
+                description="Plant native trees and fruit saplings along river buffer zones to prevent soil erosion and improve green canopy.",
+                points_reward=60,
+                event_date="December 5, 2026",
+                location="Sabang Eco-Park & Riverside Buffer",
+                is_active=True,
+                is_demo_data=True,
+            ),
+            Initiative(
+                title="Community Composting Workshop & Kitchen Scraps Turnover",
+                description="Hands-on workshop teaching container and vermicomposting; turnover clean food scraps for barangay organic fertilizer.",
+                points_reward=40,
+                event_date="Every Wednesday & Saturday",
+                location="Barangay Sabang Demonstration Garden",
+                is_active=True,
+                is_demo_data=True,
+            ),
+            Initiative(
+                title="Eco-Brick Turnover & Upcycling Drive",
+                description="Surrender tightly packed, clean plastic eco-bricks for use in community eco-park construction and landscape borders.",
+                points_reward=45,
+                event_date="Bi-weekly Saturdays",
+                location="Purok 2 Multi-Purpose Hall",
+                is_active=True,
+                is_demo_data=True,
+            ),
+            Initiative(
+                title="Household E-Waste & Busted Lamp Surrender Drive",
+                description="Drop off busted fluorescent bulbs, lithium batteries, and obsolete small electronics for accredited hazardous waste treatment.",
+                points_reward=50,
+                event_date="First Saturday of the Month",
+                location="MRF Special Waste Chamber",
+                is_active=True,
+                is_demo_data=True,
+            ),
+            Initiative(
+                title="Drainage Canal Clearing & Desiltation Action",
+                description="Volunteer clearing of blocked waterway grates and drainage channels to prevent rainy-season flooding.",
+                points_reward=55,
+                event_date="December 12, 2026",
+                location="Sitio Sampaguita Waterway",
+                is_active=True,
+                is_demo_data=True,
+            ),
+            Initiative(
+                title="Zero-Waste Purok Neighborhood Inspection & Segregation Audit",
+                description="Community environmental volunteers assist barangay eco-marshals in verifying household segregation compliance.",
+                points_reward=30,
+                event_date="Monthly Purok Inspection",
+                location="All Purok Zones (Purok 1-7)",
+                is_active=True,
+                is_demo_data=True,
+            ),
+        ]
+
+        new_inits_to_add = [init for init in all_demo_inits if init.title not in existing_titles]
+        if new_inits_to_add:
+            db.add_all(new_inits_to_add)
             db.flush()
+            print(f"  + Seeded {len(new_inits_to_add)} community participation initiatives.")
+
+        if not existing_inits:
+            init1 = all_demo_inits[0]
+            init2 = all_demo_inits[1]
 
             # Seed demo claims and points for demo resident
             resident_user = db.scalar(select(User).where(User.email == "resident.demo@sabtrack.local"))

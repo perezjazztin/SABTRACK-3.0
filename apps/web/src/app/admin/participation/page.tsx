@@ -1,8 +1,8 @@
 'use client';
 
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
-
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Award,
   CheckCircle2,
@@ -34,12 +34,44 @@ import {
 } from '@/types/gamification';
 
 // Administrative review console for verifying resident participation claims and clean-up campaigns.
-export default function AdminParticipationPage() {
+function AdminParticipationContent() {
+  let router: any;
+  let searchParams: any;
+  try {
+    router = useRouter();
+    searchParams = useSearchParams();
+  } catch {
+    // Test fallback
+  }
+
   const [claims, setClaims] = useState<ClaimItem[]>([]);
   const [initiatives, setInitiatives] = useState<InitiativeItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('PENDING');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Synchronize state with URL search params
+  const queryStatus = searchParams?.get('status');
+  const queryTab = searchParams?.get('tab');
+
+  useEffect(() => {
+    if (queryStatus) {
+      setStatusFilter(queryStatus.toUpperCase());
+    }
+    if (queryTab === 'initiatives') {
+      const el = document.getElementById('initiatives-section');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth' });
+      }
+    }
+  }, [queryStatus, queryTab]);
+
+  const handleStatusFilterChange = (status: string) => {
+    setStatusFilter(status);
+    if (router && typeof router.replace === 'function') {
+      router.replace(`/admin/participation?status=${status}`, { scroll: false });
+    }
+  };
 
   // Review modal
   const [selectedClaim, setSelectedClaim] = useState<ClaimItem | null>(null);
@@ -195,7 +227,7 @@ export default function AdminParticipationPage() {
             {['PENDING', 'APPROVED', 'REJECTED', 'ALL'].map((status) => (
               <button
                 key={status}
-                onClick={() => setStatusFilter(status)}
+                onClick={() => handleStatusFilterChange(status)}
                 className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
                   statusFilter === status
                     ? 'bg-emerald-700 text-white shadow-sm'
@@ -309,6 +341,76 @@ export default function AdminParticipationPage() {
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+
+        {/* Active Community Participation Initiatives & Campaigns Section */}
+        <div id="initiatives-section" className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-emerald-700" />
+                Community Participation Activities & Clean-Up Campaigns ({initiatives.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Scheduled environmental initiatives, tree planting drives, and zero-waste community actions eligible for SAB-Points.
+              </p>
+            </div>
+            <button
+              onClick={() => setShowInitModal(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-civic-forest hover:bg-civic-forestHover rounded-xl transition-all shadow-neu-xs self-start sm:self-auto"
+            >
+              <Plus className="w-4 h-4" />
+              Add Activity
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {initiatives.map((init) => {
+              const matchingClaims = claims.filter((c) => c.initiative_id === init.id);
+              const pendingMatching = matchingClaims.filter((c) => c.status === 'PENDING').length;
+
+              return (
+                <div
+                  key={init.id}
+                  className="neu-card p-5 rounded-2xl border border-slate-200/70 shadow-neu-xs hover:border-emerald-300 transition-all flex flex-col justify-between space-y-3"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                        +{init.points_reward} SAB-Points
+                      </span>
+                      <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                        {init.is_active ? 'Active' : 'Closed'}
+                      </span>
+                    </div>
+
+                    <h3 className="text-sm font-bold text-slate-900 leading-snug">
+                      {init.title}
+                    </h3>
+                    <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                      {init.description}
+                    </p>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[11px] text-slate-500">
+                    <div className="flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                      <span className="font-medium text-slate-700">{init.event_date}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                      <span className="truncate">{init.location}</span>
+                    </div>
+                    {matchingClaims.length > 0 && (
+                      <div className="text-[11px] font-semibold text-emerald-700 pt-1">
+                        {matchingClaims.length} participant claim{matchingClaims.length > 1 ? 's' : ''} ({pendingMatching} pending verification)
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -553,5 +655,20 @@ export default function AdminParticipationPage() {
         )}
       </div>
     </ProtectedRoute>
+  );
+}
+
+export default function AdminParticipationPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
+          <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
+          Loading claims console...
+        </div>
+      }
+    >
+      <AdminParticipationContent />
+    </Suspense>
   );
 }

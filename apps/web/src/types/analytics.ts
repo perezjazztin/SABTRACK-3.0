@@ -81,6 +81,53 @@ export interface PredictiveAnalytics {
   model_methodology: string;
 }
 
+export interface FleetAllocationRoute {
+  vehicle_id: string;
+  assigned_purok: string;
+  collection_window: string;
+  target_capacity_kg: number;
+  priority_level: 'CRITICAL' | 'HIGH' | 'ROUTINE';
+}
+
+export interface PrescriptiveActionItem {
+  action_id: string;
+  title: string;
+  category: 'ROUTING_AND_DISPATCH' | 'CIVIC_INCENTIVES' | 'ENFORCEMENT_AND_MONITORING' | 'INFRASTRUCTURE';
+  target_area_id: number | null;
+  target_area_name: string;
+  urgency: 'IMMEDIATE' | 'HIGH' | 'MEDIUM';
+  rationale: string;
+  prescribed_action: string;
+  required_resources: string;
+  expected_impact: string;
+  impact_score: number;
+}
+
+export interface ResourceOptimizationPlan {
+  recommended_truck_runs: number;
+  optimal_fleet_distribution: FleetAllocationRoute[];
+  personnel_deployment_count: number;
+  patrol_frequency_recommendation: string;
+  estimated_operational_cost_php: number;
+}
+
+export interface InterventionSimulation {
+  baseline_projected_reports: number;
+  mitigated_projected_reports: number;
+  projected_risk_reduction_pct: number;
+  baseline_backlog_clearance_days: number;
+  mitigated_backlog_clearance_days: number;
+  estimated_cost_savings_php: number;
+}
+
+export interface PrescriptiveAnalytics {
+  optimization_strategy: string;
+  prescribed_actions: PrescriptiveActionItem[];
+  resource_allocation: ResourceOptimizationPlan;
+  impact_simulation: InterventionSimulation;
+  enacted_kpi_target: string;
+}
+
 export interface AnalyticsOverviewResponse {
   total_reports: number;
   open_reports: number;
@@ -96,6 +143,7 @@ export interface AnalyticsOverviewResponse {
   generated_at: string;
   descriptive?: DescriptiveAnalytics;
   predictive?: PredictiveAnalytics;
+  prescriptive?: PrescriptiveAnalytics;
 }
 
 
@@ -121,4 +169,5 @@ export interface NarrativeSummaryResponse {
     total_claims_awarded: number;
     total_points_distributed: number;
   };
+  prescriptive?: PrescriptiveAnalytics;
 }

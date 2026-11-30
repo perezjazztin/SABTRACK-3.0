@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   BookOpen,
   Video,
@@ -40,6 +41,10 @@ import {
   ArticleReadingSession,
   ArticleReadingStatus,
 } from '@/types/gamification';
+import {
+  getAwarenessCatalog,
+  subscribeToAwarenessUpdates,
+} from '@/lib/awareness-catalog';
 
 type TopicCategory = 'ALL' | 'VIDEOS' | 'SEGREGATION' | 'SUSTAINABLE_DEV' | 'COMPOSTING';
 
@@ -608,9 +613,68 @@ const SEGREGATION_BINS = [
   },
 ];
 
+function parseTopicFromQuery(query: string | null): TopicCategory {
+  if (!query) return 'ALL';
+  const upper = query.toUpperCase();
+  if (['ALL', 'VIDEOS', 'SEGREGATION', 'SUSTAINABLE_DEV', 'COMPOSTING'].includes(upper)) {
+    return upper as TopicCategory;
+  }
+  return 'ALL';
+}
+
 // Educational portal offering video guides, regulatory articles, composting techniques, and reading timer rewards.
-export default function AwarenessHubPage() {
-  const [selectedCategory, setSelectedCategory] = useState<TopicCategory>('ALL');
+function AwarenessHubContent() {
+  let router: ReturnType<typeof useRouter> | null = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    router = useRouter();
+  } catch {
+    router = null;
+  }
+  let searchParams: URLSearchParams | null = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    searchParams = useSearchParams();
+  } catch {
+    searchParams = null;
+  }
+
+  const [educationalResources, setEducationalResources] = useState<EducationalItem[]>(() => {
+    return typeof window !== 'undefined'
+      ? (getAwarenessCatalog().filter((item) => item.isPublished !== false) as unknown as EducationalItem[])
+      : EDUCATIONAL_RESOURCES;
+  });
+
+  useEffect(() => {
+    const syncCatalog = () => {
+      setEducationalResources(
+        getAwarenessCatalog().filter((item) => item.isPublished !== false) as unknown as EducationalItem[]
+      );
+    };
+    syncCatalog();
+    const unsubscribe = subscribeToAwarenessUpdates(syncCatalog);
+    return unsubscribe;
+  }, []);
+
+  const [selectedCategory, setSelectedCategory] = useState<TopicCategory>(() =>
+    parseTopicFromQuery(searchParams?.get('topic') || null)
+  );
+
+  // Synchronize category with URL topic parameter
+  const queryTopic = searchParams?.get('topic');
+  useEffect(() => {
+    if (queryTopic) {
+      setSelectedCategory(parseTopicFromQuery(queryTopic));
+    }
+  }, [queryTopic]);
+
+  const handleTopicChange = (topic: TopicCategory) => {
+    setSelectedCategory(topic);
+    if (router && typeof router.replace === 'function') {
+      const url = topic === 'ALL' ? '/resident/awareness' : `/resident/awareness?topic=${topic}`;
+      router.replace(url, { scroll: false });
+    }
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModalItem, setActiveModalItem] = useState<EducationalItem | null>(null);
   const [activeFeaturedVideoIndex, setActiveFeaturedVideoIndex] = useState(0);
@@ -872,7 +936,7 @@ export default function AwarenessHubPage() {
 
   const currentFeaturedVideo = VERIFIED_VIDEOS[activeFeaturedVideoIndex];
 
-  const filteredResources = EDUCATIONAL_RESOURCES.filter((item) => {
+  const filteredResources = educationalResources.filter((item) => {
     const matchesCategory =
       selectedCategory === 'ALL' || item.category === selectedCategory;
     const matchesSearch =
@@ -893,7 +957,7 @@ export default function AwarenessHubPage() {
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            AwarenessHub: Waste, SDGs &amp; Climate Action
+            Awareness Hub: Waste, SDGs &amp; Climate Action
           </h1>
 
           <p className="text-xs sm:text-sm text-emerald-100/95 leading-relaxed max-w-2xl">
@@ -1023,7 +1087,7 @@ export default function AwarenessHubPage() {
                 key={key}
                 role="tab"
                 aria-selected={selectedCategory === key}
-                onClick={() => setSelectedCategory(key as TopicCategory)}
+                onClick={() => handleTopicChange(key as TopicCategory)}
                 className={cn(
                   'inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-150',
                   selectedCategory === key
@@ -1150,7 +1214,7 @@ export default function AwarenessHubPage() {
 
                 <button
                   onClick={() => {
-                    const resourceMatch = EDUCATIONAL_RESOURCES.find(
+                    const resourceMatch = educationalResources.find(
                       (r) => r.id === currentFeaturedVideo.id
                     );
                     if (resourceMatch) setActiveModalItem(resourceMatch);
@@ -1716,5 +1780,20 @@ export default function AwarenessHubPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function AwarenessHubPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
+          <BookOpen className="w-7 h-7 animate-pulse mx-auto mb-3 text-civic-forest" />
+          Loading Awareness Hub...
+        </div>
+      }
+    >
+      <AwarenessHubContent />
+    </Suspense>
   );
 }
