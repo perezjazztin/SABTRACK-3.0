@@ -1,306 +1,358 @@
-import pytest
+from datetime import date, datetime, timedelta, timezone
 from starlette.testclient import TestClient
 
 from app.core.config import settings
+from app.modules.analytics.modeling import (
+    build_contiguous_count_series,
+    build_model_validation,
+    build_predictive_bundle,
+    compute_regression_metrics,
+    fit_ols_linear_regression,
+    predict_ols_series,
+)
 from app.modules.areas.models import Area
-from app.modules.reports.models import Report, ReportCategory, ReportStatus
+from app.modules.gamification.models import (
+    ClaimActivityType,
+    ClaimStatus,
+    ParticipationClaim,
+    PointsLedger,
+    TransactionType,
+)
+from app.modules.reports.models import Report, ReportCategory, ReportStatus, ReportStatusHistory
 from tests.conftest import TestingSessionLocal
 
 
 def _login(client: TestClient, email: str, password: str = "TestSecretPassword123!"):
-    """Helper to authenticate and retrieve session and CSRF tokens."""
     res = client.post("/api/v1/auth/login", json={"email": email, "password": password})
     assert res.status_code == 200
     data = res.json()
-    csrf_token = data["csrf_token"]
-    session_cookie = res.cookies.get(settings.SESSION_COOKIE_NAME)
-    return csrf_token, session_cookie
+    return data["csrf_token"], res.cookies.get(settings.SESSION_COOKIE_NAME)
 
 
-def test_admin_can_access_analytics_overview(client: TestClient):
-    """Verifies that an administrator with ANALYTICS_READ can access the analytics overview."""
-    csrf_token, session_cookie = _login(client, "admin@sabtrack.test")
-
+def test_analytics_rbac_and_empty_state_handling(client: TestClient):
+    """Verifies RBAC (admin/staff allowed, resident/anon denied) and safe zero-denominator handling."""
+    csrf_admin, cookie_admin = _login(client, "admin@sabtrack.test")
     res = client.get(
         "/api/v1/analytics/overview",
-        headers={"x-csrf-token": csrf_token},
-        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
-    )
-
-    assert res.status_code == 200
-    data = res.json()
-    assert "total_reports" in data
-    assert "open_reports" in data
-    assert "resolved_reports" in data
-    assert "resolution_rate_pct" in data
-    assert "category_distribution" in data
-    assert "status_distribution" in data
-    assert "area_hotspots" in data
-    assert "resolution_performance" in data
-    assert "community_engagement" in data
-    assert "decision_insights" in data
-    assert "Step 6" in data["procedure_step"]
-    assert "descriptive" in data
-    assert "predictive" in data
-    assert "prescriptive" in data
-
-
-def test_staff_can_view_analytics_overview(client: TestClient):
-    """Verifies that barangay staff with ANALYTICS_READ can view aggregated analytics in view-only mode."""
-    csrf_token, session_cookie = _login(client, "staff@sabtrack.test")
-
-    res = client.get(
-        "/api/v1/analytics/overview",
-        headers={"x-csrf-token": csrf_token},
-        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
     )
     assert res.status_code == 200
     data = res.json()
-    assert "total_reports" in data
-    assert "decision_insights" in data
+    assert data["total_reports"] == 0
+    assert data["resolution_rate_pct"] is None
+    assert data["predictive"]["status"] == "INSUFFICIENT_DATA"
+    assert data["predictive"]["projected_weekly_reports"] is None
+    assert data["model_validation"]["status"] == "INSUFFICIENT_DATA"
+    assert data["model_validation"]["out_of_sample_metrics"] is None
 
-
-def test_resident_denied_analytics(client: TestClient):
-    """Enforces least-privilege: RESIDENT cannot read analytics."""
-    csrf_token, session_cookie = _login(client, "resident@sabtrack.test")
-
-    res = client.get(
+    # Staff view allowed
+    csrf_staff, cookie_staff = _login(client, "staff@sabtrack.test")
+    res_staff = client.get(
         "/api/v1/analytics/overview",
-        headers={"x-csrf-token": csrf_token},
-        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+        headers={"x-csrf-token": csrf_staff},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_staff},
     )
-    assert res.status_code == 403
-    data = res.json()
-    assert "error" in data
-    assert "message" in data["error"]
-    assert "permission" in data["error"]["message"].lower()
+    assert res_staff.status_code == 200
 
-    # Unauthenticated request
+    # Resident denied
+    csrf_res, cookie_res = _login(client, "resident@sabtrack.test")
+    res_resident = client.get(
+        "/api/v1/analytics/overview",
+        headers={"x-csrf-token": csrf_res},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_res},
+    )
+    assert res_resident.status_code == 403
+
+    # Unauthenticated denied
     client.cookies.clear()
-    anon_res = client.get("/api/v1/analytics/overview")
-    assert anon_res.status_code == 401
+    assert client.get("/api/v1/analytics/overview").status_code == 401
 
 
-def test_analytics_metrics_calculation_and_hotspots(client: TestClient):
-    """Validates 6-step analytics calculation: aggregations, hotspot severity grading, and insights."""
-    # Seed operational data directly in test database
+def test_descriptive_aggregations_filters_and_insufficient_data_suppression(client: TestClient):
+    """Tests descriptive metrics, filters, backlog aging, participation ledger, and dataset isolation."""
     db = TestingSessionLocal()
+    now = datetime.now(timezone.utc)
     area1 = Area(code="PRK-01", name="Purok 1 Centro", is_active=True, is_demo_data=False)
     area2 = Area(code="PRK-02", name="Purok 2 Riverside", is_active=True, is_demo_data=False)
     db.add_all([area1, area2])
     db.commit()
     db.refresh(area1)
     db.refresh(area2)
-    area1_id = area1.id
-    area2_id = area2.id
 
-    # 3 reports in Area 1 (Uncollected garbage), 1 in Area 2 (Illegal dumping)
+    # 3 real reports in Area 1, 1 demo report in Area 2
     r1 = Report(
         resident_id=1,
-        area_id=area1_id,
+        area_id=area1.id,
         category=ReportCategory.UNCOLLECTED_GARBAGE,
-        title="Overflowing bin",
-        description="Garbage piling up",
-        location_text="Corner Purok 1",
+        title="Uncollected sacks",
+        description="Left on curb",
+        location_text="Waiting Shed P1",
         status=ReportStatus.SUBMITTED,
+        is_demo_data=False,
+        created_at=now - timedelta(days=10),
     )
     r2 = Report(
         resident_id=1,
-        area_id=area1_id,
+        area_id=area1.id,
         category=ReportCategory.UNCOLLECTED_GARBAGE,
-        title="Uncollected bags",
-        description="Trash left behind",
-        location_text="Main Road Purok 1",
+        title="Overflowing corner",
+        description="Bins full",
+        location_text="Waiting Shed P1",
         status=ReportStatus.IN_PROGRESS,
+        is_demo_data=False,
+        created_at=now - timedelta(days=4),
     )
     r3 = Report(
         resident_id=1,
-        area_id=area1_id,
+        area_id=area1.id,
         category=ReportCategory.UNCOLLECTED_GARBAGE,
-        title="Old waste heap",
-        description="Cleared yesterday",
-        location_text="Purok 1 Alley",
+        title="Cleared heap",
+        description="Resolved after 2 days",
+        location_text="Market Road",
         status=ReportStatus.RESOLVED,
+        is_demo_data=False,
+        created_at=now - timedelta(days=3),
+        updated_at=now - timedelta(days=1),
     )
-    r4 = Report(
+    r_demo = Report(
         resident_id=1,
-        area_id=area2_id,
+        area_id=area2.id,
         category=ReportCategory.ILLEGAL_DUMPING,
-        title="Riverside debris",
-        description="Dumping near river",
-        location_text="Purok 2 Riverbank",
+        title="Synthetic demo incident",
+        description="Demo only",
+        location_text="Demo Bank",
         status=ReportStatus.SUBMITTED,
+        is_demo_data=True,
+        created_at=now - timedelta(days=1),
     )
-    db.add_all([r1, r2, r3, r4])
+    db.add_all([r1, r2, r3, r_demo])
+    db.flush()
+    db.add(
+        ReportStatusHistory(
+            report_id=r3.id,
+            previous_status="SUBMITTED",
+            new_status="RESOLVED",
+            changed_by_user_id=1,
+            created_at=now - timedelta(days=1),
+        )
+    )
+    db.add(
+        ParticipationClaim(
+            resident_id=1,
+            activity_title="Cleanup Purok 1",
+            description="Verified sweep",
+            activity_type=ClaimActivityType.COMMUNITY_CLEANUP,
+            points_requested=50,
+            status=ClaimStatus.APPROVED,
+            is_demo_data=False,
+        )
+    )
+    db.add(
+        PointsLedger(
+            resident_id=1,
+            points=50,
+            transaction_type=TransactionType.CLAIM_AWARD,
+            description="Claim reward",
+        )
+    )
     db.commit()
     db.close()
 
-    csrf_token, session_cookie = _login(client, "admin@sabtrack.test")
+    csrf_admin, cookie_admin = _login(client, "admin@sabtrack.test")
 
-    res = client.get(
+    # 1. Mixed mode returns all 4
+    res_all = client.get(
         "/api/v1/analytics/overview",
-        headers={"x-csrf-token": csrf_token},
-        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
+    )
+    assert res_all.status_code == 200
+    data_all = res_all.json()
+    assert data_all["total_reports"] == 4
+    assert data_all["dataset_profile"]["contains_demo_data"] is True
+    assert data_all["dataset_profile"]["production_reports_count"] == 3
+    assert data_all["dataset_profile"]["demo_reports_count"] == 1
+    assert data_all["predictive"]["status"] == "INSUFFICIENT_DATA"
+
+    # 2. Production-only filter isolates genuine records (excludes synthetic r_demo)
+    res_prod = client.get(
+        "/api/v1/analytics/overview?dataset_mode=production",
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
+    )
+    assert res_prod.status_code == 200
+    data_prod = res_prod.json()
+    assert data_prod["total_reports"] == 3
+    assert data_prod["dataset_profile"]["contains_demo_data"] is False
+    assert data_prod["open_reports"] == 2
+    assert data_prod["resolved_reports"] == 1
+    assert data_prod["resolution_rate_pct"] == 33.3
+    assert data_prod["resolution_performance"]["avg_resolution_days"] == 2.0
+    assert data_prod["descriptive"]["top_locations"][0]["location_text"] == "Waiting Shed P1"
+    assert data_prod["descriptive"]["top_locations"][0]["count"] == 2
+    assert data_prod["community_engagement"]["claim_approval_rate_pct"] == 100.0
+    assert data_prod["community_engagement"]["total_points_distributed"] == 50
+
+
+def test_ols_modeling_leakage_prevention_and_validation_math():
+    """Unit tests verifying exact OLS math, non-negative clamping, zero-leakage holdout, and CV folds."""
+    # Exact linear series: y = 2 + 0.5*t for t = 0..29 (30 observations)
+    start = date(2026, 9, 1)
+    dates = [(start + timedelta(days=i)).isoformat() for i in range(30)]
+    counts = [int(2 + (i // 2)) for i in range(30)]  # noisy step-linear positive trend
+
+    b0, b1 = fit_ols_linear_regression([float(i) for i in range(30)], [float(c) for c in counts])
+    assert b1 > 0.4
+
+    # Non-negative clamping applies to negative predictions
+    clamped = predict_ols_series(intercept=-5.0, slope=-1.0, x_values=[0.0, 1.0, 2.0])
+    assert clamped == [0.0, 0.0, 0.0]
+
+    # Constant test variance -> R2 must be None (no zero division)
+    const_metrics = compute_regression_metrics([5, 5, 5], [4.0, 5.0, 6.0])
+    assert const_metrics.r2 is None
+    assert round(const_metrics.mae, 4) == round(2.0 / 3.0, 4)
+
+    # Predictive bundle check
+    pred = build_predictive_bundle(dates=dates, counts=counts, granularity="daily", horizon_days=7)
+    assert pred.status == "SUFFICIENT"
+    assert pred.trend_direction == "UPWARD"
+    assert len(pred.forecast_series) == 7
+    assert all(fp.predicted_count >= 0.0 for fp in pred.forecast_series)
+
+    # Leakage prevention check: modifying test split counts MUST NOT change training-split predictions
+    val_orig = build_model_validation(
+        dates=dates, counts=counts, granularity="daily", is_synthetic_demo_data=False
+    )
+    assert val_orig.status == "SUFFICIENT"
+    assert val_orig.train_size == 24
+    assert val_orig.test_size == 6
+    assert len(val_orig.cv_folds) >= 2
+    assert len(val_orig.baseline_comparisons) == 3
+
+    mutated_counts = list(counts)
+    mutated_counts[-1] = 999  # extreme perturbation strictly in test slice
+    mutated_counts[-2] = 999
+    val_mutated = build_model_validation(
+        dates=dates, counts=mutated_counts, granularity="daily", is_synthetic_demo_data=False
     )
 
-    assert res.status_code == 200
-    data = res.json()
-    assert data["total_reports"] == 4
-    assert data["open_reports"] == 3  # 2 SUBMITTED + 1 IN_PROGRESS
-    assert data["resolved_reports"] == 1
-    assert data["resolution_rate_pct"] == 25.0
+    orig_train_preds = [p.predicted_count for p in val_orig.actual_vs_predicted if p.split == "TRAIN"]
+    mut_train_preds = [p.predicted_count for p in val_mutated.actual_vs_predicted if p.split == "TRAIN"]
+    orig_test_preds = [p.predicted_count for p in val_orig.actual_vs_predicted if p.split == "TEST"]
+    mut_test_preds = [p.predicted_count for p in val_mutated.actual_vs_predicted if p.split == "TEST"]
 
-    # Area 1: 3 of 4 = 75% -> CRITICAL hotspot
-    area1_hotspot = next((h for h in data["area_hotspots"] if h["area_id"] == area1_id), None)
-    assert area1_hotspot is not None
-    assert area1_hotspot["report_count"] == 3
-    assert area1_hotspot["percentage"] == 75.0
-    assert area1_hotspot["severity_level"] == "CRITICAL"
-
-    # Category: UNCOLLECTED_GARBAGE is 75% -> Dominant category insight
-    assert len(data["category_distribution"]) > 0
-    top_cat = data["category_distribution"][0]
-    assert top_cat["category"] == "UNCOLLECTED_GARBAGE"
-    assert top_cat["percentage"] == 75.0
-
-    # Decision support insights should reflect the hotspot and dominant category
-    insights = data["decision_insights"]
-    assert len(insights) >= 2
-    assert any("Critical Waste Hotspot" in ins["title"] for ins in insights)
-    assert any("Dominant Complaint Category" in ins["title"] for ins in insights)
+    assert orig_train_preds == mut_train_preds
+    assert orig_test_preds == mut_test_preds  # forecast parameters depend strictly on train!
 
 
-def test_descriptive_and_predictive_analytics_results(client: TestClient):
-    """Specifically verifies descriptive historical breakdown and predictive forecasts."""
-    csrf_token, session_cookie = _login(client, "admin@sabtrack.test")
+def test_end_to_end_multiweek_analytics_validation_prescriptive_and_simulator(client: TestClient):
+    """Seeds 35 days of reports across DB and verifies full predictive, validation, prescriptive, simulator & AI briefing."""
+    db = TestingSessionLocal()
+    now = datetime.now(timezone.utc)
+    area1 = Area(code="PRK-01", name="Purok 1 Centro", is_active=True, is_demo_data=False)
+    db.add(area1)
+    db.commit()
+    db.refresh(area1)
 
+    reports = []
+    # Seed 35 contiguous days with growing report count (1..4/day)
+    for d_ago in range(34, -1, -1):
+        cnt = 1 if d_ago > 20 else (2 if d_ago > 8 else 4)
+        for k in range(cnt):
+            reports.append(
+                Report(
+                    resident_id=1,
+                    area_id=area1.id,
+                    category=ReportCategory.UNCOLLECTED_GARBAGE,
+                    title=f"Daily incident {d_ago}-{k}",
+                    description="Test incident",
+                    location_text="Main Road Corridor",
+                    status=ReportStatus.SUBMITTED if d_ago < 5 else ReportStatus.RESOLVED,
+                    is_demo_data=False,
+                    created_at=now - timedelta(days=d_ago),
+                )
+            )
+    db.add_all(reports)
+    db.commit()
+    db.close()
+
+    csrf_admin, cookie_admin = _login(client, "admin@sabtrack.test")
     res = client.get(
-        "/api/v1/analytics/overview",
-        headers={"x-csrf-token": csrf_token},
-        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+        "/api/v1/analytics/overview?horizon_days=14",
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
     )
     assert res.status_code == 200
     data = res.json()
 
-    # 1. Verify Descriptive Analytics
-    descriptive = data["descriptive"]
-    assert "total_reports" in descriptive
-    assert "daily_operational_trend" in descriptive
-    assert len(descriptive["daily_operational_trend"]) == 7
-    for point in descriptive["daily_operational_trend"]:
-        assert "date" in point
-        assert "submitted_count" in point
-        assert "resolved_count" in point
+    assert data["predictive"]["status"] == "SUFFICIENT"
+    assert data["predictive"]["forecast_horizon_days"] == 14
+    assert len(data["predictive"]["forecast_series"]) == 14
+    assert data["predictive"]["trend_direction"] == "UPWARD"
+    assert data["model_validation"]["status"] == "SUFFICIENT"
+    assert data["model_validation"]["out_of_sample_metrics"]["mae"] >= 0.0
+    assert data["model_validation"]["out_of_sample_metrics"]["rmse"] >= 0.0
+    assert len(data["model_validation"]["cv_folds"]) >= 2
 
-    # 2. Verify Predictive Analytics
-    predictive = data["predictive"]
-    assert predictive["forecast_horizon_days"] == 7
-    assert predictive["trend_direction"] in ["UPWARD", "DOWNWARD", "STABLE"]
-    assert isinstance(predictive["projected_weekly_reports"], (int, float))
-    assert isinstance(predictive["projected_truck_runs_needed"], int)
-    assert predictive["projected_truck_runs_needed"] >= 1
-    assert "area_risk_forecasts" in predictive
-    assert len(predictive["area_risk_forecasts"]) > 0
+    # Prescriptive rules + interactive simulator endpoint
+    presc = data["prescriptive"]
+    assert len(presc["recommendations"]) >= 2
+    assert any(rec["action_id"] == "REC-01" for rec in presc["recommendations"])
 
-    # Check risk forecast structure
-    for forecast in predictive["area_risk_forecasts"]:
-        assert "area_name" in forecast
-        assert "overflow_probability_pct" in forecast
-        assert 0.0 <= forecast["overflow_probability_pct"] <= 100.0
-        assert forecast["risk_level"] in ["HIGH_RISK", "MODERATE_RISK", "LOW_RISK"]
-        assert "proactive_dispatch_action" in forecast
-        assert len(forecast["proactive_dispatch_action"]) > 0
-
-    # 3. Verify Prescriptive Analytics
-    prescriptive = data["prescriptive"]
-    assert "optimization_strategy" in prescriptive
-    assert "prescribed_actions" in prescriptive
-    assert len(prescriptive["prescribed_actions"]) >= 2
-    for action in prescriptive["prescribed_actions"]:
-        assert "action_id" in action
-        assert "title" in action
-        assert action["category"] in [
-            "ROUTING_AND_DISPATCH",
-            "CIVIC_INCENTIVES",
-            "ENFORCEMENT_AND_MONITORING",
-            "INFRASTRUCTURE",
-        ]
-        assert action["urgency"] in ["IMMEDIATE", "HIGH", "MEDIUM"]
-        assert "prescribed_action" in action
-        assert "required_resources" in action
-        assert "expected_impact" in action
-        assert action["impact_score"] >= 0.0
-
-    # Verify Resource Optimization Plan
-    resource_alloc = prescriptive["resource_allocation"]
-    assert "recommended_truck_runs" in resource_alloc
-    assert resource_alloc["recommended_truck_runs"] >= 1
-    assert "optimal_fleet_distribution" in resource_alloc
-    assert len(resource_alloc["optimal_fleet_distribution"]) >= 2
-    for route in resource_alloc["optimal_fleet_distribution"]:
-        assert "vehicle_id" in route
-        assert "assigned_purok" in route
-        assert "collection_window" in route
-        assert route["target_capacity_kg"] > 0
-        assert route["priority_level"] in ["CRITICAL", "HIGH", "ROUTINE"]
-
-    assert resource_alloc["personnel_deployment_count"] >= 4
-    assert resource_alloc["estimated_operational_cost_php"] > 0
-
-    # Verify Impact Simulation
-    simulation = prescriptive["impact_simulation"]
-    assert "baseline_projected_reports" in simulation
-    assert "mitigated_projected_reports" in simulation
-    assert simulation["mitigated_projected_reports"] <= simulation["baseline_projected_reports"]
-    assert simulation["projected_risk_reduction_pct"] > 0.0
-    assert simulation["mitigated_backlog_clearance_days"] <= simulation["baseline_backlog_clearance_days"]
-    assert simulation["estimated_cost_savings_php"] >= 0.0
-
-
-
-def test_admin_can_generate_narrative_summary(client: TestClient):
-    """Verifies that an administrator can generate an AI-assisted executive narrative summary."""
-    csrf_token, session_cookie = _login(client, "admin@sabtrack.test")
-
-    res = client.post(
-        "/api/v1/analytics/narrative-summary",
-        headers={"x-csrf-token": csrf_token},
-        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    sim_res = client.post(
+        "/api/v1/analytics/prescriptive/simulate",
+        json={
+            "assumed_daily_resolution_capacity": 10.0,
+            "influx_adjustment_pct": 0.0,
+            "backlog_focus_share_pct": 60.0,
+        },
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
     )
+    assert sim_res.status_code == 200
+    sim_data = sim_res.json()
+    assert sim_data["backlog_trajectory_status"] == "CLEARING"
+    assert sim_data["estimated_days_to_clear_backlog"] is not None
 
-    assert res.status_code == 200
-    data = res.json()
-    assert "executive_summary" in data
-    assert len(data["executive_summary"]) > 50
-    assert "key_findings" in data
-    assert isinstance(data["key_findings"], list)
-    assert len(data["key_findings"]) >= 3
-    assert "recommended_actions" in data
-    assert isinstance(data["recommended_actions"], list)
-    assert len(data["recommended_actions"]) >= 2
-    assert "model_used" in data
-    assert "governance_disclaimer" in data
-    assert "RA 10173" in data["governance_disclaimer"]
-    assert "metrics_snapshot" in data
-    assert "total_reports" in data["metrics_snapshot"]
-
-
-def test_non_admin_cannot_generate_narrative_summary(client: TestClient):
-    """Verifies that non-admin accounts (resident, staff) cannot access narrative summary generation."""
-    # 1. Resident
-    csrf_res, cookie_res = _login(client, "resident@sabtrack.test")
-    res_resident = client.post(
+    # Grounded narrative summary (admin-only, staff denied)
+    nar_res = client.post(
         "/api/v1/analytics/narrative-summary",
-        headers={"x-csrf-token": csrf_res},
-        cookies={settings.SESSION_COOKIE_NAME: cookie_res},
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
     )
-    assert res_resident.status_code == 403
+    assert nar_res.status_code == 200
+    nar = nar_res.json()
+    assert "RA 10173" in nar["governance_disclaimer"]
+    assert "74" in nar["executive_summary"]
+    assert nar["metrics_snapshot"]["total_reports"] == 74
+    assert nar["metrics_snapshot"]["predictive_status"] == "SUFFICIENT"
+    assert len(nar["key_findings"]) >= 3
+    assert len(nar["recommended_actions"]) >= 1
 
-    # 2. Staff (view-only on analytics, cannot generate admin executive narrative memo)
+    # Also verify deterministic fallback engine when Gemini is unavailable
+    orig_key = settings.GEMINI_API_KEY
+    settings.GEMINI_API_KEY = ""
+    try:
+        det_res = client.post(
+            "/api/v1/analytics/narrative-summary",
+            headers={"x-csrf-token": csrf_admin},
+            cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
+        )
+        assert det_res.status_code == 200
+        det_nar = det_res.json()
+        assert det_nar["model_used"] == "deterministic-grounded-analytics-engine"
+        assert "Ordinary Least Squares (OLS)" in det_nar["executive_summary"]
+    finally:
+        settings.GEMINI_API_KEY = orig_key
+
     csrf_staff, cookie_staff = _login(client, "staff@sabtrack.test")
-    res_staff = client.post(
-        "/api/v1/analytics/narrative-summary",
-        headers={"x-csrf-token": csrf_staff},
-        cookies={settings.SESSION_COOKIE_NAME: cookie_staff},
+    assert (
+        client.post(
+            "/api/v1/analytics/narrative-summary",
+            headers={"x-csrf-token": csrf_staff},
+            cookies={settings.SESSION_COOKIE_NAME: cookie_staff},
+        ).status_code
+        == 403
     )
-    assert res_staff.status_code == 403

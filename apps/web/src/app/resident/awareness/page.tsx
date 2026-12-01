@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Bricolage_Grotesque } from 'next/font/google';
 import {
   BookOpen,
@@ -33,19 +32,15 @@ import {
   Target,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { PortalNavigationSkeleton } from '@/components/ui/SystemStates';
 import {
-  completeArticleReading,
   getArticleReadingStatus,
   getAwarenessStatus,
   getMyPointsSummary,
   openArticleReading,
   submitAwarenessHeartbeat,
 } from '@/lib/api-client';
-import {
-  ArticleReadingCompletion,
-  ArticleReadingSession,
-  ArticleReadingStatus,
-} from '@/types/gamification';
+import { ArticleReadingStatus } from '@/types/gamification';
 import {
   getAwarenessCatalog,
   subscribeToAwarenessUpdates,
@@ -75,79 +70,18 @@ interface EducationalItem {
   keyTakeaways: string[];
 }
 
-/**
- * STRICT VERIFIED VIDEO CATALOG
- * Only these 3 verified YouTube resources are authorized for the Awareness Hub.
- */
-const VERIFIED_VIDEOS = [
-  {
-    id: 'video-segregation-3rs',
-    title: 'Gabay: Tamang Pagtatapon at Paghihiwalay ng Basura',
-    topic: 'Tamang Paghihiwalay ng Basura (Segregation & 3Rs)',
-    subtitle: 'Household segregation methods, 3Rs (Reduce, Reuse, Recycle), and clean container preparation before collection.',
-    durationOrReadTime: '8 min watch',
-    videoDuration: '8:15',
-    embedUrl: 'https://www.youtube-nocookie.com/embed/AQbqdQosQEY',
-    watchUrl: 'https://www.youtube.com/watch?v=AQbqdQosQEY',
-    focus: 'Household segregation methods, 3Rs (Reduce, Reuse, Recycle), and clean container preparation before collection.',
-    summary: 'Master household segregation under Philippine ecological standards: sorting Nabubulok, Nareresiklo, Residual, and Special waste, with clean container preparation (Banlawan at Patuyuin).',
-    content: [
-      'Effective household waste management begins directly at the source: in our kitchens, living spaces, and backyards in Barangay Sabang.',
-      'The Golden Rule of Recycling is "Banlawan at Patuyuin" (Clean, Dry, and Empty). Rinsing PET bottles, aluminum cans, and food cartons before storage eliminates foul odors, prevents fly infestations, and prevents recyclables from being contaminated and sent to landfills.',
-      'Applying the 3Rs—Reduce, Reuse, and Recycle—drastically cuts down daily household waste. Pair this with our mandatory curbside sorting to support our local sanitation crew and Materials Recovery Facility (MRF).'
-    ],
-    keyTakeaways: [
-      'Always practice "Banlawan at Patuyuin" (Clean, Dry, Empty) before storing recyclables.',
-      'Sort waste strictly at source into biodegradable, recyclable, residual, and special bins.',
-      'Prevent fly infestations and foul odors by draining liquids from biodegradable food scraps.'
-    ],
-  },
-  {
-    id: 'video-ra-9003',
-    title: 'Batas RA 9003: Ecological Solid Waste Management Act',
-    topic: 'Batas sa Basura (RA 9003 Guidelines)',
-    subtitle: 'Government policies, fines, ecological waste classification, and the "No Segregation, No Collection" rule.',
-    durationOrReadTime: '6 min watch',
-    videoDuration: '6:40',
-    embedUrl: 'https://www.youtube-nocookie.com/embed/QGjPyPBpevY',
-    watchUrl: 'https://www.youtube.com/watch?v=QGjPyPBpevY',
-    focus: 'Government policies, fines, ecological waste classification, and the "No Segregation, No Collection" rule.',
-    summary: 'Understand the national legal mandates of Republic Act 9003, barangay enforcement powers, prohibited acts like pagsisiga and open dumping, and strict collection compliance.',
-    content: [
-      'Republic Act 9003 establishes the nationwide mandate for ecological solid waste management, making segregation at source legally required for all households and establishments.',
-      'Under the strict "No Segregation, No Collection" policy enforced in Barangay Sabang, garbage trucks and collection teams will decline unsegregated or improperly bagged waste.',
-      'Prohibited acts under RA 9003 include open burning (pagsisiga), littering in public places, dumping in vacant lots and waterways, and mixing hazardous chemicals with regular domestic trash. Violators face barangay citation tickets and municipal fines.'
-    ],
-    keyTakeaways: [
-      'Strict "No Segregation, No Collection" policy is enforced by Barangay Sabang sanitation workers.',
-      'Open burning (pagsisiga) and canal dumping are strictly prohibited by law with municipal fines.',
-      'Special and hazardous wastes must go directly to the Barangay MRF or designated drop-off stations.'
-    ],
-  },
-  {
-    id: 'video-composting-guide',
-    title: 'Gabay sa Paggawa ng Compost Gamit ang Tirang Pagkain',
-    topic: 'Paano Mag-Compost sa Bahay (Home & Container Composting)',
-    subtitle: 'Zero-odor small-space composting, balancing green kitchen scraps with brown dry leaves/cardboard.',
-    durationOrReadTime: '7 min watch',
-    videoDuration: '7:10',
-    embedUrl: 'https://www.youtube-nocookie.com/embed/mDIVpJgjoXQ',
-    watchUrl: 'https://www.youtube.com/watch?v=mDIVpJgjoXQ',
-    focus: 'Zero-odor small-space composting, balancing green kitchen scraps with brown dry leaves/cardboard.',
-    summary: 'Step-by-step practical guide on how to make nutrient-rich organic compost at home or in an apartment using kitchen leftovers, raw vegetable trimmings, and container aeration.',
-    content: [
-      'Composting transforms over 50% of your household kitchen waste into nutrient-dense organic fertilizer, diverting wet organics away from municipal collection trucks.',
-      'Achieve zero-odor composting by balancing Green materials (nitrogen-rich: vegetable peels, fruit rinds, coffee grounds) with Brown materials (carbon-rich: dry leaves, shredded unprinted cardboard, sawdust).',
-      'Container and pot composting can be done even in small urban spaces. Aerate or turn the compost weekly, maintain moist sponge consistency, and never add meat, oil, or dairy.'
-    ],
-    keyTakeaways: [
-      'Maintain a balance of Green scraps (nitrogen) and Brown dry matter (carbon) to prevent odor.',
-      'Drain liquid from raw kitchen scraps before adding to your composting bin.',
-      'Turn the compost weekly for proper aeration; never add meat bones, greasy oils, or dairy.'
-    ],
-  },
-];
+const INITIAL_GUIDE_COUNT = 6;
+const POINTS_PER_GUIDE = 5;
+const HEARTBEAT_SECONDS = 45;
 
+/* -------------------------------------------------------------------------- */
+/*  Static data                                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * NOTE: `sourceName` for each video must match the channel that actually
+ * published the YouTube video. Check the two TODO entries before release.
+ */
 const EDUCATIONAL_RESOURCES: EducationalItem[] = [
   {
     id: 'video-segregation-3rs',
@@ -157,21 +91,21 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
     subtitle: 'Household segregation methods, 3Rs (Reduce, Reuse, Recycle), and clean container preparation before collection.',
     durationOrReadTime: '8 min watch',
     videoDuration: '8:15',
-    badge: 'Verified Video Guide',
+    badge: 'Video guide',
     badgeColor: 'bg-blue-100 text-blue-800 border-blue-300',
     videoUrl: 'https://www.youtube-nocookie.com/embed/AQbqdQosQEY',
     externalWatchUrl: 'https://www.youtube.com/watch?v=AQbqdQosQEY',
-    sourceName: 'DENR / Knowledge Channel Community Education',
+    sourceName: 'ABS-CBN News',
     summary: 'Master household segregation under Philippine ecological standards: sorting Nabubulok, Nareresiklo, Residual, and Special waste, with clean container preparation (Banlawan at Patuyuin).',
     content: [
       'Effective household waste management begins directly at the source: in our kitchens, living spaces, and backyards in Barangay Sabang.',
       'The Golden Rule of Recycling is "Banlawan at Patuyuin" (Clean, Dry, and Empty). Rinsing PET bottles, aluminum cans, and food cartons before storage eliminates foul odors, prevents fly infestations, and prevents recyclables from being contaminated and sent to landfills.',
-      'Applying the 3Rs—Reduce, Reuse, and Recycle—drastically cuts down daily household waste. Pair this with our mandatory curbside sorting to support our local sanitation crew and Materials Recovery Facility (MRF).'
+      'Applying the 3Rs—Reduce, Reuse, and Recycle—drastically cuts down daily household waste. Pair this with our mandatory curbside sorting to support our local sanitation crew and Materials Recovery Facility (MRF).',
     ],
     keyTakeaways: [
       'Always practice "Banlawan at Patuyuin" (Clean, Dry, Empty) before storing recyclables.',
       'Sort waste strictly at source into biodegradable, recyclable, residual, and special bins.',
-      'Prevent fly infestations and foul odors by draining liquids from biodegradable food scraps.'
+      'Prevent fly infestations and foul odors by draining liquids from biodegradable food scraps.',
     ],
   },
   {
@@ -182,21 +116,21 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
     subtitle: 'Government policies, fines, ecological waste classification, and the "No Segregation, No Collection" rule.',
     durationOrReadTime: '6 min watch',
     videoDuration: '6:40',
-    badge: 'Verified Video Guide',
+    badge: 'Video guide',
     badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300',
     videoUrl: 'https://www.youtube-nocookie.com/embed/QGjPyPBpevY',
     externalWatchUrl: 'https://www.youtube.com/watch?v=QGjPyPBpevY',
-    sourceName: 'Philippine Ecological Solid Waste Management Broadcast',
+    sourceName: 'YouTube', // TODO: replace with the real channel name
     summary: 'Understand the national legal mandates of Republic Act 9003, barangay enforcement powers, prohibited acts like pagsisiga and open dumping, and strict collection compliance.',
     content: [
       'Republic Act 9003 establishes the nationwide mandate for ecological solid waste management, making segregation at source legally required for all households and establishments.',
       'Under the strict "No Segregation, No Collection" policy enforced in Barangay Sabang, garbage trucks and collection teams will decline unsegregated or improperly bagged waste.',
-      'Prohibited acts under RA 9003 include open burning (pagsisiga), littering in public places, dumping in vacant lots and waterways, and mixing hazardous chemicals with regular domestic trash. Violators face barangay citation tickets and municipal fines.'
+      'Prohibited acts under RA 9003 include open burning (pagsisiga), littering in public places, dumping in vacant lots and waterways, and mixing hazardous chemicals with regular domestic trash. Violators face barangay citation tickets and municipal fines.',
     ],
     keyTakeaways: [
       'Strict "No Segregation, No Collection" policy is enforced by Barangay Sabang sanitation workers.',
       'Open burning (pagsisiga) and canal dumping are strictly prohibited by law with municipal fines.',
-      'Special and hazardous wastes must go directly to the Barangay MRF or designated drop-off stations.'
+      'Special and hazardous wastes must go directly to the Barangay MRF or designated drop-off stations.',
     ],
   },
   {
@@ -207,21 +141,21 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
     subtitle: 'Zero-odor small-space composting, balancing green kitchen scraps with brown dry leaves/cardboard.',
     durationOrReadTime: '7 min watch',
     videoDuration: '7:10',
-    badge: 'Verified Video Guide',
+    badge: 'Video guide',
     badgeColor: 'bg-teal-100 text-teal-800 border-teal-300',
     videoUrl: 'https://www.youtube-nocookie.com/embed/mDIVpJgjoXQ',
     externalWatchUrl: 'https://www.youtube.com/watch?v=mDIVpJgjoXQ',
-    sourceName: 'Organic Waste Reduction & Household Composting Guide',
+    sourceName: 'YouTube', // TODO: replace with the real channel name
     summary: 'Step-by-step practical guide on how to make nutrient-rich organic compost at home or in an apartment using kitchen leftovers, raw vegetable trimmings, and container aeration.',
     content: [
       'Composting transforms over 50% of your household kitchen waste into nutrient-dense organic fertilizer, diverting wet organics away from municipal collection trucks.',
       'Achieve zero-odor composting by balancing Green materials (nitrogen-rich: vegetable peels, fruit rinds, coffee grounds) with Brown materials (carbon-rich: dry leaves, shredded unprinted cardboard, sawdust).',
-      'Container and pot composting can be done even in small urban spaces. Aerate or turn the compost weekly, maintain moist sponge consistency, and never add meat, oil, or dairy.'
+      'Container and pot composting can be done even in small urban spaces. Aerate or turn the compost weekly, maintain moist sponge consistency, and never add meat, oil, or dairy.',
     ],
     keyTakeaways: [
       'Maintain a balance of Green scraps (nitrogen) and Brown dry matter (carbon) to prevent odor.',
       'Drain liquid from raw kitchen scraps before adding to your composting bin.',
-      'Turn the compost weekly for proper aeration; never add meat bones, greasy oils, or dairy.'
+      'Turn the compost weekly for proper aeration; never add meat bones, greasy oils, or dairy.',
     ],
   },
   {
@@ -241,13 +175,13 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
       'Section 21 explicitly requires that segregation of waste must be conducted primarily at the source — meaning individual households, commercial establishments, and institutions are legally required to segregate.',
       'Barangay Sabang strictly enforces the "No Segregation, No Collection" policy. Collection teams will reject mixed or unsegregated waste bags at curbside checkpoints.',
       'Prohibited Acts & Fines (Section 48): (1) Open burning of waste (pagsisiga) is strictly banned and carries fines; (2) Littering or dumping in public places, esteros, or vacant lots; (3) Causing or permitting collection of non-segregated waste.',
-      'Purpose of the Barangay Materials Recovery Facility (MRF): The Sabang MRF receives sorted recyclables, processes garden trimmings into community compost, and coordinates special collection schedules for hazardous items.'
+      'Purpose of the Barangay Materials Recovery Facility (MRF): The Sabang MRF receives sorted recyclables, processes garden trimmings into community compost, and coordinates special collection schedules for hazardous items.',
     ],
     keyTakeaways: [
       'Waste segregation at source is mandatory for every household under Section 21 of RA 9003.',
       'Strict "No Segregation, No Collection" policy applies across all puroks in Barangay Sabang.',
       'Open burning (pagsisiga) and dumping in canals or vacant lots carry official citation tickets and municipal fines.',
-      'Deliver recyclable batches and special waste directly to the Barangay MRF.'
+      'Deliver recyclable batches and special waste directly to the Barangay MRF.',
     ],
   },
   {
@@ -266,12 +200,12 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
       'System Integration with SABTRACK: Each Purok in Barangay Sabang has designated collection days and specific morning truck windows. Placing bins outside strictly within this window ensures efficient operations.',
       'Prohibition on Overnight Garbage Placement: Residents are strictly prohibited from putting garbage bags or bins on streets overnight. Stray dogs, cats, and rodents tear unmonitored plastic bags, scattering dirty food waste across streets and storm drains.',
       'Bin Positioning Guidelines: Place your covered bins outside 30 minutes before your scheduled Purok collection window. Ensure all bags are tied securely and bins are properly covered.',
-      'Keep Drainage Clear: Never position garbage bags or bulky waste on top of gutter grates or drainage manholes.'
+      'Keep Drainage Clear: Never position garbage bags or bulky waste on top of gutter grates or drainage manholes.',
     ],
     keyTakeaways: [
       'Place bins outside ONLY on your assigned Purok collection day and truck window.',
       'Never place garbage out overnight; protect streets from stray animal scattering.',
-      'Always use covered bins or securely sealed sacks to prevent pest attraction and foul leachate.'
+      'Always use covered bins or securely sealed sacks to prevent pest attraction and foul leachate.',
     ],
   },
   {
@@ -290,12 +224,12 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
       'Composting is nature’s recycling engine. Over 50% of typical Filipino household garbage consists of organic kitchen scraps like vegetable trimmings, fruit rinds, and coffee grounds.',
       'The 2:1 Brown-to-Green Balancing Formula: Combine 2 parts "Browns" (carbon-rich: dried leaves, sawdust, shredded unprinted cardboard) with 1 part "Greens" (nitrogen-rich: raw vegetable trimmings, fruit rinds, crushed eggshells).',
       'Apartment Container Composting: Use a 20-liter aerated bucket or terracotta pot. Drill small aeration holes, line the base with 2 inches of dried leaves, add drained green scraps, and top with soil or dry matter. Keep moist like a wrung-out sponge.',
-      'Items to Never Compost: Avoid cooked oily foods, meat leftovers, fish bones, dairy, and animal waste to prevent unpleasant odors, flies, and rodent intrusions.'
+      'Items to Never Compost: Avoid cooked oily foods, meat leftovers, fish bones, dairy, and animal waste to prevent unpleasant odors, flies, and rodent intrusions.',
     ],
     keyTakeaways: [
       'Drain all liquid from raw kitchen scraps before adding to your composting bin.',
       'Balance 2 parts Brown carbon matter with 1 part Green nitrogen scraps for odor-free decomposition.',
-      'Aerate or turn your compost weekly to ensure oxygen flow and faster decomposition.'
+      'Aerate or turn your compost weekly to ensure oxygen flow and faster decomposition.',
     ],
   },
   {
@@ -314,12 +248,12 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
       'The Eco-Brick Solution for Residuals: Multi-layer food packaging, sachet packets, and damaged plastic bags cannot be recycled by standard municipal facilities. Eco-bricking packs these clean, dry plastics into solid building blocks.',
       'How to Build an Eco-Brick: (1) Wash and thoroughly dry single-use plastic sachets and snack foils; (2) Cut larger plastics into small strips; (3) Compact them tightly into a clean PET bottle using a blunt wooden stick until rock-hard.',
       'Safe Household Upcycling: Repurpose clean glass jars for pantry storage, use tin cans as seedling pots, and turn empty laundry detergent bottles into garden watering scoops before sending items to disposal.',
-      'Barangay Sabang Eco-Projects: Completed eco-bricks with uniform density can be turned over to the Barangay Hall or MRF for community park benches and garden borders.'
+      'Barangay Sabang Eco-Projects: Completed eco-bricks with uniform density can be turned over to the Barangay Hall or MRF for community park benches and garden borders.',
     ],
     keyTakeaways: [
       'Ensure all plastic wrappers are 100% clean and completely dry before eco-bricking.',
       'Pack plastics tightly until the bottle is dense and cannot be compressed with fingers.',
-      'Upcycle glass jars and plastic containers for household storage to curb waste generation.'
+      'Upcycle glass jars and plastic containers for household storage to curb waste generation.',
     ],
   },
   {
@@ -337,12 +271,12 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
     content: [
       'Sustainable Development Goal 11 (Sustainable Cities and Communities) mandates that cities reduce their per capita adverse environmental impact, with particular attention to air quality and municipal waste management.',
       'Sustainable Development Goal 12 (Responsible Consumption and Production) calls for substantial reduction of waste generation through prevention, reduction, recycling, and reuse by 2030.',
-      'SABTRACK 3.0 bridges policy and action by digitizing collection timetables, empowering residents to report illegal dumpings, and rewarding proper segregation through community SAB-Points.'
+      'SABTRACK 3.0 bridges policy and action by digitizing collection timetables, empowering residents to report illegal dumpings, and rewarding proper segregation through community SAB-Points.',
     ],
     keyTakeaways: [
       'SDG 11 Target 11.6: Halving the per-capita environmental impact of cities through efficient municipal waste collection.',
       'SDG 12 Target 12.5: Substantially reducing waste generation by 2030 via the 3Rs (Reduce, Reuse, Recycle).',
-      'Civic engagement in Barangay Sabang directly contributes to national Philippine climate resilience targets.'
+      'Civic engagement in Barangay Sabang directly contributes to national Philippine climate resilience targets.',
     ],
   },
   {
@@ -361,12 +295,12 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
       'Republic Act No. 11898 institutionalizes Extended Producer Responsibility (EPR) in the Philippines, amending Republic Act 9003 to confront plastic pollution directly at the industrial source.',
       'Obliged Enterprises (manufacturers, brand owners, and importers with total assets exceeding ₱100 million) are legally required to establish verifiable recovery programs for their flexible, rigid, and single-use plastic packaging.',
       'Under the EPR framework, companies must partner with local government units (LGUs), barangay Materials Recovery Facilities (MRFs), and accredited waste collectors to divert plastic packaging from water bodies and landfills.',
-      'National recovery targets scale up progressively from 20% to 80% diversion. Through SABTRACK 3.0, Barangay Sabang positions community sorting and collection telemetry to interface transparently with municipal and national EPR audit registers.'
+      'National recovery targets scale up progressively from 20% to 80% diversion. Through SABTRACK 3.0, Barangay Sabang positions community sorting and collection telemetry to interface transparently with municipal and national EPR audit registers.',
     ],
     keyTakeaways: [
       'RA 11898 obliges large brand owners to recover and recycle post-consumer plastic packaging.',
       'Covers flexible sachets, rigid plastics, multilayer laminates, and polystyrene packaging.',
-      'Barangay Sabang collection data helps verify local diversion for national EPR compliance registries.'
+      'Barangay Sabang collection data helps verify local diversion for national EPR compliance registries.',
     ],
   },
   {
@@ -385,12 +319,12 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
       'Open burning of domestic garbage and yard waste—locally known as "pagsisiga"—remains one of the most hazardous mispractices in residential communities, producing hazardous smoke plumes at ground level.',
       'Combusting plastics, food packaging, and chemically treated timber releases persistent organic pollutants (POPs) including dioxins, furans, carbon monoxide, and PM2.5 particulates directly into neighboring homes.',
       'Prolonged smoke exposure severely triggers asthma attacks, chronic bronchitis, cardiovascular stress, and developmental risks for infants, pregnant mothers, and senior citizens.',
-      'Both Section 48 of Republic Act 9003 and Section 20 of Republic Act 8749 (Philippine Clean Air Act) strictly outlaw open burning across urban and rural barangays, authorizing barangay citation tickets and police fines against violators.'
+      'Both Section 48 of Republic Act 9003 and Section 20 of Republic Act 8749 (Philippine Clean Air Act) strictly outlaw open burning across urban and rural barangays, authorizing barangay citation tickets and police fines against violators.',
     ],
     keyTakeaways: [
       'Open burning (pagsisiga) releases carcinogenic dioxins, furans, and fine particulate matter (PM2.5).',
       'Severely impacts vulnerable neighbors, infants, and residents with asthma and COPD.',
-      'Prohibited by both RA 9003 and RA 8749; compost dried leaves instead of burning them.'
+      'Prohibited by both RA 9003 and RA 8749; compost dried leaves instead of burning them.',
     ],
   },
   {
@@ -409,12 +343,12 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
       'Special and hazardous wastes constitute a small percentage of household output by weight, but pose the greatest catastrophic risks of toxic leaching, chemical poisoning, and landfill fires.',
       'Busted Fluorescent Lamps (CFLs and linear tubes) contain pressurized elemental mercury vapor. If broken in regular garbage bags, mercury vapors contaminate ambient air and can cause neurological trauma to garbage collectors.',
       'Lithium-ion and alkaline batteries can ignite garbage trucks or landfill compactors under compression. Always insulate battery terminals with non-conductive electrical tape before bringing them to special waste drives.',
-      'Under Barangay Sabang safety rules, hazardous wastes must never be mixed with curbside trash bags. Bring items directly to the Barangay MRF Special Waste Chamber or the first-Saturday drop-off station.'
+      'Under Barangay Sabang safety rules, hazardous wastes must never be mixed with curbside trash bags. Bring items directly to the Barangay MRF Special Waste Chamber or the first-Saturday drop-off station.',
     ],
     keyTakeaways: [
       'Never place batteries, CFL tubes, paint cans, or expired medicines into curbside garbage bags.',
       'Tape battery contacts with electrical tape to eliminate friction fires in collection vehicles.',
-      'Surrender hazardous waste directly to the Barangay Sabang MRF or scheduled special collection drives.'
+      'Surrender hazardous waste directly to the Barangay Sabang MRF or scheduled special collection drives.',
     ],
   },
   {
@@ -433,69 +367,68 @@ const EDUCATIONAL_RESOURCES: EducationalItem[] = [
       'Section 32 of Republic Act 9003 mandates the establishment of a Materials Recovery Facility (MRF) in every barangay or cluster of contiguous barangays to receive, sort, and process waste.',
       'The Sabang MRF functions as the circular nerve center of our community, diverting over 45% of solid waste away from the Lipa City municipal sanitary landfill through rigorous secondary sorting.',
       'Sorted organic kitchen scraps and yard trimmings are converted into high-grade compost used in community vegetable gardens, urban greening, and school agro-ecological plots.',
-      'Cleaned plastics, corrugated boxes, and metals are weighed, bundled, and channeled directly to certified recycling processors and junk shop cooperatives, generating sustainable civic revenue.'
+      'Cleaned plastics, corrugated boxes, and metals are weighed, bundled, and channeled directly to certified recycling processors and junk shop cooperatives, generating sustainable civic revenue.',
     ],
     keyTakeaways: [
       'Barangay MRF diverts substantial waste volumes from landfills through secondary recovery.',
       'Organic fractions become nutrient-rich compost distributed for community food gardens.',
-      'Source-separated clean recyclables support local green livelihood cooperatives.'
+      'Source-separated clean recyclables support local green livelihood cooperatives.',
     ],
   },
 ];
 
-/**
- * CITIZEN ACTION CHECKLIST
- * Practical everyday habits for Barangay Sabang residents
- */
-// Everyday waste reduction habits and proper bin preparation checklist for residents.
+/** Short names shown in the video playlist, keyed by resource id. */
+const VIDEO_TOPICS: Record<string, string> = {
+  'video-segregation-3rs': 'Segregation & the 3Rs',
+  'video-ra-9003': 'RA 9003 guidelines',
+  'video-composting-guide': 'Home composting',
+};
+
 const CITIZEN_ACTION_CHECKLIST = [
   {
     id: 'drain-liquids',
     icon: Droplets,
-    badge: 'Step 1: Preparation',
-    title: 'Drain All Liquids First',
-    desc: 'Drain residual soups, gravies, and oils from food waste before bagging into green biodegradable bins to prevent foul leachate and maggot breeding.',
+    label: 'Preparation',
+    title: 'Drain all liquids first',
+    desc: 'Drain soups, gravies, and oils from food waste before bagging it in the green bin. This prevents foul leachate and maggots.',
   },
   {
     id: 'rinse-dry',
     icon: CheckCircle2,
-    badge: 'Step 2: Cleanliness',
-    title: 'Banlawan at Patuyuin (Rinse & Dry)',
-    desc: 'Rinse plastic soda bottles, aluminum beverage cans, and milk boxes with recycled water and let dry before placing in the blue recycling bin.',
+    label: 'Cleanliness',
+    title: 'Banlawan at patuyuin (rinse and dry)',
+    desc: 'Rinse plastic bottles, aluminum cans, and milk boxes, then let them dry before they go in the blue bin.',
   },
   {
     id: 'flatten-boxes',
     icon: Package,
-    badge: 'Step 3: Space Saver',
-    title: 'Flatten Cardboard & Crush Bottles',
-    desc: 'Flatten corrugated boxes and compress plastic bottles to save 70% bin capacity and maximize collection truck payload efficiency.',
+    label: 'Space saver',
+    title: 'Flatten cardboard and crush bottles',
+    desc: 'Flat boxes and crushed bottles save up to 70% of bin space, so more fits on every truck.',
   },
   {
     id: 'time-discipline',
     icon: Clock,
-    badge: 'Step 4: Timing',
-    title: 'Strict 30-Minute Placement Window',
-    desc: 'Bring covered bins outside strictly 30 minutes before your assigned Purok truck window. Never leave bins outside overnight.',
+    label: 'Timing',
+    title: 'Set bins out 30 minutes before pickup',
+    desc: 'Bring covered bins out 30 minutes before your Purok truck window. Never leave them out overnight.',
   },
   {
     id: 'hazardous-isolation',
     icon: AlertTriangle,
-    badge: 'Step 5: Safety First',
-    title: 'Isolate Batteries & Busted Glass',
-    desc: 'Wrap broken glass securely in cardboard and insulate battery terminals with tape. Bring them to the Barangay MRF on Special Waste Saturdays.',
+    label: 'Safety first',
+    title: 'Isolate batteries and broken glass',
+    desc: 'Wrap broken glass in cardboard and tape battery terminals. Bring both to the Barangay MRF on Special Waste Saturdays.',
   },
   {
     id: 'compost-leaves',
     icon: Flame,
-    badge: 'Step 6: Zero Smoke',
-    title: 'Compost Leaves Instead of Siga',
-    desc: 'Do not burn yard trimmings or dried leaves. Layer them with kitchen scraps in a backyard compost pit to create free organic fertilizer.',
+    label: 'Zero smoke',
+    title: 'Compost leaves instead of burning',
+    desc: 'Do not burn yard trimmings. Layer dried leaves with kitchen scraps in a backyard compost pit for free fertilizer.',
   },
 ];
 
-/**
- * FREQUENTLY ASKED CIVIC QUESTIONS (FAQs)
- */
 const CIVIC_FAQS = [
   {
     q: 'Why does Barangay Sabang enforce the strict "No Segregation, No Collection" rule?',
@@ -511,7 +444,7 @@ const CIVIC_FAQS = [
   },
   {
     q: 'Why is open burning (pagsisiga) outlawed even inside my private yard?',
-    a: 'Open burning is illegal under both RA 9003 (Section 48) and the Philippine Clean Air Act (RA 8749, Section 20). Smoke from burning yard trimmings and plastics releases carcinogenic dioxins, furans, and fine particulates (PM2.5) that drift into neighbors\' homes and trigger severe respiratory attacks in children and seniors. Violations carry official barangay citation tickets.',
+    a: "Open burning is illegal under both RA 9003 (Section 48) and the Philippine Clean Air Act (RA 8749, Section 20). Smoke from burning yard trimmings and plastics releases carcinogenic dioxins, furans, and fine particulates (PM2.5) that drift into neighbors' homes and trigger severe respiratory attacks in children and seniors. Violations carry official barangay citation tickets.",
   },
   {
     q: 'Where and when can I surrender busted fluorescent lamps (CFLs) and old electronics?',
@@ -523,17 +456,11 @@ const CIVIC_FAQS = [
   },
 ];
 
-/**
- * STANDARD WASTE CLASSIFICATION & SEGREGATION (Pillar 2)
- */
-// 4-stream color-coded container guidelines pursuant to RA 9003 and municipal standards.
 const SEGREGATION_BINS = [
   {
     id: 'biodegradable',
     title: 'Biodegradable (Nabubulok) - Green',
     subtitle: 'Food waste, scraps & garden trim',
-    colorClass: 'border-emerald-500 bg-emerald-50/70 text-emerald-950',
-    headerBadge: 'bg-emerald-600 text-white',
     icon: Leaf,
     ruleNotice: 'Golden Rule: Must be drained of excess liquid and kept tightly covered.',
     pickupDays: 'Mon, Wed, Fri (6:00 AM - 10:00 AM)',
@@ -555,8 +482,6 @@ const SEGREGATION_BINS = [
     id: 'recyclable',
     title: 'Recyclables (Maaaring I-recycle) - Blue',
     subtitle: 'Clean plastic, paper, cardboard, glass & metal',
-    colorClass: 'border-blue-500 bg-blue-50/70 text-blue-950',
-    headerBadge: 'bg-blue-600 text-white',
     icon: Recycle,
     ruleNotice: 'Golden Rule: Clean, Dry, and Empty (Banlawan at Patuyuin) before storage.',
     pickupDays: 'Tues & Sat (8:00 AM - 12:00 PM)',
@@ -578,8 +503,6 @@ const SEGREGATION_BINS = [
     id: 'residual',
     title: 'Residual Waste (Di-Nabubulok) - Black',
     subtitle: 'Non-recyclable wrappers & sanitary waste',
-    colorClass: 'border-slate-500 bg-slate-50/80 text-slate-900',
-    headerBadge: 'bg-slate-800 text-white',
     icon: AlertTriangle,
     ruleNotice: 'Notice: Non-recyclable items for sanitary disposal; wrap securely.',
     pickupDays: 'Thursday (7:00 AM - 11:00 AM)',
@@ -601,8 +524,6 @@ const SEGREGATION_BINS = [
     id: 'special',
     title: 'Special / Hazardous (Mapanganib) - Red',
     subtitle: 'E-waste, chemical containers & toxic items',
-    colorClass: 'border-rose-500 bg-rose-50/70 text-rose-950',
-    headerBadge: 'bg-rose-700 text-white',
     icon: ShieldCheck,
     ruleNotice: 'Safety Precaution: Strictly prohibited in regular garbage collection! Bring directly to Barangay MRF or scheduled special drop-off stations.',
     pickupDays: 'Barangay MRF Drop-Off / 1st Saturday Special Drive',
@@ -621,6 +542,45 @@ const SEGREGATION_BINS = [
   },
 ];
 
+/* -------------------------------------------------------------------------- */
+/*  Style maps and helpers (defined once, outside the component)              */
+/* -------------------------------------------------------------------------- */
+
+const BIN_STYLE: Record<
+  string,
+  { bar: string; soft: string; text: string; border: string; solid: string; ring: string }
+> = {
+  biodegradable: { bar: 'bg-emerald-500', soft: 'bg-emerald-50', text: 'text-emerald-900', border: 'border-emerald-200', solid: 'bg-emerald-600', ring: 'ring-emerald-500' },
+  recyclable: { bar: 'bg-sky-500', soft: 'bg-sky-50', text: 'text-sky-900', border: 'border-sky-200', solid: 'bg-sky-600', ring: 'ring-sky-500' },
+  residual: { bar: 'bg-slate-600', soft: 'bg-slate-100', text: 'text-slate-900', border: 'border-slate-300', solid: 'bg-slate-700', ring: 'ring-slate-500' },
+  special: { bar: 'bg-rose-500', soft: 'bg-rose-50', text: 'text-rose-900', border: 'border-rose-200', solid: 'bg-rose-600', ring: 'ring-rose-500' },
+};
+
+const CATEGORY_STYLE: Record<string, { chip: string; bar: string }> = {
+  VIDEOS: { chip: 'bg-sky-50 text-sky-800', bar: 'bg-sky-500' },
+  SEGREGATION: { chip: 'bg-emerald-50 text-emerald-800', bar: 'bg-emerald-500' },
+  SUSTAINABLE_DEV: { chip: 'bg-violet-50 text-violet-800', bar: 'bg-violet-500' },
+  COMPOSTING: { chip: 'bg-amber-50 text-amber-800', bar: 'bg-amber-500' },
+};
+
+const TOPIC_TABS: { key: TopicCategory; label: string; icon: React.ElementType }[] = [
+  { key: 'ALL', label: 'All topics', icon: Globe },
+  { key: 'VIDEOS', label: 'Watch & learn', icon: Video },
+  { key: 'SEGREGATION', label: 'Waste segregation', icon: Recycle },
+  { key: 'SUSTAINABLE_DEV', label: 'SDGs & RA 9003', icon: Sparkles },
+  { key: 'COMPOSTING', label: 'Home composting', icon: Leaf },
+];
+
+const WASTE_TARGETS = [
+  { v: '≥ 45%', t: 'Landfill diversion target', d: 'Diverted through MRF recovery and home composting' },
+  { v: '4 streams', t: 'Mandatory sorting', d: 'Biodegradable, recyclable, residual and hazardous' },
+  { v: 'Zero', t: 'Open burning tolerance', d: 'Residential pagsisiga is banned (RA 8749)' },
+  { v: 'SAB-Points', t: 'Civic rewards', d: 'Earn points for clean community sorting' },
+];
+
+const VIDEO_ATTRS =
+  'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+
 function parseTopicFromQuery(query: string | null): TopicCategory {
   if (!query) return 'ALL';
   const upper = query.toUpperCase();
@@ -630,7 +590,23 @@ function parseTopicFromQuery(query: string | null): TopicCategory {
   return 'ALL';
 }
 
-// Educational portal offering video guides, regulatory articles, composting techniques, and reading timer rewards.
+/** "Biodegradable (Nabubulok) - Green" -> { main, local, color } */
+function parseBinTitle(title: string) {
+  const [name, color = ''] = title.split(' - ');
+  const local = name.match(/\(([^)]+)\)/)?.[1] ?? '';
+  return { main: name.replace(/\s*\([^)]*\)/, '').trim(), local, color };
+}
+
+/** Pulls the YouTube id out of an embed URL. */
+function getYouTubeId(url?: string): string | null {
+  if (!url) return null;
+  return url.split('/embed/')[1]?.split('?')[0] ?? null;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Page                                                                      */
+/* -------------------------------------------------------------------------- */
+
 function AwarenessHubContent() {
   let router: ReturnType<typeof useRouter> | null = null;
   try {
@@ -660,104 +636,58 @@ function AwarenessHubContent() {
       );
     };
     syncCatalog();
-    const unsubscribe = subscribeToAwarenessUpdates(syncCatalog);
-    return unsubscribe;
+    return subscribeToAwarenessUpdates(syncCatalog);
   }, []);
 
   const [selectedCategory, setSelectedCategory] = useState<TopicCategory>(() =>
     parseTopicFromQuery(searchParams?.get('topic') || null)
   );
 
-  // Synchronize category with URL topic parameter
   const queryTopic = searchParams?.get('topic');
   useEffect(() => {
-    if (queryTopic) {
-      setSelectedCategory(parseTopicFromQuery(queryTopic));
-    }
+    if (queryTopic) setSelectedCategory(parseTopicFromQuery(queryTopic));
   }, [queryTopic]);
 
   const handleTopicChange = (topic: TopicCategory) => {
     setSelectedCategory(topic);
+    setShowAllGuides(false);
     if (router && typeof router.replace === 'function') {
       const url = topic === 'ALL' ? '/resident/awareness' : `/resident/awareness?topic=${topic}`;
       router.replace(url, { scroll: false });
     }
   };
 
-// Colour treatment for each waste stream (selector card and detail panel).
-const BIN_STYLE: Record<
-  string,
-  { bar: string; soft: string; text: string; border: string; solid: string; ring: string }
-> = {
-  biodegradable: { bar: 'bg-emerald-500', soft: 'bg-emerald-50', text: 'text-emerald-900', border: 'border-emerald-200', solid: 'bg-emerald-600', ring: 'ring-emerald-500' },
-  recyclable: { bar: 'bg-sky-500', soft: 'bg-sky-50', text: 'text-sky-900', border: 'border-sky-200', solid: 'bg-sky-600', ring: 'ring-sky-500' },
-  residual: { bar: 'bg-slate-600', soft: 'bg-slate-100', text: 'text-slate-900', border: 'border-slate-300', solid: 'bg-slate-700', ring: 'ring-slate-500' },
-  special: { bar: 'bg-rose-500', soft: 'bg-rose-50', text: 'text-rose-900', border: 'border-rose-200', solid: 'bg-rose-600', ring: 'ring-rose-500' },
-};
-
-// Colour treatment for each guide category.
-const CATEGORY_STYLE: Record<string, { box: string; chip: string; bar: string }> = {
-  VIDEOS: { box: 'bg-sky-100 text-sky-700', chip: 'bg-sky-50 text-sky-800', bar: 'bg-sky-500' },
-  SEGREGATION: { box: 'bg-emerald-100 text-emerald-700', chip: 'bg-emerald-50 text-emerald-800', bar: 'bg-emerald-500' },
-  SUSTAINABLE_DEV: { box: 'bg-violet-100 text-violet-700', chip: 'bg-violet-50 text-violet-800', bar: 'bg-violet-500' },
-  COMPOSTING: { box: 'bg-amber-100 text-amber-700', chip: 'bg-amber-50 text-amber-800', bar: 'bg-amber-500' },
-};
-
-const TOPIC_TABS: { key: TopicCategory; label: string; icon: React.ElementType }[] = [
-  { key: 'ALL', label: 'All topics', icon: Globe },
-  { key: 'VIDEOS', label: 'Watch & learn', icon: Video },
-  { key: 'SEGREGATION', label: 'Waste segregation', icon: Recycle },
-  { key: 'SUSTAINABLE_DEV', label: 'SDGs & RA 9003', icon: Sparkles },
-  { key: 'COMPOSTING', label: 'Home composting', icon: Leaf },
-];
-
-// Splits "Biodegradable (Nabubulok) - Green" into its parts for the selector cards.
-function parseBinTitle(title: string) {
-  const [name, color = ''] = title.split(' - ');
-  const local = name.match(/\(([^)]+)\)/)?.[1] ?? '';
-  return { main: name.replace(/\s*\([^)]*\)/, '').trim(), local, color };
-}
-
-// Splits "Step 1: Preparation" into its number and label.
-function parseStep(badge: string) {
-  const m = badge.match(/Step\s+(\d+):\s*(.+)/i);
-  return m ? { n: m[1], label: m[2] } : { n: '', label: badge };
-}
-
-export default function AwarenessHubPage() {
-  const [selectedCategory, setSelectedCategory] = useState<TopicCategory>('ALL');
   const [selectedBinId, setSelectedBinId] = useState<string>(SEGREGATION_BINS[0].id);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModalItem, setActiveModalItem] = useState<EducationalItem | null>(null);
   const [activeFeaturedVideoIndex, setActiveFeaturedVideoIndex] = useState(0);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(null);
+  const [showAllGuides, setShowAllGuides] = useState(false);
+  const [checkedHabits, setCheckedHabits] = useState<Set<string>>(new Set());
+
   const [readingStatus, setReadingStatus] = useState<ArticleReadingStatus | null>(null);
   const [readingStatusError, setReadingStatusError] = useState<string | null>(null);
-  const [readingError, setReadingError] = useState<string | null>(null);
-  const [readingSession, setReadingSession] = useState<ArticleReadingSession | null>(null);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [reachedArticleEnd, setReachedArticleEnd] = useState(false);
-  const [completionResult, setCompletionResult] = useState<ArticleReadingCompletion | null>(null);
-  const [isCompleting, setIsCompleting] = useState(false);
   const [refreshedPoints, setRefreshedPoints] = useState<number | null>(null);
   const openedArticleId = useRef<string | null>(null);
-  const articleContentRef = useRef<HTMLDivElement | null>(null);
 
-  // Continuous auto-points counting state
-  const [secondsLeft, setSecondsLeft] = useState(45);
+  const [secondsLeft, setSecondsLeft] = useState(HEARTBEAT_SECONDS);
   const [isPaused, setIsPaused] = useState(false);
   const [resourcePointsMap, setResourcePointsMap] = useState<Record<string, number>>({});
   const [heartbeatToast, setHeartbeatToast] = useState<string | null>(null);
   const isHeartbeatingRef = useRef(false);
-
-  const activeModalItemRef = useRef<EducationalItem | null>(activeModalItem);
-  activeModalItemRef.current = activeModalItem;
-  const isPausedRef = useRef(isPaused);
-  isPausedRef.current = isPaused;
   const resourcePointsMapRef = useRef(resourcePointsMap);
   resourcePointsMapRef.current = resourcePointsMap;
 
-  // Loads current educational reading rewards status and cached point tallies on mount.
+  // Featured player playlist: the static video entries.
+  const featuredVideos = EDUCATIONAL_RESOURCES.filter((r) => r.type === 'video').map((r) => ({
+    ...r,
+    topic: VIDEO_TOPICS[r.id] ?? r.title,
+    embedUrl: r.videoUrl ?? '',
+    watchUrl: r.externalWatchUrl ?? '',
+  }));
+  const currentFeaturedVideo = featuredVideos[activeFeaturedVideoIndex];
+
+  // Load reading status and per-guide points on mount.
   useEffect(() => {
     let active = true;
     getArticleReadingStatus()
@@ -770,15 +700,13 @@ export default function AwarenessHubPage() {
       .catch((error: unknown) => {
         if (active) {
           const reason = error instanceof Error ? `: ${error.message}` : '';
-          setReadingStatusError(`Unable to load article reading status${reason}`);
+          setReadingStatusError(`Unable to load your points today${reason}`);
         }
       });
 
     getAwarenessStatus()
       .then((awareness) => {
-        if (active && awareness?.resource_points) {
-          setResourcePointsMap(awareness.resource_points);
-        }
+        if (active && awareness?.resource_points) setResourcePointsMap(awareness.resource_points);
       })
       .catch(() => {});
 
@@ -789,228 +717,161 @@ export default function AwarenessHubPage() {
 
   const triggerHeartbeat = useCallback(async (resourceId: string) => {
     if (isHeartbeatingRef.current) return;
-    const currentPts = resourcePointsMapRef.current[resourceId] ?? 0;
-    if (currentPts >= 5) return;
+    if ((resourcePointsMapRef.current[resourceId] ?? 0) >= POINTS_PER_GUIDE) return;
 
     isHeartbeatingRef.current = true;
     try {
       const res = await submitAwarenessHeartbeat(resourceId);
       if (res.status === 'AWARDED') {
-        setResourcePointsMap((prevMap) => ({
-          ...prevMap,
-          [resourceId]: res.points_earned,
-        }));
-        setHeartbeatToast(`+${res.points_awarded} SAB-Point earned! (${res.points_earned} / 5 pts)`);
+        setResourcePointsMap((prev) => ({ ...prev, [resourceId]: res.points_earned }));
+        setHeartbeatToast(`+${res.points_awarded} SAB-Point earned (${res.points_earned} / ${POINTS_PER_GUIDE})`);
         getMyPointsSummary()
-          .then((summary) => {
-            setRefreshedPoints(summary.total_points);
-          })
+          .then((summary) => setRefreshedPoints(summary.total_points))
           .catch(() => {});
-        setReadingStatus((curr) =>
-          curr ? { ...curr, awards_today: res.daily_points_today } : curr
-        );
+        setReadingStatus((curr) => (curr ? { ...curr, awards_today: res.daily_points_today } : curr));
       } else if (res.status === 'RESOURCE_CAP_REACHED') {
-        setResourcePointsMap((prevMap) => ({
-          ...prevMap,
-          [resourceId]: 5,
-        }));
-        setHeartbeatToast('Resource Mastered! 5 / 5 SAB-Points earned.');
+        setResourcePointsMap((prev) => ({ ...prev, [resourceId]: POINTS_PER_GUIDE }));
+        setHeartbeatToast(`Guide mastered. ${POINTS_PER_GUIDE} / ${POINTS_PER_GUIDE} SAB-Points earned.`);
       } else if (res.status === 'DAILY_LIMIT_REACHED') {
-        setHeartbeatToast("Today's 20-point daily limit reached. Resets at midnight.");
+        setHeartbeatToast('You reached today’s point limit. It resets at midnight.');
       }
     } catch (err: unknown) {
       console.error('Awareness heartbeat error:', err);
-      const msg = err instanceof Error ? err.message : 'Unable to record awareness point.';
-      setHeartbeatToast(`Point recording error: ${msg}`);
+      const msg = err instanceof Error ? err.message : 'Please try again.';
+      setHeartbeatToast(`Could not record your point. ${msg}`);
     } finally {
       isHeartbeatingRef.current = false;
     }
   }, []);
 
+  // Pause points when the tab is hidden.
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      setIsPaused(document.hidden);
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
+    const onVisibility = () => setIsPaused(document.hidden);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
+  // Open a reading session when a guide opens.
   useEffect(() => {
-    if (!activeModalItem) {
-      return;
-    }
-
-    if (openedArticleId.current === activeModalItem.id) {
-      return;
-    }
+    if (!activeModalItem) return;
+    if (openedArticleId.current === activeModalItem.id) return;
     openedArticleId.current = activeModalItem.id;
 
-    setReadingSession(null);
-    setElapsedSeconds(0);
-    setSecondsLeft(45);
+    setSecondsLeft(HEARTBEAT_SECONDS);
     setIsPaused(false);
     setHeartbeatToast(null);
-    setReadingError(null);
 
-    let active = true;
-    openArticleReading(activeModalItem.id)
-      .then((session) => {
-        if (active) {
-          setReadingSession(session);
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
+    openArticleReading(activeModalItem.id).catch(() => {});
   }, [activeModalItem]);
 
+  // Countdown and heartbeat while a guide is open.
+  const modalIsMastered = activeModalItem
+    ? (resourcePointsMap[activeModalItem.id] ?? 0) >= POINTS_PER_GUIDE
+    : false;
+  const activeModalId = activeModalItem?.id;
+
   useEffect(() => {
-    if (!activeModalItem || isPaused) {
-      return;
-    }
+    if (!activeModalId || isPaused || modalIsMastered) return;
 
-    const currentPts = resourcePointsMap[activeModalItem.id] ?? 0;
-    if (currentPts >= 5) {
-      return;
-    }
-
-    let countdown = 45;
-    setSecondsLeft(45);
+    let countdown = HEARTBEAT_SECONDS;
+    setSecondsLeft(HEARTBEAT_SECONDS);
 
     const timer = window.setInterval(() => {
-      setElapsedSeconds((s) => s + 1);
       countdown -= 1;
       if (countdown <= 0) {
-        countdown = 45;
-        setSecondsLeft(45);
-        void triggerHeartbeat(activeModalItem.id);
+        countdown = HEARTBEAT_SECONDS;
+        setSecondsLeft(HEARTBEAT_SECONDS);
+        void triggerHeartbeat(activeModalId);
       } else {
         setSecondsLeft(countdown);
       }
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [activeModalItem?.id, isPaused, (resourcePointsMap[activeModalItem?.id ?? ''] ?? 0) >= 5, triggerHeartbeat]);
+  }, [activeModalId, isPaused, modalIsMastered, triggerHeartbeat]);
 
+  // Auto-hide the toast.
   useEffect(() => {
     if (!heartbeatToast) return;
-    const t = window.setTimeout(() => {
-      setHeartbeatToast(null);
-    }, 4500);
+    const t = window.setTimeout(() => setHeartbeatToast(null), 4500);
     return () => window.clearTimeout(t);
   }, [heartbeatToast]);
 
-  const openResource = (item: EducationalItem) => {
-    setActiveModalItem(item);
-  };
+  const openResource = (item: EducationalItem) => setActiveModalItem(item);
 
-  const closeResource = () => {
+  const closeResource = useCallback(() => {
     setActiveModalItem(null);
     openedArticleId.current = null;
-    setReadingSession(null);
-    setElapsedSeconds(0);
-    setSecondsLeft(45);
+    setSecondsLeft(HEARTBEAT_SECONDS);
     setIsPaused(false);
     setHeartbeatToast(null);
-    setCompletionResult(null);
-    setReadingError(null);
+  }, []);
+
+  // Close on Escape and lock page scroll while the dialog is open.
+  useEffect(() => {
+    if (!activeModalItem) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeResource();
+    };
+    document.addEventListener('keydown', onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [activeModalItem, closeResource]);
+
+  const toggleHabit = (id: string) =>
+    setCheckedHabits((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const openFeaturedSummary = () => {
+    const match = educationalResources.find((r) => r.id === currentFeaturedVideo.id);
+    if (match) setActiveModalItem(match);
   };
 
-  const handleArticleScroll = (event: React.UIEvent<HTMLDivElement>) => {
-    const element = event.currentTarget;
-    if (element.scrollTop + element.clientHeight >= element.scrollHeight - 1) {
-      setReachedArticleEnd(true);
-    }
-  };
+  /* ----------------------------- derived values ---------------------------- */
 
-  const refreshAfterCompletion = async (result: ArticleReadingCompletion) => {
-    if (result.status === 'AWARDED' || result.status === 'ALREADY_READ') {
-      setReadingStatus((current) =>
-        current
-          ? {
-              ...current,
-              awards_today: result.awards_today,
-              completed_article_ids: Array.from(
-                new Set([...current.completed_article_ids, result.article_id])
-              ),
-            }
-          : current
-      );
-    } else {
-      setReadingStatus((current) =>
-        current ? { ...current, awards_today: result.awards_today } : current
-      );
-    }
-
-    try {
-      const [status, pointsSummary] = await Promise.all([
-        getArticleReadingStatus(),
-        getMyPointsSummary(),
-      ]);
-      setReadingStatus(status);
-      setRefreshedPoints(pointsSummary.total_points);
-    } catch (error: unknown) {
-      setReadingError(
-        error instanceof Error
-          ? `The reading result was recorded, but points could not be refreshed: ${error.message}`
-          : 'The reading result was recorded, but points could not be refreshed.'
-      );
-    }
-  };
-
-  const handleMarkAsRead = async () => {
-    const sessionId = readingSession?.session_id;
-    if (!sessionId || isCompleting) {
-      return;
-    }
-
-    setIsCompleting(true);
-    setReadingError(null);
-    try {
-      const result = await completeArticleReading(sessionId);
-      setCompletionResult(result);
-      if (result.status === 'DAILY_LIMIT_REACHED') {
-        setReadingSession(null);
-      }
-      await refreshAfterCompletion(result);
-    } catch (error: unknown) {
-      setReadingError(
-        error instanceof Error ? error.message : 'Unable to submit article reading completion.'
-      );
-    } finally {
-      setIsCompleting(false);
-    }
-  };
-
-  const currentFeaturedVideo = VERIFIED_VIDEOS[activeFeaturedVideoIndex];
-
+  const q = searchQuery.trim().toLowerCase();
   const filteredResources = educationalResources.filter((item) => {
-    const matchesCategory =
-      selectedCategory === 'ALL' || item.category === selectedCategory;
+    const matchesCategory = selectedCategory === 'ALL' || item.category === selectedCategory;
     const matchesSearch =
-      item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.subtitle.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.summary.toLowerCase().includes(searchQuery.toLowerCase());
+      !q ||
+      item.title.toLowerCase().includes(q) ||
+      item.subtitle.toLowerCase().includes(q) ||
+      item.summary.toLowerCase().includes(q);
     return matchesCategory && matchesSearch;
   });
 
+  const isCollapsible = selectedCategory === 'ALL' && !q && filteredResources.length > INITIAL_GUIDE_COUNT;
+  const visibleResources =
+    isCollapsible && !showAllGuides ? filteredResources.slice(0, INITIAL_GUIDE_COUNT) : filteredResources;
+
   const dailyPts = readingStatus?.awards_today ?? 0;
   const dailyLimit = readingStatus?.daily_limit ?? 20;
-  const dailyPct = Math.min(100, Math.round((dailyPts / dailyLimit) * 100));
+  const dailyPct = dailyLimit > 0 ? Math.min(100, Math.round((dailyPts / dailyLimit) * 100)) : 0;
+
   const selectedBin = SEGREGATION_BINS.find((b) => b.id === selectedBinId) ?? SEGREGATION_BINS[0];
   const binStyle = BIN_STYLE[selectedBin.id] ?? BIN_STYLE.residual;
   const SelectedBinIcon = selectedBin.icon;
-  const modalPts = activeModalItem ? Math.min(5, resourcePointsMap[activeModalItem.id] ?? 0) : 0;
-  const modalMastered = modalPts >= 5;
-  const showVideos = (selectedCategory === 'ALL' || selectedCategory === 'VIDEOS') && !searchQuery;
+  const selectedBinParts = parseBinTitle(selectedBin.title);
+
+  const modalPts = activeModalItem
+    ? Math.min(POINTS_PER_GUIDE, resourcePointsMap[activeModalItem.id] ?? 0)
+    : 0;
+  const modalMastered = modalPts >= POINTS_PER_GUIDE;
+
+  const showVideos = (selectedCategory === 'ALL' || selectedCategory === 'VIDEOS') && !q;
   const showSegregation = selectedCategory === 'ALL' || selectedCategory === 'SEGREGATION';
+  const habitsDone = checkedHabits.size;
 
   return (
-    <div className={`${display.variable} space-y-5`}>
+    <div className={`${display.variable} space-y-6`}>
       {/* ============ Hero ============ */}
       <section className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0b5d3f] via-[#0a6b48] to-[#0f5a52] p-5 text-white shadow-[0_24px_60px_-28px_rgba(6,78,59,0.65)] sm:p-7">
         <div className="pointer-events-none absolute -right-24 -top-24 h-[26rem] w-[26rem] rounded-full border border-white/10" />
@@ -1020,7 +881,7 @@ export default function AwarenessHubPage() {
 
         <div className="relative z-10 grid gap-6 lg:grid-cols-12 lg:items-center">
           <div className="min-w-0 lg:col-span-7">
-            <p className="text-sm font-medium text-emerald-50/75">
+            <p className="text-sm font-medium text-emerald-50/80">
               Civic environmental education for Barangay Sabang, Lipa City
             </p>
             <h1 className={`${D} mt-1 text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl`}>
@@ -1029,7 +890,7 @@ export default function AwarenessHubPage() {
             <p className={`${D} mt-0.5 text-lg font-bold text-[#d5fb8a] sm:text-xl`}>
               Waste, SDGs &amp; climate action
             </p>
-            <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-emerald-50/85">
+            <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-emerald-50/90">
               Learn what Republic Act 9003 asks of every household: how to segregate at source, when to put bins
               out, and how to start zero-waste habits at home.
             </p>
@@ -1044,33 +905,19 @@ export default function AwarenessHubPage() {
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-semibold">
                 <Video className="h-3.5 w-3.5 text-[#d5fb8a]" />
-                Verified video catalog
+                Curated video guides
               </span>
             </div>
           </div>
 
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            Awareness Hub: Waste, SDGs &amp; Climate Action
-          </h1>
-
-          <p className="text-xs sm:text-sm text-emerald-100/95 leading-relaxed max-w-2xl">
-            Welcome to the SABTRACK Awareness Hub Content Engine. Educating our community on Republic Act 9003, mandatory waste segregation at source, collection schedule discipline, and practical zero-waste living.
-          </p>
-
-          <div className="space-y-1 text-xs text-emerald-100/95" aria-live="polite">
-            <p>Earn 1 SAB-Point automatically every 45 seconds of active reading or watching.</p>
-            <p>Earn up to 5 points per guide, with a daily awareness limit of 20 points.</p>
-            {readingStatus && (
-              <p className="font-semibold">
-                Today&apos;s article awards: {readingStatus.awards_today} / {readingStatus.daily_limit}
           {/* Points you can earn by learning */}
           <div className="rounded-3xl bg-white/10 p-5 ring-1 ring-white/15 backdrop-blur-sm lg:col-span-5" aria-live="polite">
             <div className="flex items-end justify-between gap-3">
               <div>
-                <p className="text-sm font-medium text-emerald-50/80">SAB-Points earned today</p>
+                <p className="text-sm font-medium text-emerald-50/85">SAB-Points earned today</p>
                 <p className={`${D} mt-0.5 text-4xl font-extrabold leading-none tabular-nums`}>
                   {readingStatus ? dailyPts : '–'}
-                  <span className="ml-1 text-lg font-bold text-emerald-50/60">/ {dailyLimit}</span>
+                  <span className="ml-1 text-lg font-bold text-emerald-50/70">/ {dailyLimit}</span>
                 </p>
               </div>
               <Trophy className="h-9 w-9 text-[#b6f23a]" aria-hidden="true" />
@@ -1088,11 +935,11 @@ export default function AwarenessHubPage() {
             <ul className="mt-4 space-y-2 text-sm text-emerald-50/90">
               <li className="flex items-center gap-2.5">
                 <Timer className="h-4 w-4 shrink-0 text-[#d5fb8a]" />
-                1 point every 45 seconds of active reading or watching
+                1 point every {HEARTBEAT_SECONDS} seconds of active reading or watching
               </li>
               <li className="flex items-center gap-2.5">
                 <Target className="h-4 w-4 shrink-0 text-[#d5fb8a]" />
-                Up to 5 points per guide
+                Up to {POINTS_PER_GUIDE} points per guide
               </li>
             </ul>
             {readingStatusError && (
@@ -1104,73 +951,8 @@ export default function AwarenessHubPage() {
         </div>
       </section>
 
-      {/* ============ Four pillars ============ */}
-      <section aria-labelledby="pillars-title" className="space-y-3">
-        <div className="px-1">
-          <h2 id="pillars-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
-            Four things every household should know
-          </h2>
-          <p className="mt-0.5 text-sm text-slate-500">
-            Barangay Sabang&apos;s solid waste rules, based on Philippine environmental law.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
-          {[
-            {
-              icon: Scale,
-              box: 'bg-emerald-100 text-emerald-700',
-              title: 'RA 9003 & local law',
-              body: (
-                <>
-                  Segregation at source is required. Under the{' '}
-                  <strong className="font-semibold text-slate-800">&ldquo;No Segregation, No Collection&rdquo;</strong>{' '}
-                  policy, open burning (<em>pagsisiga</em>) and illegal dumping are fined.
-                </>
-              ),
-            },
-            {
-              icon: Recycle,
-              box: 'bg-sky-100 text-sky-700',
-              title: 'Four waste streams',
-              body: (
-                <>
-                  Green (Nabubulok), Blue (Nareresiklo), Black (Residual) and Red (Special or hazardous). Always{' '}
-                  <strong className="font-semibold text-slate-800">&ldquo;Banlawan at Patuyuin&rdquo;</strong>.
-                </>
-              ),
-            },
-            {
-              icon: Calendar,
-              box: 'bg-amber-100 text-amber-700',
-              title: 'Schedule discipline',
-              body: (
-                <>
-                  Put bins out <strong className="font-semibold text-slate-800">only</strong> on your Purok&apos;s
-                  collection day and window. Garbage left overnight gets torn open by stray animals.
-                </>
-              ),
-            },
-            {
-              icon: Leaf,
-              box: 'bg-teal-100 text-teal-700',
-              title: 'Reduce at home',
-              body: <>Compost raw kitchen scraps in a container or backyard pit, and make eco-bricks from wrappers that can&apos;t be recycled.</>,
-            },
-          ].map(({ icon: Icon, box, title, body }) => (
-            <div key={title} className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
-              <span className={cn('flex h-10 w-10 items-center justify-center rounded-2xl', box)}>
-                <Icon className="h-5 w-5" />
-              </span>
-              <h3 className={`${D} mt-3 text-base font-bold text-[#082f23]`}>{title}</h3>
-              <p className="mt-1 text-sm leading-relaxed text-slate-600">{body}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
       {/* ============ Filter and search ============ */}
-      <div className="flex flex-col gap-2 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-2 rounded-2xl border border-white/70 bg-white/80 p-1.5 shadow-[0_10px_30px_-14px_rgba(6,78,59,0.3)] backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center gap-1 overflow-x-auto" role="tablist" aria-label="Topic categories">
           {TOPIC_TABS.map(({ key, label, icon: Icon }) => {
             const active = selectedCategory === key;
@@ -1178,13 +960,13 @@ export default function AwarenessHubPage() {
               <button
                 key={key}
                 role="tab"
-                aria-selected={selectedCategory === key}
-                onClick={() => handleTopicChange(key as TopicCategory)}
                 aria-selected={active}
-                onClick={() => setSelectedCategory(key)}
+                onClick={() => handleTopicChange(key)}
                 className={cn(
-                  'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors',
-                  active ? 'bg-[#0b5d3f] text-white' : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
+                  'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600',
+                  active
+                    ? 'bg-[#0b5d3f] text-white shadow-md shadow-emerald-900/25'
+                    : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
                 )}
               >
                 <Icon className={cn('h-4 w-4', active && 'text-[#b6f23a]')} />
@@ -1202,7 +984,7 @@ export default function AwarenessHubPage() {
             aria-label="Search guides"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 bg-[#f4f8f5] py-2.5 pl-9 pr-9 text-sm text-slate-800 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+            className="w-full rounded-xl border border-transparent bg-slate-100/80 py-2.5 pl-10 pr-9 text-sm text-slate-800 placeholder:text-slate-500 transition focus:border-emerald-600/40 focus:bg-white focus:outline-none focus:ring-4 focus:ring-emerald-600/10"
           />
           {searchQuery && (
             <button
@@ -1210,27 +992,27 @@ export default function AwarenessHubPage() {
               aria-label="Clear search"
               className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-slate-400 hover:text-slate-700"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           )}
         </div>
       </div>
 
       {/* ============ Video catalog ============ */}
-      {showVideos && (
+      {showVideos && currentFeaturedVideo && (
         <section aria-labelledby="videos-title" className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-6">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 id="videos-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
                 Watch and learn
               </h2>
-              <p className="mt-0.5 text-sm text-slate-500">
+              <p className="mt-0.5 text-sm text-slate-600">
                 Video guides checked by the SABTRACK Environmental Council.
               </p>
             </div>
             <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 sm:self-auto">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-              Verified educational media
+              Council reviewed
             </span>
           </div>
 
@@ -1243,7 +1025,7 @@ export default function AwarenessHubPage() {
                   title={currentFeaturedVideo.title}
                   src={`${currentFeaturedVideo.embedUrl}?rel=0`}
                   className="h-full w-full border-0"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allow={VIDEO_ATTRS}
                   allowFullScreen
                 />
               </div>
@@ -1255,25 +1037,28 @@ export default function AwarenessHubPage() {
                 <h3 className={`${D} mt-2 text-xl font-bold leading-snug text-[#082f23]`}>
                   {currentFeaturedVideo.title}
                 </h3>
-                <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-slate-600">
+                {currentFeaturedVideo.sourceName && (
+                  <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-600">
+                    <Globe className="h-3.5 w-3.5 text-emerald-600" />
+                    Video by {currentFeaturedVideo.sourceName}
+                  </p>
+                )}
+                <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-slate-600">
                   {currentFeaturedVideo.summary}
                 </p>
-                <div className="mt-3 flex flex-wrap gap-2.5">
+                <div className="mt-4 flex flex-wrap gap-2.5">
                   <a
                     href={currentFeaturedVideo.watchUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0b5d3f] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48]"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0b5d3f] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
                   >
                     <ExternalLink className="h-4 w-4" />
                     Watch on YouTube
                   </a>
                   <button
-                    onClick={() => {
-                      const resourceMatch = EDUCATIONAL_RESOURCES.find((r) => r.id === currentFeaturedVideo.id);
-                      if (resourceMatch) setActiveModalItem(resourceMatch);
-                    }}
-                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 text-sm font-bold text-emerald-900 transition-colors hover:bg-emerald-100"
+                    onClick={openFeaturedSummary}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 text-sm font-bold text-emerald-900 transition-colors hover:bg-emerald-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
                   >
                     <BookOpen className="h-4 w-4" />
                     Read the full summary
@@ -1287,7 +1072,7 @@ export default function AwarenessHubPage() {
               <div>
                 <h3 className="mb-2 px-1 text-sm font-bold text-slate-700">Playlist</h3>
                 <ul className="space-y-2">
-                  {VERIFIED_VIDEOS.map((vid, idx) => {
+                  {featuredVideos.map((vid, idx) => {
                     const active = activeFeaturedVideoIndex === idx;
                     return (
                       <li key={vid.id}>
@@ -1295,7 +1080,7 @@ export default function AwarenessHubPage() {
                           onClick={() => setActiveFeaturedVideoIndex(idx)}
                           aria-current={active}
                           className={cn(
-                            'flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition-colors',
+                            'flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600',
                             active
                               ? 'border-emerald-300 bg-emerald-50'
                               : 'border-slate-200 bg-white hover:border-emerald-200 hover:bg-emerald-50/50'
@@ -1310,8 +1095,8 @@ export default function AwarenessHubPage() {
                             <Play className="h-4 w-4 fill-current" />
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-bold text-slate-800">{vid.topic}</span>
-                            <span className="block text-xs text-slate-500">{vid.durationOrReadTime}</span>
+                            <span className="block text-sm font-bold leading-snug text-slate-800">{vid.topic}</span>
+                            <span className="block text-xs text-slate-600">{vid.durationOrReadTime}</span>
                           </span>
                         </button>
                       </li>
@@ -1321,7 +1106,7 @@ export default function AwarenessHubPage() {
               </div>
 
               <div className="rounded-2xl bg-[#f4f8f5] p-4">
-                <h3 className="text-sm font-bold text-[#082f23]">What you&apos;ll learn</h3>
+                <h3 className="text-sm font-bold text-[#082f23]">What you’ll learn</h3>
                 <ul className="mt-2 space-y-2 text-sm text-slate-700">
                   {currentFeaturedVideo.keyTakeaways.map((item, i) => (
                     <li key={i} className="flex items-start gap-2">
@@ -1331,31 +1116,6 @@ export default function AwarenessHubPage() {
                   ))}
                 </ul>
               </div>
-
-              <div className="pt-1 flex flex-wrap gap-2.5">
-                <a
-                  href={currentFeaturedVideo.watchUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold bg-civic-forest text-white shadow-soft-raised hover:bg-civic-forestHover transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-                  Watch on YouTube
-                </a>
-
-                <button
-                  onClick={() => {
-                    const resourceMatch = educationalResources.find(
-                      (r) => r.id === currentFeaturedVideo.id
-                    );
-                    if (resourceMatch) setActiveModalItem(resourceMatch);
-                  }}
-                  className="inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-civic-forest border border-emerald-200 hover:bg-emerald-100 transition-colors shadow-soft-raised"
-                >
-                  <BookOpen className="w-3.5 h-3.5 mr-1.5" />
-                  Read Full Synopsis
-                </button>
-              </div>
             </div>
           </div>
         </section>
@@ -1364,41 +1124,74 @@ export default function AwarenessHubPage() {
       {/* ============ Daily checklist ============ */}
       {showSegregation && (
         <section aria-labelledby="habits-title" className="space-y-3">
-          <div className="px-1">
-            <h2 id="habits-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
-              Your daily checklist
-            </h2>
-            <p className="mt-0.5 text-sm text-slate-500">
-              Six habits that keep our streets clean and pest-free, and keep your household compliant with RA 9003.
-            </p>
+          <div className="flex flex-col gap-2 px-1 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 id="habits-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
+                Your daily checklist
+              </h2>
+              <p className="mt-0.5 text-sm text-slate-600">
+                Six habits that keep our streets clean and your household compliant with RA 9003. Tap to tick them off.
+              </p>
+            </div>
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 self-start rounded-full px-3 py-1 text-xs font-semibold sm:self-auto',
+                habitsDone === CITIZEN_ACTION_CHECKLIST.length
+                  ? 'bg-[#b6f23a] text-[#082f23]'
+                  : 'bg-emerald-50 text-emerald-800'
+              )}
+            >
+              <Check className="h-3.5 w-3.5" strokeWidth={3} />
+              {habitsDone} of {CITIZEN_ACTION_CHECKLIST.length} done
+            </span>
           </div>
 
-          <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {CITIZEN_ACTION_CHECKLIST.map((habit) => {
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {CITIZEN_ACTION_CHECKLIST.map((habit, idx) => {
               const Icon = habit.icon;
-              const step = parseStep(habit.badge);
+              const done = checkedHabits.has(habit.id);
               return (
-                <li
-                  key={habit.id}
-                  className="flex gap-4 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm"
-                >
-                  <span
-                    className={`${D} flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b5d3f] text-base font-extrabold text-[#b6f23a]`}
+                <li key={habit.id}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={done}
+                    onClick={() => toggleHabit(habit.id)}
+                    className={cn(
+                      'flex h-full w-full gap-4 rounded-3xl border p-5 text-left shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600',
+                      done
+                        ? 'border-emerald-300 bg-emerald-50/70'
+                        : 'border-slate-200/80 bg-white hover:border-emerald-200'
+                    )}
                   >
-                    {step.n}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                      <Icon className="h-3.5 w-3.5" />
-                      {step.label}
-                    </p>
-                    <h3 className={`${D} mt-1 text-base font-bold leading-snug text-[#082f23]`}>{habit.title}</h3>
-                    <p className="mt-1 text-sm leading-relaxed text-slate-600">{habit.desc}</p>
-                  </div>
+                    <span
+                      className={cn(
+                        `${D} flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-base font-extrabold transition-colors`,
+                        done ? 'bg-[#b6f23a] text-[#082f23]' : 'bg-[#0b5d3f] text-[#b6f23a]'
+                      )}
+                    >
+                      {done ? <Check className="h-5 w-5" strokeWidth={3} /> : idx + 1}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                        <Icon className="h-3.5 w-3.5" />
+                        {habit.label}
+                      </span>
+                      <span
+                        className={cn(
+                          `${D} mt-1 block text-base font-bold leading-snug`,
+                          done ? 'text-slate-500 line-through decoration-emerald-400' : 'text-[#082f23]'
+                        )}
+                      >
+                        {habit.title}
+                      </span>
+                      <span className="mt-1 block text-sm leading-relaxed text-slate-600">{habit.desc}</span>
+                    </span>
+                  </button>
                 </li>
               );
             })}
-          </ol>
+          </ul>
         </section>
       )}
 
@@ -1410,7 +1203,7 @@ export default function AwarenessHubPage() {
               <h2 id="bins-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
                 What goes in which bin
               </h2>
-              <p className="mt-0.5 text-sm text-slate-500">
+              <p className="mt-0.5 text-sm text-slate-600">
                 Pick a bin to see what belongs in it, what to keep out, and when it gets collected.
               </p>
             </div>
@@ -1433,7 +1226,7 @@ export default function AwarenessHubPage() {
                   aria-selected={active}
                   onClick={() => setSelectedBinId(bin.id)}
                   className={cn(
-                    'relative overflow-hidden rounded-2xl border bg-white p-4 text-left transition-all',
+                    'relative overflow-hidden rounded-2xl border bg-white p-4 text-left transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600',
                     active ? `ring-2 ${s.ring} border-transparent shadow-md` : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'
                   )}
                 >
@@ -1442,7 +1235,7 @@ export default function AwarenessHubPage() {
                     <Icon className="h-5 w-5" />
                   </span>
                   <span className={`${D} mt-2.5 block text-base font-bold leading-tight text-[#082f23]`}>{parts.main}</span>
-                  <span className="mt-0.5 block text-xs text-slate-500">
+                  <span className="mt-0.5 block text-xs text-slate-600">
                     {parts.local}
                     {parts.local && parts.color ? ' · ' : ''}
                     {parts.color && `${parts.color} bin`}
@@ -1459,13 +1252,20 @@ export default function AwarenessHubPage() {
                   <SelectedBinIcon className="h-5 w-5" />
                 </span>
                 <div>
-                  <h3 className={cn(D, 'text-lg font-bold leading-snug', binStyle.text)}>{selectedBin.title}</h3>
-                  <p className="text-sm text-slate-600">{selectedBin.subtitle}</p>
+                  <h3 className={cn(D, 'text-lg font-bold leading-snug', binStyle.text)}>
+                    {selectedBinParts.color} bin: {selectedBin.subtitle.toLowerCase()}
+                  </h3>
+                  <p className="text-sm text-slate-600">
+                    {selectedBinParts.main} ({selectedBinParts.local})
+                  </p>
                 </div>
               </div>
               <p className="inline-flex items-start gap-2 self-start rounded-xl bg-white/80 px-3 py-2 text-sm font-semibold text-slate-800 ring-1 ring-black/5">
                 <Calendar className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
-                {selectedBin.pickupDays}
+                <span>
+                  <span className="block text-xs font-medium text-slate-500">Collection</span>
+                  {selectedBin.pickupDays}
+                </span>
               </p>
             </div>
 
@@ -1519,11 +1319,11 @@ export default function AwarenessHubPage() {
             <h2 id="guides-title" className={`${D} text-xl font-extrabold tracking-tight text-[#082f23]`}>
               Guides and tutorials
             </h2>
-            <p className="mt-0.5 text-sm text-slate-500">
+            <p className="mt-0.5 text-sm text-slate-600">
               Open a guide to read it here and earn SAB-Points while you learn.
             </p>
           </div>
-          <span className="text-sm font-semibold text-slate-500">
+          <span className="text-sm font-semibold text-slate-600">
             {filteredResources.length} {filteredResources.length === 1 ? 'guide' : 'guides'}
           </span>
         </div>
@@ -1534,101 +1334,161 @@ export default function AwarenessHubPage() {
               <Info className="h-6 w-6" />
             </div>
             <h3 className={`${D} text-base font-bold text-[#082f23]`}>No guides found</h3>
-            <p className="mx-auto mt-1 max-w-sm text-sm text-slate-500">
-              Try a different word, or choose &quot;All topics&quot; to see every guide.
+            <p className="mx-auto mt-1 max-w-sm text-sm text-slate-600">
+              Try a different word, or choose “All topics” to see every guide.
             </p>
+            {(searchQuery || selectedCategory !== 'ALL') && (
+              <button
+                onClick={() => {
+                  setSearchQuery('');
+                  handleTopicChange('ALL');
+                }}
+                className="mt-4 h-10 rounded-xl border border-emerald-200 bg-emerald-50 px-5 text-sm font-bold text-emerald-900 hover:bg-emerald-100"
+              >
+                Show all guides
+              </button>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredResources.map((item) => {
-              const cat = CATEGORY_STYLE[item.category] ?? CATEGORY_STYLE.SEGREGATION;
-              const TypeIcon = item.type === 'video' ? Video : BookOpen;
-              const pts = Math.min(5, resourcePointsMap[item.id] ?? 0);
-              const isRead = item.type === 'article' && readingStatus?.completed_article_ids.includes(item.id);
-              const extHref = item.type === 'video' ? item.externalWatchUrl || item.videoUrl : item.articleUrl;
-              return (
-                <article
-                  key={item.id}
-                  className="group relative flex flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm transition-shadow hover:shadow-md"
-                >
-                  <span className={cn('h-1.5 w-full', cat.bar)} />
-                  <div className="flex flex-1 flex-col p-5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={cn('inline-flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold', cat.chip)}>
-                        <TypeIcon className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{item.badge}</span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1 text-xs text-slate-500">
-                        <Clock className="h-3.5 w-3.5 text-slate-400" />
-                        {item.durationOrReadTime}
-                      </span>
-                    </div>
+          <>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {visibleResources.map((item) => {
+                const cat = CATEGORY_STYLE[item.category] ?? CATEGORY_STYLE.SEGREGATION;
+                const TypeIcon = item.type === 'video' ? Video : BookOpen;
+                const pts = Math.min(POINTS_PER_GUIDE, resourcePointsMap[item.id] ?? 0);
+                const isRead = item.type === 'article' && readingStatus?.completed_article_ids.includes(item.id);
+                const extHref = item.type === 'video' ? item.externalWatchUrl || item.videoUrl : item.articleUrl;
+                const ytId = item.type === 'video' ? getYouTubeId(item.videoUrl) : null;
+                const showProgress = pts > 0 || isRead;
+                return (
+                  <article
+                    key={item.id}
+                    className="group relative flex flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm transition-shadow hover:shadow-md"
+                  >
+                    <span className={cn('h-1.5 w-full shrink-0', cat.bar)} />
 
-                    <h3 className={`${D} mt-3 text-lg font-bold leading-snug text-[#082f23]`}>{item.title}</h3>
-                    <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-slate-600">{item.summary}</p>
-
-                    {item.sourceName && (
-                      <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500">
-                        <Globe className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                        <span className="truncate">{item.sourceName}</span>
-                      </p>
-                    )}
-
-                    <div className="mt-auto pt-4">
-                      <div className="mb-3 flex items-center gap-2.5">
-                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
-                          <div
-                            className="h-full rounded-full bg-[#b6f23a] transition-all"
-                            style={{ width: `${(pts / 5) * 100}%` }}
-                          />
-                        </div>
-                        <span className="text-xs font-semibold tabular-nums text-slate-500">
-                          {pts >= 5 ? 'Mastered' : `${pts} / 5 pts`}
+                    {ytId && (
+                      <button
+                        onClick={() => openResource(item)}
+                        aria-label={`Play ${item.title}`}
+                        className="relative aspect-video w-full overflow-hidden bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`}
+                          alt=""
+                          loading="lazy"
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/20">
+                          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/95 text-[#0b5d3f] shadow-lg">
+                            <Play className="h-5 w-5 fill-current" />
+                          </span>
                         </span>
-                        {isRead && (
-                          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
-                            <Check className="h-3.5 w-3.5" strokeWidth={3} />
-                            Read
+                        {item.videoDuration && (
+                          <span className="absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-white">
+                            {item.videoDuration}
                           </span>
                         )}
+                      </button>
+                    )}
+
+                    <div className="flex flex-1 flex-col p-5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={cn('inline-flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold', cat.chip)}>
+                          <TypeIcon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{item.badge}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1 text-xs text-slate-600">
+                          <Clock className="h-3.5 w-3.5 text-slate-400" />
+                          {item.durationOrReadTime}
+                        </span>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                        <button
-                          onClick={() => openResource(item)}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0b5d3f] px-3.5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48]"
-                        >
-                          {item.type === 'video' ? (
-                            <Play className="h-3.5 w-3.5 fill-current" />
-                          ) : (
-                            <BookOpen className="h-3.5 w-3.5" />
-                          )}
-                          {item.type === 'video' ? 'Watch here' : 'Read here'}
-                        </button>
-                        {extHref && (
-                          <a
-                            href={extHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={`${item.type === 'video' ? 'Watch video' : 'Read guide'} on the original site: ${item.title}`}
-                            className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-800 hover:underline"
-                          >
-                            {item.type === 'video' ? 'YouTube' : 'Original source'}
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
+                      <h3 className={`${D} mt-3 text-lg font-bold leading-snug text-[#082f23]`}>{item.title}</h3>
+                      <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-slate-600">{item.summary}</p>
+
+                      {item.sourceName && (
+                        <p className="mt-3 flex items-center gap-1.5 text-[13px] text-slate-600">
+                          <Globe className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          <span className="truncate">{item.sourceName}</span>
+                        </p>
+                      )}
+
+                      <div className="mt-auto pt-4">
+                        {showProgress && (
+                          <div className="mb-3 flex items-center gap-2.5">
+                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full bg-[#b6f23a] transition-all"
+                                style={{ width: `${(pts / POINTS_PER_GUIDE) * 100}%` }}
+                              />
+                            </div>
+                            {pts > 0 && (
+                              <span className="text-xs font-semibold tabular-nums text-slate-600">
+                                {pts >= POINTS_PER_GUIDE ? 'Mastered' : `${pts} / ${POINTS_PER_GUIDE} pts`}
+                              </span>
+                            )}
+                            {isRead && (
+                              <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                                <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                                Read
+                              </span>
+                            )}
+                          </div>
                         )}
+
+                        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                          <button
+                            onClick={() => openResource(item)}
+                            aria-label={`${item.type === 'video' ? 'Watch' : 'Read'} here: ${item.title}`}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0b5d3f] px-3.5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
+                          >
+                            {item.type === 'video' ? (
+                              <Play className="h-3.5 w-3.5 fill-current" />
+                            ) : (
+                              <BookOpen className="h-3.5 w-3.5" />
+                            )}
+                            {item.type === 'video' ? 'Watch here' : 'Read here'}
+                          </button>
+                          {extHref && (
+                            <a
+                              href={extHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`${item.type === 'video' ? 'Watch on YouTube' : 'Read the original source'}: ${item.title}`}
+                              className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-800 hover:underline"
+                            >
+                              {item.type === 'video' ? 'YouTube' : 'Original source'}
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {isCollapsible && (
+              <div className="pt-2 text-center">
+                <button
+                  onClick={() => setShowAllGuides((v) => !v)}
+                  aria-expanded={showAllGuides}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-5 text-sm font-bold text-emerald-900 transition-colors hover:bg-emerald-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                >
+                  {showAllGuides ? 'Show fewer guides' : `Show all ${filteredResources.length} guides`}
+                  <ChevronDown className={cn('h-4 w-4 transition-transform', showAllGuides && 'rotate-180')} />
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
 
       {/* ============ FAQ and targets ============ */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
         <section aria-labelledby="faq-title" className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6 lg:col-span-8">
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -1636,7 +1496,7 @@ export default function AwarenessHubPage() {
                 <HelpCircle className="h-5 w-5 text-emerald-600" />
                 Common questions
               </h2>
-              <p className="mt-0.5 text-sm text-slate-500">
+              <p className="mt-0.5 text-sm text-slate-600">
                 Collection rules and citizen guidelines in Barangay Sabang, Lipa City.
               </p>
             </div>
@@ -1654,16 +1514,13 @@ export default function AwarenessHubPage() {
                     type="button"
                     onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
                     aria-expanded={isOpen}
-                    className="flex w-full items-center justify-between gap-4 py-4 text-left"
+                    className="flex w-full items-center justify-between gap-4 py-4 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                   >
                     <span className={cn('text-[15px] font-bold leading-snug', isOpen ? 'text-emerald-800' : 'text-slate-900')}>
                       {faq.q}
                     </span>
                     <ChevronDown
-                      className={cn(
-                        'h-5 w-5 shrink-0 text-slate-400 transition-transform',
-                        isOpen && 'rotate-180 text-emerald-700'
-                      )}
+                      className={cn('h-5 w-5 shrink-0 text-slate-400 transition-transform', isOpen && 'rotate-180 text-emerald-700')}
                     />
                   </button>
                   {isOpen && (
@@ -1677,28 +1534,23 @@ export default function AwarenessHubPage() {
 
         <section
           aria-labelledby="targets-title"
-          className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0b5d3f] to-[#082f23] p-5 text-white sm:p-6 lg:col-span-4"
+          className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0b5d3f] to-[#082f23] p-5 text-white sm:p-6 lg:sticky lg:top-6 lg:col-span-4"
         >
           <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-[#b6f23a]/10 blur-3xl" />
           <div className="relative">
             <h2 id="targets-title" className={`${D} text-xl font-extrabold leading-tight tracking-tight`}>
-              Sabang&apos;s waste targets
+              Sabang’s waste targets
             </h2>
-            <p className="mt-1 text-sm leading-relaxed text-emerald-50/75">
+            <p className="mt-1 text-sm leading-relaxed text-emerald-50/80">
               From our 10-Year Solid Waste Management Plan, under Section 16 of RA 9003.
             </p>
 
             <dl className="mt-4 divide-y divide-white/10">
-              {[
-                { v: '≥ 45%', t: 'Landfill diversion target', d: 'Diverted through MRF recovery and home composting' },
-                { v: '4 streams', t: 'Mandatory sorting', d: 'Biodegradable, recyclable, residual and hazardous' },
-                { v: 'Zero', t: 'Open burning tolerance', d: 'Residential pagsisiga is banned (RA 8749)' },
-                { v: 'SAB-Points', t: 'Civic rewards', d: 'Earn points for clean community sorting' },
-              ].map((s) => (
+              {WASTE_TARGETS.map((s) => (
                 <div key={s.t} className="py-3 first:pt-0 last:pb-0">
                   <dt className={`${D} text-2xl font-extrabold leading-none text-[#b6f23a]`}>{s.v}</dt>
                   <dd className="mt-1 text-sm font-semibold">{s.t}</dd>
-                  <dd className="text-sm text-emerald-50/70">{s.d}</dd>
+                  <dd className="text-sm text-emerald-50/75">{s.d}</dd>
                 </div>
               ))}
             </dl>
@@ -1712,13 +1564,15 @@ export default function AwarenessHubPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeResource();
+          }}
           className="fixed inset-0 z-50 flex items-end justify-center bg-[#082f23]/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
         >
-          {/* Floating toast when points are earned */}
           {heartbeatToast && (
             <div
               role="status"
-              className="fixed left-1/2 top-6 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-2xl bg-[#082f23] px-5 py-3 text-white shadow-2xl ring-2 ring-[#b6f23a]"
+              className="fixed left-1/2 top-6 z-[70] flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 items-center gap-3 rounded-2xl bg-[#082f23] px-5 py-3 text-white shadow-2xl ring-2 ring-[#b6f23a]"
             >
               <Sparkles className="h-5 w-5 shrink-0 text-[#b6f23a]" />
               <div>
@@ -1731,12 +1585,12 @@ export default function AwarenessHubPage() {
           )}
 
           <div className="relative flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
-            {/* Auto-earning bar, visible the whole time you read */}
+            {/* Points bar, visible the whole time you read */}
             <div className="flex shrink-0 items-center justify-between gap-3 bg-[#0b5d3f] px-5 py-2.5 text-white sm:px-7">
               <div className="flex items-center gap-2.5">
                 <span className="relative flex h-2.5 w-2.5">
                   {!isPaused && !modalMastered && (
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#b6f23a] opacity-75" />
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#b6f23a] opacity-75 motion-reduce:animate-none" />
                   )}
                   <span className={cn('relative inline-flex h-2.5 w-2.5 rounded-full', isPaused ? 'bg-amber-300' : 'bg-[#b6f23a]')} />
                 </span>
@@ -1747,9 +1601,9 @@ export default function AwarenessHubPage() {
 
               <div className="flex items-center gap-3">
                 <div className="text-right">
-                  <span className="block text-sm font-bold tabular-nums">{modalPts} / 5 pts</span>
-                  <span className="block text-xs text-emerald-100/80">
-                    {modalMastered ? 'All points earned' : isPaused ? 'Come back to this tab' : `+1 point in ${secondsLeft}s`}
+                  <span className="block text-sm font-bold tabular-nums">{modalPts} / {POINTS_PER_GUIDE} pts</span>
+                  <span className="block text-xs text-emerald-100/85">
+                    {modalMastered ? 'All points earned' : isPaused ? 'Return to this tab to continue' : `Next point in ${secondsLeft}s`}
                   </span>
                 </div>
                 <div className="relative flex h-11 w-11 shrink-0 items-center justify-center">
@@ -1763,7 +1617,7 @@ export default function AwarenessHubPage() {
                       strokeWidth="3.5"
                       fill="none"
                       strokeDasharray={2 * Math.PI * 18}
-                      strokeDashoffset={modalMastered ? 0 : 2 * Math.PI * 18 * (secondsLeft / 45)}
+                      strokeDashoffset={modalMastered ? 0 : 2 * Math.PI * 18 * (secondsLeft / HEARTBEAT_SECONDS)}
                       strokeLinecap="round"
                       className="transition-all duration-1000 ease-linear"
                     />
@@ -1779,12 +1633,8 @@ export default function AwarenessHubPage() {
               </div>
             </div>
 
-            {/* Scrolling article */}
-            <div
-              ref={articleContentRef}
-              onScroll={handleArticleScroll}
-              className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-8"
-            >
+            {/* Scrolling content */}
+            <div className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-8">
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <span
@@ -1798,12 +1648,12 @@ export default function AwarenessHubPage() {
                   <h2 id="modal-title" className={`${D} mt-2 text-2xl font-extrabold leading-tight tracking-tight text-[#082f23]`}>
                     {activeModalItem.title}
                   </h2>
-                  <p className="mt-1.5 text-[15px] leading-relaxed text-slate-500">{activeModalItem.subtitle}</p>
+                  <p className="mt-1.5 text-[15px] leading-relaxed text-slate-600">{activeModalItem.subtitle}</p>
                 </div>
                 <button
                   onClick={closeResource}
                   aria-label="Close guide"
-                  className="shrink-0 rounded-full p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                  className="shrink-0 rounded-full p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -1816,40 +1666,35 @@ export default function AwarenessHubPage() {
                       title={activeModalItem.title}
                       src={`${activeModalItem.videoUrl}?rel=0`}
                       className="h-full w-full border-0"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allow={VIDEO_ATTRS}
                       allowFullScreen
                     />
                   </div>
-                  {(activeModalItem.externalWatchUrl || activeModalItem.videoUrl) && (
-                    <a
-                      href={activeModalItem.externalWatchUrl || activeModalItem.videoUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:underline"
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                      Watch on YouTube
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  )}
+                  <a
+                    href={activeModalItem.externalWatchUrl || activeModalItem.videoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Watch video on YouTube"
+                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:underline"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    Watch on YouTube
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
                 </div>
               )}
 
-              {/* Article text */}
-              <div role="region" aria-label="Article content" className="max-w-2xl space-y-4">
+              <div role="region" aria-label="Guide content" className="max-w-2xl space-y-4">
                 {activeModalItem.content.map((p, idx) => (
                   <p
                     key={idx}
-                    className={cn(
-                      idx === 0 ? 'text-lg font-medium leading-8 text-slate-800' : 'text-base leading-7 text-slate-700'
-                    )}
+                    className={cn(idx === 0 ? 'text-lg font-medium leading-8 text-slate-800' : 'text-base leading-7 text-slate-700')}
                   >
                     {p}
                   </p>
                 ))}
               </div>
 
-              {/* Key takeaways */}
               <div className="rounded-2xl bg-[#f4f8f5] p-5">
                 <h4 className={`${D} flex items-center gap-2 text-base font-bold text-[#082f23]`}>
                   <Sparkles className="h-4 w-4 text-emerald-600" />
@@ -1865,11 +1710,10 @@ export default function AwarenessHubPage() {
                 </ul>
               </div>
 
-              {/* Source banner for articles */}
               {activeModalItem.type === 'article' && activeModalItem.articleUrl && (
                 <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-500">Verified source</p>
+                    <p className="text-xs font-semibold text-slate-600">Source</p>
                     <p className="text-sm font-bold text-slate-800">
                       {activeModalItem.sourceName || 'Official external reference'}
                     </p>
@@ -1878,6 +1722,7 @@ export default function AwarenessHubPage() {
                     href={activeModalItem.articleUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    aria-label="Read the full official source"
                     className="inline-flex h-10 shrink-0 items-center gap-1.5 self-start rounded-xl bg-[#0b5d3f] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] sm:self-auto"
                   >
                     <ExternalLink className="h-4 w-4" />
@@ -1890,7 +1735,7 @@ export default function AwarenessHubPage() {
             <div className="flex shrink-0 justify-end border-t border-slate-100 bg-white px-5 py-3 sm:px-8">
               <button
                 onClick={closeResource}
-                className="h-10 rounded-xl bg-[#0b5d3f] px-5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48]"
+                className="h-10 rounded-xl bg-[#0b5d3f] px-5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
               >
                 Close guide
               </button>
@@ -1906,14 +1751,10 @@ export default function AwarenessHubPage() {
   return (
     <Suspense
       fallback={
-        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
-          <BookOpen className="w-7 h-7 animate-pulse mx-auto mb-3 text-civic-forest" />
-          Loading Awareness Hub...
-        </div>
+        <PortalNavigationSkeleton mode="content" label="Loading Awareness Hub..." />
       }
     >
       <AwarenessHubContent />
     </Suspense>
   );
-}
 }

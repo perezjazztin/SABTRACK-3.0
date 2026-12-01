@@ -51,7 +51,7 @@ describe('DashboardFooter Component', () => {
     // Verify contact details
     expect(within(dialog).getByText(/\(043\) 784-2190/i)).toBeInTheDocument();
     expect(within(dialog).getByText('swmo@sabtrack.lipa.gov.ph')).toBeInTheDocument();
-    expect(within(dialog).getByText(/Monday – Friday: 8:00 AM – 5:00 PM/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Monday – Friday, 8:00 AM – 5:00 PM/i)).toBeInTheDocument();
     expect(within(dialog).getByText(/Barangay Sabang Council, Lipa City, Batangas 4217/i)).toBeInTheDocument();
 
     // Click Close button
@@ -76,11 +76,11 @@ describe('DashboardFooter Component', () => {
     const dialog = screen.getByRole('dialog');
     expect(dialog).toBeInTheDocument();
     expect(within(dialog).getByRole('heading', { name: /Data Privacy Policy/i })).toBeInTheDocument();
-    expect(within(dialog).getByText(/Republic Act No\. 10173 • Data Privacy Act of 2012/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Republic Act No\. 10173 · Data Privacy Act of 2012/i)).toBeInTheDocument();
 
     // Verify statutory protections
-    expect(within(dialog).getByText(/EXIF & GPS Telemetry Sanitization/i)).toBeInTheDocument();
-    expect(within(dialog).getByText(/Role-Based Confidentiality & Integrity/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/EXIF and GPS telemetry sanitization/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Role-based confidentiality and integrity/i)).toBeInTheDocument();
     expect(within(dialog).getByText(/Barangay Data Protection Officer:/i)).toBeInTheDocument();
 
     // Click Understood button

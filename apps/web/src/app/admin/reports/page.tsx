@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
@@ -14,14 +14,30 @@ import {
   ChevronDown,
   ChevronUp,
   User,
-  SlidersHorizontal,
-  X,
-  Camera,
+  Search,
   ZoomIn,
+  X,
 } from 'lucide-react';
 import { getAllReports, updateReportStatus, resolveImageUrl } from '@/lib/api-client';
+import { ProtectedRoute } from '@/components/ProtectedRoute';
+import { PortalNavigationSkeleton, SkeletonCardList } from '@/components/ui/SystemStates';
+import { useOptionalNotifications } from '@/lib/notification-context';
+import { MarkAllReadButton, UnreadDotPill } from '@/components/dashboard/UnreadControls';
 import { WasteReport, ReportCategory, ReportStatus } from '@/types/reports';
 import { PhotoZoomModal } from '@/components/PhotoZoomModal';
+import {
+  ADMIN_BTN_GHOST_LIGHT,
+  ADMIN_BTN_PRIMARY,
+  ADMIN_BTN_SECONDARY,
+  ADMIN_DISPLAY,
+  ADMIN_INPUT,
+  ADMIN_SELECT,
+  ADMIN_SURFACE,
+  AdminFeedbackBanner,
+  AdminKpiCard,
+  AdminModal,
+  AdminPageHeader,
+} from '@/components/admin/AdminUI';
 
 const CATEGORY_LABELS: Record<ReportCategory, string> = {
   UNCOLLECTED_GARBAGE: 'Uncollected Garbage',
@@ -38,50 +54,51 @@ const STATUS_CONFIG: Record<
 > = {
   SUBMITTED: {
     label: 'Submitted',
-    badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
     icon: Clock,
   },
   UNDER_REVIEW: {
     label: 'Under Review',
-    badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
     icon: AlertCircle,
   },
   IN_PROGRESS: {
     label: 'In Progress',
-    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+    badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
     icon: RefreshCw,
   },
   RESOLVED: {
     label: 'Resolved',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-300',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     icon: CheckCircle2,
   },
   REJECTED: {
     label: 'Rejected',
-    badgeClass: 'bg-red-50 text-red-700 border-red-200',
+    badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
     icon: ShieldAlert,
   },
 };
 
-// Admin and staff dashboard page for reviewing, filtering, and updating status of community reports.
-function AdminReportsContent() {
-  let router: any;
-  let searchParams: any;
-  try {
-    router = useRouter();
-    searchParams = useSearchParams();
-  } catch {
-    // Graceful fallback for test runs
-  }
+const STATUS_ORDER: Record<ReportStatus, number> = {
+  SUBMITTED: 0,
+  UNDER_REVIEW: 1,
+  IN_PROGRESS: 2,
+  RESOLVED: 3,
+  REJECTED: 4,
+};
 
-  // State storing the list of reports fetched from backend.
+function AdminReportsContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
   const [reports, setReports] = useState<WasteReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<'urgent' | 'newest' | 'oldest'>('urgent');
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
-  // Synchronize status filter with URL search param
   const queryStatus = searchParams?.get('status');
   useEffect(() => {
     if (queryStatus) {
@@ -91,13 +108,10 @@ function AdminReportsContent() {
 
   const handleStatusFilterChange = (status: string) => {
     setSelectedStatus(status);
-    if (router && typeof router.replace === 'function') {
-      const url = status === 'ALL' ? '/admin/reports' : `/admin/reports?status=${status}`;
-      router.replace(url, { scroll: false });
-    }
+    const url = status === 'ALL' ? '/admin/reports' : `/admin/reports?status=${status}`;
+    router.replace(url, { scroll: false });
   };
 
-  // Status Update Modal State
   const [editingReport, setEditingReport] = useState<WasteReport | null>(null);
   const [newStatus, setNewStatus] = useState<ReportStatus>('UNDER_REVIEW');
   const [remarks, setRemarks] = useState('');
@@ -110,27 +124,29 @@ function AdminReportsContent() {
     reportId: number | string;
   } | null>(null);
 
-  const fetchReports = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const data = await getAllReports({
-        status: selectedStatus === 'ALL' ? undefined : selectedStatus,
-        category: selectedCategory === 'ALL' ? undefined : selectedCategory,
-      });
-      setReports(data.items);
-    } catch (err: unknown) {
-      const errMessage = err instanceof Error ? err.message : 'Failed to fetch reports';
-      if (!silent) setMessage({ type: 'error', text: errMessage });
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, [selectedStatus, selectedCategory]);
+  const fetchReports = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const data = await getAllReports({
+          status: selectedStatus === 'ALL' ? undefined : selectedStatus,
+          category: selectedCategory === 'ALL' ? undefined : selectedCategory,
+        });
+        setReports(data.items);
+      } catch (err: unknown) {
+        const errMessage = err instanceof Error ? err.message : 'Failed to fetch reports';
+        if (!silent) setMessage({ type: 'error', text: errMessage });
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [selectedStatus, selectedCategory]
+  );
 
   useEffect(() => {
     fetchReports();
   }, [fetchReports]);
 
-  // Automatic real-time background synchronization (< 3s SLA)
   useRealtimeSync(() => fetchReports(true), { entity: 'reports' });
 
   const openUpdateModal = (report: WasteReport) => {
@@ -154,13 +170,10 @@ function AdminReportsContent() {
         admin_notes: adminNotes.trim() || undefined,
       });
 
-      // Update in state
-      setReports((prev) =>
-        prev.map((r) => (r.id === updated.id ? updated : r))
-      );
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       setMessage({
         type: 'success',
-        text: `Report #${updated.id} status updated to ${updated.status}. Immutable history entry recorded.`,
+        text: `Report #${updated.id} updated to ${updated.status}. Audit history recorded.`,
       });
       setEditingReport(null);
     } catch (err: unknown) {
@@ -171,278 +184,352 @@ function AdminReportsContent() {
     }
   };
 
-  // KPI calculations
+  const { isEntityUnread, markEntityRead } = useOptionalNotifications();
+
   const totalCount = reports.length;
   const submittedCount = reports.filter((r) => r.status === 'SUBMITTED').length;
   const reviewCount = reports.filter((r) => r.status === 'UNDER_REVIEW').length;
   const inProgressCount = reports.filter((r) => r.status === 'IN_PROGRESS').length;
   const resolvedCount = reports.filter((r) => r.status === 'RESOLVED').length;
 
-  return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="neu-card rounded-3xl border border-slate-200/70 p-7 sm:p-8 shadow-neu-raised flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-        <div className="space-y-2">
-          <div className="flex items-center space-x-2">
-            <span className="text-[11px] font-bold text-civic-forest uppercase tracking-wider bg-emerald-100/70 px-2.5 py-0.5 rounded-full border border-emerald-200/50">
-              Barangay Operations Command
-            </span>
-            <span className="text-xs text-slate-400">&bull;</span>
-            <span className="text-xs text-slate-500 font-medium">Incident Review &amp; Dispatch</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-civic-slate tracking-tight">
-            Barangay Waste Incident Queue
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-2xl leading-relaxed">
-            Review submitted citizen waste complaints, dispatch field personnel, and manage resolution records with immutable audit tracking.
-          </p>
-        </div>
-        <button
-          onClick={() => fetchReports()}
-          className="neu-button inline-flex items-center px-4 py-2.5 text-slate-700 rounded-xl text-xs font-bold shadow-neu-raised transition-all flex-shrink-0"
-        >
-          <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Refresh Queue
-        </button>
-      </div>
+  const visibleReports = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = !q
+      ? reports
+      : reports.filter(
+          (r) =>
+            (r.title || '').toLowerCase().includes(q) ||
+            (r.location_text || '').toLowerCase().includes(q) ||
+            (r.resident_name || '').toLowerCase().includes(q) ||
+            (r.description || '').toLowerCase().includes(q) ||
+            `#${r.id}`.includes(q)
+        );
 
-      {/* Notifications */}
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'urgent') {
+        const diff = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
+        if (diff !== 0) return diff;
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      }
+      if (sortBy === 'oldest') {
+        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      }
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+  }, [reports, searchQuery, sortBy]);
+
+  return (
+    <ProtectedRoute
+      requiredRole={['BARANGAY_STAFF', 'BARANGAY_ADMIN']}
+      requiredPermission="reports:review"
+      moduleName="Incident Reports & Verification Queue"
+    >
+      <div className="space-y-6">
+      <AdminPageHeader
+        badge="Operations Triage"
+        subtitleTag="Incident Review & Dispatch"
+        icon={FileText}
+        title="Barangay Waste Incident Queue"
+        description="Review citizen waste complaints, inspect evidence photos, update resolution stages, and maintain an immutable audit trail."
+        summaryPills={
+          <>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15">
+              <span className="h-2 w-2 rounded-full bg-rose-400" />
+              {submittedCount} submitted
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15">
+              <span className="h-2 w-2 rounded-full bg-[#b6f23a]" />
+              {resolvedCount} resolved
+            </span>
+          </>
+        }
+        actions={
+          <>
+            <MarkAllReadButton
+              module="reports"
+              className="border-white/25 bg-white/15 text-white hover:bg-[#b6f23a] hover:text-emerald-950"
+            />
+            <button
+              type="button"
+              onClick={() => fetchReports()}
+              disabled={loading}
+              className={ADMIN_BTN_GHOST_LIGHT}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh Queue
+            </button>
+          </>
+        }
+      />
+
       {message && (
-        <div
-          className={`p-4.5 rounded-2xl text-sm border flex items-center justify-between shadow-neu-xs ${
-            message.type === 'success'
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-red-50 text-red-800 border-red-200'
-          }`}
-        >
-          <span className="font-medium">{message.text}</span>
-          <button
-            onClick={() => setMessage(null)}
-            className="text-xs font-bold underline ml-4 hover:opacity-80"
-          >
-            Dismiss
-          </button>
-        </div>
+        <AdminFeedbackBanner
+          type={message.type}
+          text={message.text}
+          onDismiss={() => setMessage(null)}
+        />
       )}
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 sm:gap-5">
-        <div className="neu-card p-5 rounded-2xl border border-slate-200/70 shadow-neu-raised">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Reports</span>
-          <p className="text-2xl sm:text-3xl font-black text-civic-slate mt-1">{totalCount}</p>
-        </div>
-        <div className="neu-card p-5 rounded-2xl border border-slate-200/70 shadow-neu-raised">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600">New Submitted</span>
-          <p className="text-2xl sm:text-3xl font-black text-rose-700 mt-1">{submittedCount}</p>
-        </div>
-        <div className="neu-card p-5 rounded-2xl border border-slate-200/70 shadow-neu-raised">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600">Under Review</span>
-          <p className="text-2xl sm:text-3xl font-black text-blue-700 mt-1">{reviewCount}</p>
-        </div>
-        <div className="neu-card p-5 rounded-2xl border border-slate-200/70 shadow-neu-raised">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-600">In Progress</span>
-          <p className="text-2xl sm:text-3xl font-black text-amber-700 mt-1">{inProgressCount}</p>
-        </div>
-        <div className="neu-card p-5 rounded-2xl border border-slate-200/70 shadow-neu-raised">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">Resolved</span>
-          <p className="text-2xl sm:text-3xl font-black text-emerald-700 mt-1">{resolvedCount}</p>
+      {/* 5 Concise KPI Cards */}
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+        <AdminKpiCard label="In Scope" value={totalCount} icon={FileText} tone="slate" />
+        <AdminKpiCard label="New Submitted" value={submittedCount} icon={Clock} tone="rose" />
+        <AdminKpiCard label="Under Review" value={reviewCount} icon={AlertCircle} tone="amber" />
+        <AdminKpiCard label="In Progress" value={inProgressCount} icon={RefreshCw} tone="sky" />
+        <AdminKpiCard label="Resolved" value={resolvedCount} icon={CheckCircle2} tone="emerald" />
+      </div>
+
+      {/* Unified Search, Filter & Sort Toolbar */}
+      <div className={`${ADMIN_SURFACE} p-4 space-y-3`}>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative flex-1 max-w-md">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search report title, location, resident, or #ID..."
+              aria-label="Search waste reports"
+              className={`${ADMIN_INPUT} pl-10 pr-8`}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select
+              aria-label="Filter by report status"
+              value={selectedStatus}
+              onChange={(e) => handleStatusFilterChange(e.target.value)}
+              className={ADMIN_SELECT}
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="SUBMITTED">Submitted Only</option>
+              <option value="UNDER_REVIEW">Under Review</option>
+              <option value="IN_PROGRESS">In Progress</option>
+              <option value="RESOLVED">Resolved</option>
+              <option value="REJECTED">Rejected</option>
+            </select>
+
+            <select
+              aria-label="Filter by waste category"
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className={ADMIN_SELECT}
+            >
+              <option value="ALL">All Categories</option>
+              <option value="UNCOLLECTED_GARBAGE">Uncollected Garbage</option>
+              <option value="ILLEGAL_DUMPING">Illegal Dumping</option>
+              <option value="IMPROPER_SEGREGATION">Improper Segregation</option>
+              <option value="HAZARDOUS_WASTE">Hazardous Waste</option>
+              <option value="OVERFLOWING_BIN">Overflowing Bin</option>
+              <option value="OTHER">Other</option>
+            </select>
+
+            <select
+              aria-label="Sort reports"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'urgent' | 'newest' | 'oldest')}
+              className={ADMIN_SELECT}
+            >
+              <option value="urgent">Priority: Urgent Triage First</option>
+              <option value="newest">Sort: Newest First</option>
+              <option value="oldest">Sort: Oldest First</option>
+            </select>
+
+            <span className="ml-auto font-mono text-[11px] font-semibold text-slate-500 pl-2">
+              {visibleReports.length} shown
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Filter Row */}
-      <div className="flex flex-wrap items-center justify-between gap-4 neu-card p-4 rounded-2xl border border-slate-200/70 shadow-neu-xs text-xs">
-        <div className="flex items-center space-x-2.5">
-          <SlidersHorizontal className="w-4 h-4 text-slate-400" />
-          <span className="font-bold text-slate-700">Filter Status:</span>
-          <select
-            value={selectedStatus}
-            onChange={(e) => handleStatusFilterChange(e.target.value)}
-            className="neu-input rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none"
-          >
-            <option value="ALL">All Statuses</option>
-            <option value="SUBMITTED">Submitted</option>
-            <option value="UNDER_REVIEW">Under Review</option>
-            <option value="IN_PROGRESS">In Progress</option>
-            <option value="RESOLVED">Resolved</option>
-            <option value="REJECTED">Rejected</option>
-          </select>
-        </div>
-
-        <div className="flex items-center space-x-2.5">
-          <span className="font-bold text-slate-700">Filter Category:</span>
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            className="neu-input rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none"
-          >
-            <option value="ALL">All Categories</option>
-            {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
-              <option key={k} value={k}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Reports Queue List */}
-      {loading ? (
-        <div className="neu-card p-12 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
-          <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-civic-forest" />
-          Loading report queue...
-        </div>
-      ) : reports.length === 0 ? (
-        <div className="neu-card p-12 text-center rounded-3xl border border-dashed border-emerald-900/20 shadow-neu-raised space-y-3">
-          <FileText className="w-8 h-8 mx-auto text-slate-300" />
-          <h3 className="text-sm font-bold text-slate-700">No reports in queue</h3>
-          <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            No incident reports found matching your current filter criteria.
-          </p>
+      {/* Reports Queue */}
+      {loading && reports.length === 0 ? (
+        <SkeletonCardList count={3} />
+      ) : visibleReports.length === 0 ? (
+        <div className={`${ADMIN_SURFACE} p-12 text-center space-y-2`}>
+          <FileText className="mx-auto h-7 w-7 text-slate-300" />
+          <p className="text-xs font-bold text-slate-700">No reports match your active filters.</p>
+          <p className="text-[11px] text-slate-500">Try clearing the search query or switching status filter.</p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {reports.map((report) => {
+        <div className="space-y-3.5">
+          {visibleReports.map((report) => {
             const statusMeta = STATUS_CONFIG[report.status] || STATUS_CONFIG.SUBMITTED;
             const StatusIcon = statusMeta.icon;
             const isExpanded = expandedId === report.id;
+            const unread = isEntityUnread('report', report.id);
+            const openReportPhoto = () => {
+              setZoomedPhoto({
+                url: resolveImageUrl(report.photo_url),
+                title: report.title,
+                reportId: report.id,
+              });
+              void markEntityRead('report', report.id);
+            };
 
             return (
-              <div
+              <article
                 key={report.id}
-                className="neu-card rounded-3xl border border-slate-200/70 shadow-neu-raised overflow-hidden"
+                className={`${ADMIN_SURFACE} overflow-hidden transition-all ${
+                  unread ? 'ring-2 ring-[#b6f23a] border-[#84cc16]' : ''
+                }`}
               >
                 <div className="p-5 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900 border border-emerald-200/70">
                           {CATEGORY_LABELS[report.category] || report.category}
                         </span>
-                        <span className="text-xs text-slate-400">
-                          Incident #{report.id} &bull; {new Date(report.created_at).toLocaleString()}
+                        <span className="font-mono text-[11px] text-slate-400">
+                          #{report.id} &bull; {new Date(report.created_at).toLocaleString()}
                         </span>
+                        {unread && <UnreadDotPill label="New" />}
                       </div>
-                      <h3 className="text-base font-bold text-civic-slate mt-1">
+                      <h3 className={`${ADMIN_DISPLAY} mt-1.5 text-base font-extrabold text-slate-900`}>
                         {report.title}
                       </h3>
                     </div>
 
-                    <div className="flex items-center space-x-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${statusMeta.badgeClass}`}
+                        className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-bold ${statusMeta.badgeClass}`}
                       >
-                        <StatusIcon className="w-3.5 h-3.5 mr-1.5" />
+                        <StatusIcon className="mr-1.5 h-3.5 w-3.5" />
                         {statusMeta.label}
                       </span>
                       <button
-                        onClick={() => openUpdateModal(report)}
-                        className="px-3 py-1 bg-civic-forest text-white rounded-lg text-xs font-semibold hover:bg-emerald-900 transition-colors shadow-sm"
+                        type="button"
+                        onClick={() => {
+                          void markEntityRead('report', report.id);
+                          openUpdateModal(report);
+                        }}
+                        className={ADMIN_BTN_PRIMARY}
                       >
                         Update Status
                       </button>
                     </div>
                   </div>
 
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {report.description}
-                  </p>
+                  <p className="text-xs leading-relaxed text-slate-600">{report.description}</p>
 
-                  {/* Photo Evidence Preview if present */}
                   {report.photo_url && (
-                    <div className="pt-2 flex items-center gap-3">
+                    <div>
                       <button
                         type="button"
-                        onClick={() =>
-                          setZoomedPhoto({
-                            url: resolveImageUrl(report.photo_url),
-                            title: report.title,
-                            reportId: report.id,
-                          })
-                        }
-                        title="Click to zoom in on evidence photo"
-                        className="group relative flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-1.5 pr-3 hover:bg-emerald-50/50 hover:border-emerald-300 transition-all text-left"
+                        onClick={openReportPhoto}
+                        title="Zoom in on evidence photo"
+                        className="group inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-[#f6faf7] p-1.5 pr-3 text-left transition-colors hover:border-emerald-700/30 hover:bg-emerald-50/60"
                       >
-                        <div className="relative h-12 w-12 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 flex-shrink-0">
+                        <div className="relative h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={resolveImageUrl(report.photo_url)}
                             alt={`Photo evidence for report #${report.id}`}
-                            className="h-full w-full object-cover group-hover:scale-105 transition-transform"
+                            className="h-full w-full object-cover transition-transform group-hover:scale-105"
                             crossOrigin="use-credentials"
                           />
                         </div>
-                        <div className="text-left">
-                          <div className="flex items-center text-xs font-bold text-slate-700 group-hover:text-civic-forest">
-                            <ZoomIn className="w-3.5 h-3.5 mr-1 text-slate-400 group-hover:text-civic-forest" />
-                            View Attached Evidence Photo
+                        <div>
+                          <div className="flex items-center text-xs font-bold text-slate-800 group-hover:text-emerald-900">
+                            <ZoomIn className="mr-1 h-3.5 w-3.5 text-emerald-700" />
+                            View Evidence Photo
                           </div>
-                          <span className="text-[10px] text-slate-400">RA 10173 Sanitized &bull; Click to zoom in</span>
+                          <span className="text-[10px] text-slate-400">
+                            RA 10173 Sanitized &bull; Click to inspect
+                          </span>
                         </div>
                       </button>
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center gap-4 border-t border-slate-100 pt-2.5 text-xs text-slate-500">
                     <span className="inline-flex items-center font-medium text-slate-700">
-                      <User className="w-3.5 h-3.5 mr-1 text-slate-400" />
+                      <User className="mr-1.5 h-3.5 w-3.5 text-slate-400" />
                       Complainant: {report.resident_name}
                     </span>
                     <span className="inline-flex items-center">
-                      <MapPin className="w-3.5 h-3.5 mr-1 text-slate-400" />
+                      <MapPin className="mr-1.5 h-3.5 w-3.5 text-slate-400" />
                       {report.location_text}
                     </span>
                     {report.admin_notes && (
-                      <span className="inline-flex items-center text-blue-700 bg-blue-50 px-2 py-0.5 rounded text-[11px] border border-blue-200">
-                        Admin Note: {report.admin_notes}
+                      <span className="inline-flex items-center rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-900">
+                        Internal Note: {report.admin_notes}
                       </span>
                     )}
                   </div>
 
-                  {/* Toggle Timeline */}
-                  <div className="pt-2 flex justify-between items-center">
-                    <button
-                      onClick={() => setExpandedId(isExpanded ? null : report.id)}
-                      className="text-xs font-semibold text-civic-forest hover:text-emerald-900 inline-flex items-center transition-colors"
-                    >
-                      {isExpanded ? (
-                        <>Hide Audit Timeline <ChevronUp className="w-3.5 h-3.5 ml-1" /></>
-                      ) : (
-                        <>View Audit Timeline ({report.status_history?.length || 1}) <ChevronDown className="w-3.5 h-3.5 ml-1" /></>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextExpanded = isExpanded ? null : report.id;
+                          setExpandedId(nextExpanded);
+                          if (nextExpanded !== null) {
+                            void markEntityRead('report', report.id);
+                          }
+                        }}
+                        aria-expanded={isExpanded}
+                        className="inline-flex items-center text-xs font-bold text-emerald-800 hover:text-emerald-950"
+                      >
+                        {isExpanded ? (
+                          <>
+                            Hide Audit Timeline <ChevronUp className="ml-1 h-3.5 w-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            View Audit Timeline ({report.status_history?.length || 1}){' '}
+                            <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                          </>
+                        )}
+                      </button>
+
+                      {unread && (
+                        <button
+                          type="button"
+                          onClick={() => void markEntityRead('report', report.id)}
+                          className="rounded-full border border-emerald-700/20 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900 hover:bg-[#b6f23a]/35"
+                        >
+                          Mark as read
+                        </button>
                       )}
-                    </button>
+                    </div>
+
                     {report.photo_url && (
                       <button
                         type="button"
-                        onClick={() =>
-                          setZoomedPhoto({
-                            url: resolveImageUrl(report.photo_url),
-                            title: report.title,
-                            reportId: report.id,
-                          })
-                        }
-                        className="text-xs text-slate-500 hover:text-civic-forest hover:underline flex items-center transition-colors cursor-pointer"
-                        title="Zoom in on attached evidence photo"
+                        onClick={openReportPhoto}
+                        className="inline-flex items-center text-xs font-semibold text-slate-500 hover:text-emerald-800 hover:underline"
                       >
-                        <ZoomIn className="w-3.5 h-3.5 mr-1 text-slate-400 group-hover:text-civic-forest" /> View Photo Evidence
+                        <ZoomIn className="mr-1 h-3.5 w-3.5" /> View Photo Evidence
                       </button>
                     )}
                   </div>
                 </div>
 
-                {/* Immutable Audit Timeline */}
                 {isExpanded && (
-                  <div className="bg-slate-50 border-t border-slate-200 p-5 space-y-3">
-                    <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  <div className="border-t border-slate-100 bg-[#f6faf7] p-5 space-y-3">
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-emerald-950">
                       Immutable Status Transition History
                     </h4>
-                    <div className="space-y-3 border-l-2 border-slate-200 ml-2 pl-4">
+                    <div className="ml-2 space-y-3 border-l-2 border-emerald-700/25 pl-4">
                       {report.status_history?.map((h, idx) => (
-                        <div key={h.id || idx} className="relative text-xs space-y-0.5">
-                          <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-civic-forest border-2 border-white" />
-                          <div className="flex items-center space-x-2">
-                            <span className="font-bold text-slate-800">
-                              {h.new_status}
-                            </span>
-                            <span className="text-[10px] text-slate-400">
+                        <div key={h.id || idx} className="relative space-y-0.5 text-xs">
+                          <div className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#0b5d3f]" />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-slate-800">{h.new_status}</span>
+                            <span className="text-[10px] text-slate-500">
                               by {h.changed_by_name} ({h.changed_by_role})
                             </span>
                             <span className="text-[10px] text-slate-400">
@@ -450,7 +537,7 @@ function AdminReportsContent() {
                             </span>
                           </div>
                           {h.remarks && (
-                            <p className="text-slate-600 neu-socket p-2.5 rounded-xl border border-slate-200/70 mt-1">
+                            <p className="mt-1 rounded-xl border border-slate-200 bg-white p-2.5 text-slate-700">
                               &ldquo;{h.remarks}&rdquo;
                             </p>
                           )}
@@ -459,46 +546,40 @@ function AdminReportsContent() {
                     </div>
                   </div>
                 )}
-              </div>
+              </article>
             );
           })}
         </div>
       )}
 
       {/* Status Update Modal */}
-      {editingReport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="neu-modal rounded-3xl max-w-lg w-full p-6 sm:p-7 space-y-5 shadow-neu-raised border border-slate-200/70">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold text-civic-slate">
-                Update Report #{editingReport.id} Status
-              </h3>
-              <button
-                onClick={() => setEditingReport(null)}
-                className="text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-5 h-5" />
-              </button>
+      <AdminModal
+        isOpen={Boolean(editingReport)}
+        onClose={() => setEditingReport(null)}
+        title={editingReport ? `Update Report #${editingReport.id} Status` : ''}
+        subtitle="Status changes write an immutable audit entry and notify the reporting resident."
+        icon={FileText}
+      >
+        {editingReport && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 bg-[#f6faf7] p-3 text-xs space-y-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400">Incident Title</span>
+              <p className="font-bold text-slate-900">{editingReport.title}</p>
+              <p className="text-[11px] text-slate-600">
+                Current Status:{' '}
+                <strong className="text-emerald-800">{editingReport.status}</strong>
+              </p>
             </div>
 
-            <div className="bg-slate-50 p-3 rounded-xl text-xs space-y-1">
-              <span className="text-slate-400 uppercase font-bold text-[10px]">Title:</span>
-              <p className="font-semibold text-slate-800">{editingReport.title}</p>
-              <div className="flex items-center space-x-2 pt-1">
-                <span className="text-slate-500">Current Status:</span>
-                <span className="font-bold text-civic-forest">{editingReport.status}</span>
-              </div>
-            </div>
-
-            <form onSubmit={handleUpdateStatus} className="space-y-4">
+            <form onSubmit={handleUpdateStatus} className="space-y-3.5 text-xs">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="mb-1 block font-bold text-slate-700">
                   Transition to New Status *
                 </label>
                 <select
                   value={newStatus}
                   onChange={(e) => setNewStatus(e.target.value as ReportStatus)}
-                  className="neu-select w-full text-xs rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-civic-forest"
+                  className={`${ADMIN_SELECT} w-full py-2.5`}
                   required
                 >
                   <option value="UNDER_REVIEW">UNDER_REVIEW (Assigned for verification)</option>
@@ -509,54 +590,49 @@ function AdminReportsContent() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="mb-1 block font-bold text-slate-700">
                   Official Status Remarks (Visible to Resident) *
                 </label>
                 <textarea
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="e.g. Sanitation crew dispatched to Sitio Sampaguita. Garbage bags collected."
+                  placeholder="e.g. Sanitation crew dispatched. Waste cleared and inspected."
                   rows={2}
-                  className="neu-input w-full text-xs rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-civic-forest"
+                  className={ADMIN_INPUT}
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="mb-1 block font-bold text-slate-700">
                   Internal Administrative Notes (Staff Only)
                 </label>
                 <input
                   type="text"
                   value={adminNotes}
                   onChange={(e) => setAdminNotes(e.target.value)}
-                  placeholder="e.g. Assigned to Tanod Leader Santos. Fuel slip #482."
-                  className="neu-input w-full text-xs rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-civic-forest"
+                  placeholder="e.g. Assigned to Eco-Patrol team."
+                  className={ADMIN_INPUT}
                 />
               </div>
 
-              <div className="flex justify-end space-x-3 pt-2">
+              <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-3">
                 <button
                   type="button"
                   onClick={() => setEditingReport(null)}
-                  className="neu-btn-secondary px-4 py-2 rounded-xl text-slate-700 text-xs font-bold transition-colors"
+                  className={ADMIN_BTN_SECONDARY}
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={updating}
-                  className="neu-btn-primary inline-flex items-center px-5 py-2.5 text-white rounded-xl text-xs font-bold transition-all disabled:opacity-50 shadow-neu-green"
-                >
+                <button type="submit" disabled={updating} className={ADMIN_BTN_PRIMARY}>
                   {updating ? 'Saving...' : 'Confirm Status Change'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </AdminModal>
 
-      {/* Lightbox / Interactive Photo Zoom Viewer */}
       {zoomedPhoto && (
         <PhotoZoomModal
           isOpen={!!zoomedPhoto}
@@ -567,7 +643,8 @@ function AdminReportsContent() {
           altText={`Photo evidence for incident #${zoomedPhoto.reportId}`}
         />
       )}
-    </div>
+      </div>
+    </ProtectedRoute>
   );
 }
 
@@ -575,10 +652,10 @@ export default function AdminReportsPage() {
   return (
     <Suspense
       fallback={
-        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
-          <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
-          Loading incident queue...
-        </div>
+        <PortalNavigationSkeleton
+          mode="content"
+          label="Loading Barangay Incident Queue..."
+        />
       }
     >
       <AdminReportsContent />

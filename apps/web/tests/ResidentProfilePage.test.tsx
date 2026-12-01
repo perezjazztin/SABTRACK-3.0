@@ -20,10 +20,15 @@ describe('ResidentProfilePage Component', () => {
         area_id: 2,
         created_at: '2026-01-15T08:00:00Z',
       },
+      permissions: [],
+      error: null,
       isAuthenticated: true,
       loading: false,
+      isLoggingOut: false,
+      sessionExpired: false,
+      authStatus: 'authenticated',
       login: vi.fn(),
-      register: vi.fn(),
+      loginWithFace: vi.fn(),
       logout: vi.fn(),
       hasRole: vi.fn(),
       hasPermission: vi.fn(),
@@ -79,10 +84,11 @@ describe('ResidentProfilePage Component', () => {
     });
 
     expect(screen.getAllByText(/resident\.demo@sabtrack\.local/).length).toBeGreaterThan(0);
-    expect(screen.getByText('Verified Citizen')).toBeInTheDocument();
-    expect(screen.getByText('ID: SAB-2026-0001')).toBeInTheDocument();
-    expect(screen.getByText(/Barangay Sabang, Lipa City, 4217/)).toBeInTheDocument();
-    expect(screen.getByText('Citizen in Good Standing')).toBeInTheDocument();
+    expect(screen.getByText('Verified citizen')).toBeInTheDocument();
+    expect(screen.getByText('SAB-2026-0001')).toBeInTheDocument();
+    expect(screen.getByText(/Barangay Sabang, Lipa City/)).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Clearance valid for 2026')).toBeInTheDocument();
   });
 
   it('renders dynamic KPI metrics from points summary and reports track record', async () => {
@@ -90,11 +96,11 @@ describe('ResidentProfilePage Component', () => {
 
     await waitFor(() => {
       expect(screen.getByText('240')).toBeInTheDocument();
-      expect(screen.getByText(/Tier: Green Champion/)).toBeInTheDocument();
+      expect(screen.getByText('Green Champion')).toBeInTheDocument();
     });
 
     expect(screen.getByText('2')).toBeInTheDocument();
-    expect(screen.getByText(/1 Resolved • 1 Active/)).toBeInTheDocument();
+    expect(screen.getByText(/1 resolved · 1 active/)).toBeInTheDocument();
     expect(screen.getByText('98.5%')).toBeInTheDocument();
   });
 
@@ -105,16 +111,16 @@ describe('ResidentProfilePage Component', () => {
       expect(screen.getByText(/Purok 2 - Maharlika \(Area ID #2\)/)).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/4 Registered Family Members/)).toBeInTheDocument();
-    expect(screen.getByText(/Waste Generation Classification/)).toBeInTheDocument();
-    expect(screen.getByText(/Route A • Bio/)).toBeInTheDocument();
+    expect(screen.getByText(/4 registered family members/)).toBeInTheDocument();
+    expect(screen.getByText(/Waste classification/)).toBeInTheDocument();
+    expect(screen.getByText(/Route A · Bio/)).toBeInTheDocument();
   });
 
   it('renders contact information, emergency desk, and civic hotlines', async () => {
     render(<ResidentProfilePage />);
 
     await waitFor(() => {
-      expect(screen.getByText('Mobile SMS Hotline Number')).toBeInTheDocument();
+      expect(screen.getByText('Mobile number')).toBeInTheDocument();
     });
 
     expect(screen.getByText(/\+63 917 890 1234/)).toBeInTheDocument();
@@ -131,18 +137,18 @@ describe('ResidentProfilePage Component', () => {
     expect(screen.getByText('Vigilant Citizen')).toBeInTheDocument();
     expect(screen.getByText('Organic Composter')).toBeInTheDocument();
     expect(screen.getByText('Bayanihan Volunteer')).toBeInTheDocument();
-    expect(screen.getByText('4 Badges Earned')).toBeInTheDocument();
+    expect(screen.getByText('4 badges earned')).toBeInTheDocument();
   });
 
   it('renders RA 10173 data privacy compliance and EXIF GPS scrubbing assurance', async () => {
     render(<ResidentProfilePage />);
 
     await waitFor(() => {
-      expect(screen.getByText('RA 10173 Compliance')).toBeInTheDocument();
+      expect(screen.getByText('RA 10173 compliance')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('EXIF GPS Sanitization')).toBeInTheDocument();
-    expect(screen.getByText('Session & CSRF Defense')).toBeInTheDocument();
+    expect(screen.getByText('Photo location scrubbing')).toBeInTheDocument();
+    expect(screen.getByText('Session and CSRF defense')).toBeInTheDocument();
     expect(screen.getByText(/dpo@sabang-lipa\.gov\.ph/)).toBeInTheDocument();
   });
 
@@ -150,23 +156,23 @@ describe('ResidentProfilePage Component', () => {
     render(<ResidentProfilePage />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Edit Details/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Edit details/i })).toBeInTheDocument();
     });
 
-    const editBtn = screen.getByRole('button', { name: /Edit Details/i });
+    const editBtn = screen.getByRole('button', { name: /Edit details/i });
     fireEvent.click(editBtn);
 
-    expect(screen.getByText('Edit Resident Profile')).toBeInTheDocument();
+    expect(screen.getByText('Edit your details')).toBeInTheDocument();
 
     const phoneInput = screen.getByPlaceholderText('+63 9XX XXX XXXX');
     fireEvent.change(phoneInput, { target: { value: '+63 999 111 2222' } });
 
-    const submitBtn = screen.getByRole('button', { name: /Save Changes/i });
+    const submitBtn = screen.getByRole('button', { name: /Save changes/i });
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
       expect(
-        screen.getByText(/Residency preferences and notification settings have been updated successfully!/i)
+        screen.getByText(/Your details and notification settings were saved\./i)
       ).toBeInTheDocument();
     });
 

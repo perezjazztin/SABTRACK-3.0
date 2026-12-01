@@ -12,25 +12,35 @@ import {
   Trash2,
   Eye,
   CheckCircle2,
-  XCircle,
   ExternalLink,
-  Sparkles,
   RotateCcw,
   Clock,
   Layers,
-  X,
   ShieldCheck,
-  AlertCircle,
-  Play,
   FileText,
 } from 'lucide-react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
+import { PortalNavigationSkeleton, SkeletonCardList } from '@/components/ui/SystemStates';
 import { useAuth } from '@/lib/auth-context';
+import {
+  AdminPageHeader,
+  AdminKpiCard,
+  AdminFeedbackBanner,
+  AdminModal,
+  AdminConfirmDialog,
+  ADMIN_SURFACE,
+  ADMIN_INPUT,
+  ADMIN_SELECT,
+  ADMIN_BTN_PRIMARY,
+  ADMIN_BTN_LIME,
+  ADMIN_BTN_SECONDARY,
+  ADMIN_BTN_GHOST_LIGHT,
+  ADMIN_DISPLAY,
+} from '@/components/admin/AdminUI';
 import {
   EducationalItem,
   TopicCategory,
   getAwarenessCatalog,
-  saveAwarenessCatalog,
   addAwarenessResource,
   updateAwarenessResource,
   deleteAwarenessResource,
@@ -38,17 +48,19 @@ import {
   subscribeToAwarenessUpdates,
 } from '@/lib/awareness-catalog';
 
-function AdminAwarenessContent() {
-  let router: any;
-  let searchParams: any;
-  try {
-    router = useRouter();
-    searchParams = useSearchParams();
-  } catch {
-    // Isolated test environment fallback
-  }
+const CATEGORY_TABS: { value: TopicCategory; label: string }[] = [
+  { value: 'ALL', label: 'All Topics' },
+  { value: 'SEGREGATION', label: 'Segregation & 3Rs' },
+  { value: 'SUSTAINABLE_DEV', label: 'RA 9003 & SDGs' },
+  { value: 'COMPOSTING', label: 'Composting & DIY' },
+  { value: 'VIDEOS', label: 'Video Media' },
+];
 
+function AdminAwarenessContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const { user } = useAuth();
+
   const [items, setItems] = useState<EducationalItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -56,7 +68,6 @@ function AdminAwarenessContent() {
   const [selectedType, setSelectedType] = useState<'ALL' | 'article' | 'video'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'DRAFT'>('ALL');
 
-  // Synchronize category with URL search param
   const queryCategory = searchParams?.get('category');
   useEffect(() => {
     if (queryCategory) {
@@ -69,22 +80,19 @@ function AdminAwarenessContent() {
 
   const handleCategoryChange = (cat: TopicCategory) => {
     setSelectedCategory(cat);
-    if (router && typeof router.replace === 'function') {
-      const url = cat === 'ALL' ? '/admin/awareness' : `/admin/awareness?category=${cat}`;
-      router.replace(url, { scroll: false });
-    }
+    const url = cat === 'ALL' ? '/admin/awareness' : `/admin/awareness?category=${cat}`;
+    router.replace(url, { scroll: false });
   };
 
   // Modals
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingItem, setEditingItem] = useState<EducationalItem | null>(null);
-  const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [previewItem, setPreviewItem] = useState<EducationalItem | null>(null);
-  const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [itemToDelete, setItemToDelete] = useState<EducationalItem | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
-  // Form State for Create/Edit
   const [formData, setFormData] = useState({
     title: '',
     subtitle: '',
@@ -102,7 +110,6 @@ function AdminAwarenessContent() {
     isPublished: true,
   });
 
-  // Load catalog on mount and subscribe to external updates
   const loadCatalog = useCallback(() => {
     setLoading(true);
     try {
@@ -121,20 +128,18 @@ function AdminAwarenessContent() {
     return unsubscribe;
   }, [loadCatalog]);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(null);
-    }, 4000);
+  const showToast = (text: string, type: 'success' | 'error' = 'success') => {
+    setFeedback({ type, text });
+    if (type === 'success') {
+      setTimeout(() => setFeedback(null), 4000);
+    }
   };
 
-  // Filtered Items
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
       const matchesCategory =
         selectedCategory === 'ALL' || item.category === selectedCategory;
-      const matchesType =
-        selectedType === 'ALL' || item.type === selectedType;
+      const matchesType = selectedType === 'ALL' || item.type === selectedType;
       const matchesStatus =
         statusFilter === 'ALL' ||
         (statusFilter === 'PUBLISHED' && item.isPublished !== false) ||
@@ -151,9 +156,17 @@ function AdminAwarenessContent() {
     });
   }, [items, selectedCategory, selectedType, statusFilter, searchQuery]);
 
-  // Open Create Modal
+  const stats = useMemo(() => {
+    const published = items.filter((i) => i.isPublished !== false).length;
+    const drafts = items.length - published;
+    const videos = items.filter((i) => i.type === 'video').length;
+    const articles = items.length - videos;
+    return { total: items.length, published, drafts, videos, articles };
+  }, [items]);
+
   const handleOpenCreate = () => {
     setEditingItem(null);
+    setModalError(null);
     setFormData({
       title: '',
       subtitle: '',
@@ -173,13 +186,13 @@ function AdminAwarenessContent() {
     setShowEditModal(true);
   };
 
-  // Open Edit Modal
   const handleOpenEdit = (item: EducationalItem) => {
     setEditingItem(item);
+    setModalError(null);
     setFormData({
       title: item.title,
       subtitle: item.subtitle,
-      category: item.category as any,
+      category: item.category as 'VIDEOS' | 'SEGREGATION' | 'SUSTAINABLE_DEV' | 'COMPOSTING',
       type: item.type,
       durationOrReadTime: item.durationOrReadTime || '5 min read',
       badge: item.badge || 'Staff Curated',
@@ -195,11 +208,10 @@ function AdminAwarenessContent() {
     setShowEditModal(true);
   };
 
-  // Submit Save/Create
   const handleSaveResource = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.title.trim()) {
-      alert('Title is required.');
+      setModalError('Resource title is required.');
       return;
     }
 
@@ -223,7 +235,6 @@ function AdminAwarenessContent() {
         : 'bg-amber-100 text-amber-800 border-amber-300';
 
     if (editingItem) {
-      // Update
       const updated = updateAwarenessResource(editingItem.id, {
         title: formData.title.trim(),
         subtitle: formData.subtitle.trim(),
@@ -246,7 +257,6 @@ function AdminAwarenessContent() {
         showToast(`Resource "${updated.title}" successfully updated!`);
       }
     } else {
-      // Create
       const created = addAwarenessResource({
         title: formData.title.trim(),
         subtitle: formData.subtitle.trim(),
@@ -272,9 +282,8 @@ function AdminAwarenessContent() {
     loadCatalog();
   };
 
-  // Toggle Published
   const handleTogglePublished = (item: EducationalItem) => {
-    const nextStatus = item.isPublished === false ? true : false;
+    const nextStatus = item.isPublished === false;
     updateAwarenessResource(item.id, { isPublished: nextStatus });
     showToast(
       nextStatus
@@ -284,27 +293,19 @@ function AdminAwarenessContent() {
     loadCatalog();
   };
 
-  // Delete Resource
   const handleDeleteConfirm = () => {
     if (!itemToDelete) return;
     deleteAwarenessResource(itemToDelete.id);
     showToast(`Resource "${itemToDelete.title}" removed.`);
     setItemToDelete(null);
-    setShowDeleteModal(false);
     loadCatalog();
   };
 
-  // Reset to Defaults
-  const handleResetDefaults = () => {
-    if (
-      window.confirm(
-        'Reset Awareness Hub catalog back to original verified baseline? Custom articles will be cleared.'
-      )
-    ) {
-      resetAwarenessCatalog();
-      showToast('Awareness Hub catalog restored to official verified baseline.');
-      loadCatalog();
-    }
+  const handleConfirmResetDefaults = () => {
+    resetAwarenessCatalog();
+    setShowResetConfirm(false);
+    showToast('Awareness Hub catalog restored to official verified baseline.');
+    loadCatalog();
   };
 
   return (
@@ -312,723 +313,595 @@ function AdminAwarenessContent() {
       requiredRole={['BARANGAY_STAFF']}
       moduleName="Awareness Hub Content Management"
     >
-      <div className="space-y-8">
-        {/* Toast Notification */}
-        {toastMessage && (
-          <div className="fixed bottom-6 right-6 z-50 bg-emerald-800 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-neu-raised flex items-center space-x-2 animate-fadeIn">
-            <CheckCircle2 className="w-4 h-4 text-emerald-300" />
-            <span>{toastMessage}</span>
-          </div>
+      <div className="space-y-6">
+        <AdminPageHeader
+          badge="Staff Full Edit Access Mode"
+          subtitleTag={user ? `${user.full_name} (${user.role})` : 'Barangay Staff'}
+          title="Awareness Hub Content Management"
+          description="Curate, edit, publish, and maintain environmental education articles, RA 9003 guides, and multimedia resources visible in the Resident Awareness Hub."
+          icon={BookOpen}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(true)}
+                className={ADMIN_BTN_GHOST_LIGHT}
+                title="Restore verified starter catalog"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Reset Defaults
+              </button>
+              <Link href="/resident/awareness" className={ADMIN_BTN_GHOST_LIGHT}>
+                <ExternalLink className="h-4 w-4" />
+                Resident View
+              </Link>
+              <button
+                type="button"
+                onClick={handleOpenCreate}
+                className={ADMIN_BTN_LIME}
+              >
+                <Plus className="h-4 w-4" />
+                Add Resource
+              </button>
+            </>
+          }
+        />
+
+        {feedback && (
+          <AdminFeedbackBanner
+            type={feedback.type}
+            text={feedback.text}
+            onDismiss={() => setFeedback(null)}
+          />
         )}
 
-        {/* Executive Header Banner */}
-        <div className="neu-card rounded-3xl border border-slate-200/70 p-7 sm:p-8 shadow-neu-raised flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider bg-emerald-100/70 px-2.5 py-0.5 rounded-full border border-emerald-300/60 inline-flex items-center gap-1">
-                <Sparkles className="w-3 h-3 text-emerald-700" />
-                Staff Full Edit Access Mode
-              </span>
-              <span className="text-xs text-slate-300">&bull;</span>
-              <span className="text-xs font-mono font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
-                User: {user?.full_name} ({user?.role})
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2.5">
-              <BookOpen className="w-7 h-7 text-emerald-800" />
-              Awareness Hub Content Management
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 max-w-2xl leading-relaxed">
-              Curate, edit, publish, and manage educational waste segregation guides, Republic Act references, DIY zero-waste methods, and instructional videos for Barangay Sabang residents.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 self-start md:self-auto flex-shrink-0">
-            <button
-              onClick={handleResetDefaults}
-              className="neu-btn-secondary inline-flex items-center px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:text-slate-900 transition-colors"
-              title="Reset catalog back to verified baseline resources"
-            >
-              <RotateCcw className="w-3.5 h-3.5 mr-1.5 text-slate-500" />
-              Reset Defaults
-            </button>
-            <Link
-              href="/resident/awareness"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="neu-btn-secondary inline-flex items-center px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:text-emerald-800 transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-              Resident View
-            </Link>
-            <button
-              onClick={handleOpenCreate}
-              className="neu-btn-primary inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold text-white transition-all shadow-neu-green"
-            >
-              <Plus className="w-4 h-4 mr-1.5" />
-              Add Resource
-            </button>
-          </div>
+        {/* KPI Cards */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <AdminKpiCard
+            label="Total Resources"
+            value={stats.total}
+            hint="Catalog entries managed"
+            icon={Layers}
+            tone="emerald"
+          />
+          <AdminKpiCard
+            label="Published to Residents"
+            value={stats.published}
+            hint="Live in Resident Hub"
+            icon={CheckCircle2}
+            tone="emerald"
+          />
+          <AdminKpiCard
+            label="Draft / Unpublished"
+            value={stats.drafts}
+            hint="Hidden from public feed"
+            icon={FileText}
+            tone={stats.drafts > 0 ? 'amber' : 'slate'}
+          />
+          <AdminKpiCard
+            label="Articles & Videos"
+            value={`${stats.articles} / ${stats.videos}`}
+            hint="Reading guides / video guides"
+            icon={Video}
+            tone="sky"
+          />
         </div>
 
-        {/* 4 KPI Summary Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="neu-card p-5 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-1">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-              Total Resources
-            </span>
-            <div className="text-2xl font-black text-slate-900">{items.length}</div>
-            <p className="text-[11px] text-slate-500">Guides, articles & videos</p>
-          </div>
-
-          <div className="neu-card p-5 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-1">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-              Published Guides
-            </span>
-            <div className="text-2xl font-black text-emerald-800">
-              {items.filter((i) => i.isPublished !== false).length}
-            </div>
-            <p className="text-[11px] text-emerald-700 font-medium">Visible to residents</p>
-          </div>
-
-          <div className="neu-card p-5 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-1">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-              Video Tutorials
-            </span>
-            <div className="text-2xl font-black text-blue-700">
-              {items.filter((i) => i.type === 'video').length}
-            </div>
-            <p className="text-[11px] text-blue-600 font-medium">Verified YouTube media</p>
-          </div>
-
-          <div className="neu-card p-5 rounded-2xl border border-slate-200/70 shadow-neu-xs space-y-1">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-              Core Categories
-            </span>
-            <div className="text-2xl font-black text-purple-700">4</div>
-            <p className="text-[11px] text-purple-600 font-medium">Segregation, Law, DIY, SDGs</p>
-          </div>
-        </div>
-
-        {/* Interactive Search & Filters Toolbar */}
-        <div className="neu-card rounded-2xl border border-slate-200/70 p-4 sm:p-5 shadow-neu-xs space-y-4">
-          <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
-            {/* Search Input */}
-            <div className="relative w-full sm:w-80">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search by title, keyword, or topic..."
-                className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              />
-              {searchQuery && (
+        {/* Filter & Search Toolbar */}
+        <section className={`${ADMIN_SURFACE} p-5`}>
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {CATEGORY_TABS.map((tab) => (
                 <button
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  key={tab.value}
+                  type="button"
+                  onClick={() => handleCategoryChange(tab.value)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-all ${
+                    selectedCategory === tab.value
+                      ? 'bg-emerald-700 text-white shadow-sm'
+                      : 'bg-slate-100 text-slate-600 hover:bg-emerald-50 hover:text-emerald-900'
+                  }`}
                 >
-                  <X className="w-3.5 h-3.5" />
+                  {tab.label}
                 </button>
-              )}
+              ))}
             </div>
 
-            {/* Type & Status Filters */}
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative min-w-[210px] flex-1 sm:flex-initial">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search title, summary, tag..."
+                  aria-label="Search awareness resources"
+                  className={`${ADMIN_INPUT} py-2 pl-10 pr-3 text-xs`}
+                />
+              </div>
+
               <select
                 value={selectedType}
-                onChange={(e) => setSelectedType(e.target.value as any)}
-                className="px-3 py-2 bg-slate-50 border border-slate-200/80 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                onChange={(e) => setSelectedType(e.target.value as 'ALL' | 'article' | 'video')}
+                aria-label="Filter by media type"
+                className={`${ADMIN_SELECT} w-auto py-2 text-xs font-semibold`}
               >
-                <option value="ALL">All Media Types</option>
-                <option value="article">Articles Only</option>
-                <option value="video">Videos Only</option>
+                <option value="ALL">All Formats</option>
+                <option value="article">Articles</option>
+                <option value="video">Videos</option>
               </select>
 
               <select
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as any)}
-                className="px-3 py-2 bg-slate-50 border border-slate-200/80 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                onChange={(e) =>
+                  setStatusFilter(e.target.value as 'ALL' | 'PUBLISHED' | 'DRAFT')
+                }
+                aria-label="Filter by publication status"
+                className={`${ADMIN_SELECT} w-auto py-2 text-xs font-semibold`}
               >
                 <option value="ALL">All Statuses</option>
-                <option value="PUBLISHED">Published Only</option>
-                <option value="DRAFT">Drafts / Hidden</option>
+                <option value="PUBLISHED">Published</option>
+                <option value="DRAFT">Draft Only</option>
               </select>
             </div>
           </div>
+        </section>
 
-          {/* Category Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-1 border-t border-slate-100">
-            {(
-              [
-                { id: 'ALL', label: 'All Categories' },
-                { id: 'SEGREGATION', label: 'Segregation & 3Rs' },
-                { id: 'VIDEOS', label: 'Video Guides' },
-                { id: 'COMPOSTING', label: 'Composting & DIY' },
-                { id: 'SUSTAINABLE_DEV', label: 'RA 9003 & SDGs' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => handleCategoryChange(tab.id as TopicCategory)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex-shrink-0 ${
-                  selectedCategory === tab.id
-                    ? 'bg-emerald-800 text-white shadow-neu-xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-            <span className="text-xs text-slate-400 ml-auto flex-shrink-0 pl-2">
-              Showing {filteredItems.length} of {items.length} resources
-            </span>
-          </div>
-        </div>
-
-        {/* Resources Management Table / Card List */}
-        <div className="neu-card rounded-3xl border border-slate-200/70 shadow-neu-raised overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200/80 bg-[#e4ecf3] flex items-center justify-between">
-            <h2 className="font-black text-slate-800 text-xs uppercase tracking-wider flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-800" />
-              Barangay Sabang Educational Catalog (Staff Editable)
+        {/* Catalog List */}
+        {loading && items.length === 0 ? (
+          <SkeletonCardList count={4} columns={2} />
+        ) : filteredItems.length === 0 ? (
+          <div className={`${ADMIN_SURFACE} p-12 text-center`}>
+            <BookOpen className="mx-auto h-10 w-10 text-emerald-800/30" />
+            <h2 className="mt-3 text-base font-bold text-slate-800">
+              No awareness resources match these filters
             </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Reset filters or add a new educational guide for Barangay Sabang residents.
+            </p>
           </div>
-
-          {filteredItems.length === 0 ? (
-            <div className="p-12 text-center space-y-3">
-              <BookOpen className="w-8 h-8 text-slate-300 mx-auto" />
-              <p className="text-xs font-semibold text-slate-500">
-                No educational resources match the active filters or query.
-              </p>
-              <button
-                onClick={() => {
-                  setSearchQuery('');
-                  setSelectedCategory('ALL');
-                  setSelectedType('ALL');
-                  setStatusFilter('ALL');
-                }}
-                className="text-xs font-bold text-emerald-700 hover:underline"
-              >
-                Clear all filters
-              </button>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-200/70 bg-white">
-              {filteredItems.map((item) => {
-                const isPublished = item.isPublished !== false;
-                const isVideo = item.type === 'video';
-
-                return (
-                  <div
-                    key={item.id}
-                    className="p-5 sm:p-6 hover:bg-slate-50/80 transition-colors flex flex-col md:flex-row md:items-center md:justify-between gap-4"
-                  >
-                    <div className="flex items-start space-x-3.5 min-w-0 max-w-3xl">
-                      <div
-                        className={`w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 font-bold ${
-                          isVideo
-                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        }`}
-                      >
-                        {isVideo ? <Video className="w-5 h-5" /> : <BookOpen className="w-5 h-5" />}
-                      </div>
-
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                              item.badgeColor || 'bg-slate-100 text-slate-700 border-slate-300'
-                            }`}
-                          >
-                            {item.badge}
-                          </span>
-                          <span className="text-[10px] font-mono text-slate-400">
-                            {item.category} &bull; {item.durationOrReadTime}
-                          </span>
-                          {item.isCustom && (
-                            <span className="text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
-                              Custom Guide
-                            </span>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {filteredItems.map((item) => {
+              const isPublished = item.isPublished !== false;
+              return (
+                <article
+                  key={item.id}
+                  className={`${ADMIN_SURFACE} flex flex-col justify-between p-5 transition-all hover:shadow-[0_18px_36px_-18px_rgba(6,78,59,0.28)]`}
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${item.badgeColor}`}
+                        >
+                          {item.type === 'video' ? (
+                            <Video className="h-3 w-3" />
+                          ) : (
+                            <BookOpen className="h-3 w-3" />
                           )}
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${
-                              isPublished
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : 'bg-slate-100 text-slate-500 border-slate-200'
-                            }`}
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                isPublished ? 'bg-emerald-600' : 'bg-slate-400'
-                              }`}
-                            />
-                            {isPublished ? 'Published' : 'Draft / Hidden'}
-                          </span>
-                        </div>
-
-                        <h3 className="text-sm font-bold text-slate-900 leading-snug">
-                          {item.title}
-                        </h3>
-                        <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
-                          {item.subtitle || item.summary}
-                        </p>
-
-                        {item.sourceName && (
-                          <div className="text-[11px] text-slate-400 pt-0.5 flex items-center gap-1">
-                            <span>Source: {item.sourceName}</span>
-                          </div>
-                        )}
+                          {item.badge}
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            isPublished
+                              ? 'bg-emerald-50 text-emerald-800'
+                              : 'bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {isPublished ? 'Published' : 'Draft'}
+                        </span>
                       </div>
+
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+                        <Clock className="h-3 w-3 text-emerald-700" />
+                        {item.durationOrReadTime}
+                      </span>
                     </div>
 
-                    {/* Action Controls for Staff */}
-                    <div className="flex flex-wrap items-center gap-2 self-start md:self-auto flex-shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100">
-                      {/* Toggle Published */}
+                    <h3
+                      className={`${ADMIN_DISPLAY} mt-3 text-base font-extrabold leading-snug text-emerald-950`}
+                    >
+                      {item.title}
+                    </h3>
+                    {item.subtitle && (
+                      <p className="mt-1 text-xs font-semibold text-emerald-800/80">
+                        {item.subtitle}
+                      </p>
+                    )}
+                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">
+                      {item.summary}
+                    </p>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3.5">
+                    <span className="max-w-[200px] truncate text-[11px] font-medium text-slate-500">
+                      Source: {item.sourceName}
+                    </span>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
+                        type="button"
                         onClick={() => handleTogglePublished(item)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                        className={`rounded-xl border px-3 py-1.5 text-[11px] font-bold transition-colors ${
                           isPublished
-                            ? 'text-slate-600 bg-slate-50 hover:bg-slate-100 border-slate-200'
-                            : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
+                            ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                         }`}
-                        title={isPublished ? 'Unpublish from resident view' : 'Publish to resident view'}
                       >
                         {isPublished ? 'Unpublish' : 'Publish'}
                       </button>
 
-                      {/* Preview Button */}
                       <button
-                        onClick={() => {
-                          setPreviewItem(item);
-                          setShowPreviewModal(true);
-                        }}
-                        className="p-2 rounded-xl text-slate-600 hover:text-emerald-800 bg-slate-100 hover:bg-emerald-50 border border-slate-200 transition-colors"
-                        title="Preview Guide"
+                        type="button"
+                        onClick={() => setPreviewItem(item)}
                         aria-label={`Preview ${item.title}`}
+                        title="Preview resource"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
                       >
-                        <Eye className="w-4 h-4" />
+                        <Eye className="h-3.5 w-3.5" />
                       </button>
 
-                      {/* Edit Button */}
                       <button
+                        type="button"
                         onClick={() => handleOpenEdit(item)}
-                        className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 shadow-neu-xs transition-colors inline-flex items-center gap-1.5"
-                        title="Edit Resource"
                         aria-label={`Edit ${item.title}`}
+                        title="Edit resource"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
                       >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Edit</span>
+                        <Edit3 className="h-3.5 w-3.5" />
                       </button>
 
-                      {/* Delete Button */}
                       <button
-                        onClick={() => {
-                          setItemToDelete(item);
-                          setShowDeleteModal(true);
-                        }}
-                        className="p-2 rounded-xl text-slate-400 hover:text-rose-600 bg-slate-100 hover:bg-rose-50 border border-slate-200 transition-colors"
-                        title="Delete Resource"
+                        type="button"
+                        onClick={() => setItemToDelete(item)}
                         aria-label={`Delete ${item.title}`}
+                        title="Delete resource"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Modal: Create or Edit Educational Resource */}
-        {showEditModal && (
-          <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="resource-modal-title"
-              className="neu-modal rounded-3xl border border-slate-200/70 max-w-2xl w-full p-6 sm:p-7 space-y-5 shadow-neu-raised my-8"
-            >
-              <div className="flex items-center justify-between border-b pb-3.5">
-                <div className="flex items-center space-x-2">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-100/70 text-emerald-800 flex items-center justify-center font-bold">
-                    <BookOpen className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 id="resource-modal-title" className="font-bold text-slate-900 text-base">
-                      {editingItem ? 'Edit Awareness Hub Resource' : 'Add New Awareness Resource'}
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Staff content editor with instant resident synchronization
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setShowEditModal(false)}
-                  className="text-slate-400 hover:text-slate-600 p-1"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveResource} className="space-y-4 text-xs">
-                {/* Type & Category Row */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Resource Type
-                    </label>
-                    <select
-                      value={formData.type}
-                      onChange={(e) => setFormData({ ...formData, type: e.target.value as any })}
-                      className="w-full px-3 py-2 border rounded-xl bg-slate-50 text-slate-800 font-medium focus:ring-2 focus:ring-emerald-600"
-                    >
-                      <option value="article">Educational Article / Guide</option>
-                      <option value="video">Instructional Video Guide</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Core Topic Category
-                    </label>
-                    <select
-                      value={formData.category}
-                      onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
-                      className="w-full px-3 py-2 border rounded-xl bg-slate-50 text-slate-800 font-medium focus:ring-2 focus:ring-emerald-600"
-                    >
-                      <option value="SEGREGATION">Segregation & 3Rs</option>
-                      <option value="SUSTAINABLE_DEV">Republic Act 9003 & SDGs</option>
-                      <option value="COMPOSTING">Composting & DIY Reduction</option>
-                      <option value="VIDEOS">Video Media</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Title */}
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Resource Title <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.title}
-                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                    placeholder="e.g. Master Guide: Household Segregation & Clean Bin Preparation"
-                    className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-emerald-600"
-                  />
-                </div>
-
-                {/* Subtitle */}
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Subtitle / Summary Heading
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.subtitle}
-                    onChange={(e) => setFormData({ ...formData, subtitle: e.target.value })}
-                    placeholder="Brief 1-line overview of the educational module"
-                    className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-emerald-600"
-                  />
-                </div>
-
-                {/* Duration & Badge */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Read Time / Watch Duration
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.durationOrReadTime}
-                      onChange={(e) => setFormData({ ...formData, durationOrReadTime: e.target.value })}
-                      placeholder="e.g. 5 min read or 8 min watch"
-                      className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-emerald-600"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Card Badge Label
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.badge}
-                      onChange={(e) => setFormData({ ...formData, badge: e.target.value })}
-                      placeholder="e.g. Pillar 1: The Law or Verified Video Guide"
-                      className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-emerald-600"
-                    />
-                  </div>
-                </div>
-
-                {/* Video URLs (if video type) */}
-                {formData.type === 'video' && (
-                  <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-200/80 space-y-3">
-                    <span className="text-[11px] font-bold text-blue-900 flex items-center gap-1">
-                      <Video className="w-3.5 h-3.5 text-blue-700" />
-                      Video Stream Embed Details
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
-                          YouTube Embed URL
-                        </label>
-                        <input
-                          type="url"
-                          value={formData.videoUrl}
-                          onChange={(e) => setFormData({ ...formData, videoUrl: e.target.value })}
-                          placeholder="https://www.youtube-nocookie.com/embed/..."
-                          className="w-full px-3 py-1.5 border rounded-lg bg-white text-slate-900"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
-                          Direct Watch Link
-                        </label>
-                        <input
-                          type="url"
-                          value={formData.externalWatchUrl}
-                          onChange={(e) => setFormData({ ...formData, externalWatchUrl: e.target.value })}
-                          placeholder="https://www.youtube.com/watch?v=..."
-                          className="w-full px-3 py-1.5 border rounded-lg bg-white text-slate-900"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Source Attribution & Link */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Author / Official Source Name
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.sourceName}
-                      onChange={(e) => setFormData({ ...formData, sourceName: e.target.value })}
-                      placeholder="e.g. DENR EMB / Republic Act 9003"
-                      className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-emerald-600"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Official Reference / Statute URL
-                    </label>
-                    <input
-                      type="url"
-                      value={formData.articleUrl}
-                      onChange={(e) => setFormData({ ...formData, articleUrl: e.target.value })}
-                      placeholder="https://lawphil.net/statutes/repacts/..."
-                      className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-emerald-600"
-                    />
-                  </div>
-                </div>
-
-                {/* Summary */}
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Executive Summary (displayed on overview cards)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={formData.summary}
-                    onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
-                    placeholder="Concise overview explaining why this guide matters for residents..."
-                    className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-emerald-600"
-                  />
-                </div>
-
-                {/* Content Paragraphs */}
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Full Article Content (separate paragraphs by blank line)
-                  </label>
-                  <textarea
-                    rows={5}
-                    value={formData.contentRaw}
-                    onChange={(e) => setFormData({ ...formData, contentRaw: e.target.value })}
-                    placeholder="Enter detailed educational sections. Separate each distinct paragraph with an empty line..."
-                    className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 font-mono text-[11px] focus:ring-2 focus:ring-emerald-600"
-                  />
-                </div>
-
-                {/* Key Takeaways */}
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Key Actionable Takeaways (one takeaway per line)
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={formData.takeawaysRaw}
-                    onChange={(e) => setFormData({ ...formData, takeawaysRaw: e.target.value })}
-                    placeholder="Always rinse and dry recyclables before placing in bins&#10;Open burning carries barangay citation fines&#10;Turn compost weekly for oxygen flow"
-                    className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 text-[11px] focus:ring-2 focus:ring-emerald-600"
-                  />
-                </div>
-
-                {/* Published Checkbox */}
-                <div className="flex items-center space-x-2.5 pt-1">
-                  <input
-                    type="checkbox"
-                    id="isPublished"
-                    checked={formData.isPublished}
-                    onChange={(e) => setFormData({ ...formData, isPublished: e.target.checked })}
-                    className="w-4 h-4 text-emerald-700 rounded border-slate-300 focus:ring-emerald-600"
-                  />
-                  <label htmlFor="isPublished" className="text-xs font-semibold text-slate-800">
-                    Publish immediately to Resident Awareness Hub
-                  </label>
-                </div>
-
-                {/* Action Buttons */}
-                <div className="flex justify-end gap-2.5 pt-4 border-t border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setShowEditModal(false)}
-                    className="px-4 py-2 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl font-medium transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-5 py-2 text-white bg-emerald-800 hover:bg-emerald-900 rounded-xl font-bold transition-all shadow-neu-xs"
-                  >
-                    {editingItem ? 'Save Changes' : 'Create & Publish'}
-                  </button>
-                </div>
-              </form>
-            </div>
+                </article>
+              );
+            })}
           </div>
         )}
 
-        {/* Modal: Preview Resource */}
-        {showPreviewModal && previewItem && (
-          <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="preview-modal-title"
-              className="neu-modal rounded-3xl border border-slate-200/70 max-w-xl w-full p-6 sm:p-7 space-y-4 shadow-neu-raised my-8"
-            >
-              <div className="flex items-center justify-between border-b pb-3">
-                <div className="flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-emerald-800" />
-                  <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">
-                    Resident View Preview
-                  </span>
-                </div>
-                <button
-                  onClick={() => setShowPreviewModal(false)}
-                  className="text-slate-400 hover:text-slate-600"
+        {/* Create / Edit Modal */}
+        <AdminModal
+          isOpen={showEditModal}
+          onClose={() => setShowEditModal(false)}
+          title={editingItem ? 'Edit Awareness Hub Resource' : 'Add New Awareness Resource'}
+          subtitle="Educational content is immediately synchronized with the Resident Awareness Hub."
+          icon={BookOpen}
+          maxWidthClass="max-w-2xl"
+        >
+          <form onSubmit={handleSaveResource} className="space-y-4 text-xs">
+            {modalError && (
+              <AdminFeedbackBanner
+                type="error"
+                text={modalError}
+                onDismiss={() => setModalError(null)}
+              />
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block font-bold uppercase tracking-wider text-slate-600">
+                  Format Type
+                </label>
+                <select
+                  value={formData.type}
+                  onChange={(e) =>
+                    setFormData({ ...formData, type: e.target.value as 'article' | 'video' })
+                  }
+                  className={ADMIN_SELECT}
                 >
-                  <X className="w-5 h-5" />
-                </button>
+                  <option value="article">Article / Reading Guide</option>
+                  <option value="video">Video Media</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1.5 block font-bold uppercase tracking-wider text-slate-600">
+                  Topic Category
+                </label>
+                <select
+                  value={formData.category}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      category: e.target.value as
+                        | 'VIDEOS'
+                        | 'SEGREGATION'
+                        | 'SUSTAINABLE_DEV'
+                        | 'COMPOSTING',
+                    })
+                  }
+                  className={ADMIN_SELECT}
+                >
+                  <option value="SEGREGATION">Segregation &amp; 3Rs</option>
+                  <option value="SUSTAINABLE_DEV">Republic Act 9003 &amp; SDGs</option>
+                  <option value="COMPOSTING">Composting &amp; DIY Reduction</option>
+                  <option value="VIDEOS">Video Media</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-bold text-slate-700">
+                Resource Title <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={formData.title}
+                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                placeholder="e.g. Master Guide: Household Segregation & Clean Bin Preparation"
+                className={ADMIN_INPUT}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-bold text-slate-700">
+                Subtitle / Summary Heading
+              </label>
+              <input
+                type="text"
+                value={formData.subtitle}
+                onChange={(e) => setFormData({ ...formData, subtitle: e.target.value })}
+                placeholder="Brief 1-line overview of the educational module"
+                className={ADMIN_INPUT}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block font-bold text-slate-700">
+                  Read Time / Watch Duration
+                </label>
+                <input
+                  type="text"
+                  value={formData.durationOrReadTime}
+                  onChange={(e) =>
+                    setFormData({ ...formData, durationOrReadTime: e.target.value })
+                  }
+                  placeholder="e.g. 5 min read or 8 min watch"
+                  className={ADMIN_INPUT}
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block font-bold text-slate-700">
+                  Card Badge Label
+                </label>
+                <input
+                  type="text"
+                  value={formData.badge}
+                  onChange={(e) => setFormData({ ...formData, badge: e.target.value })}
+                  placeholder="e.g. Pillar 1: The Law or Verified Video Guide"
+                  className={ADMIN_INPUT}
+                />
+              </div>
+            </div>
+
+            {formData.type === 'video' && (
+              <div className="space-y-3 rounded-2xl border border-sky-200 bg-sky-50/70 p-4">
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-sky-900">
+                  <Video className="h-3.5 w-3.5 text-sky-700" />
+                  Video Stream Embed Details
+                </span>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                      YouTube Embed URL
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.videoUrl}
+                      onChange={(e) => setFormData({ ...formData, videoUrl: e.target.value })}
+                      placeholder="https://www.youtube-nocookie.com/embed/..."
+                      className={ADMIN_INPUT}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                      Direct Watch Link
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.externalWatchUrl}
+                      onChange={(e) =>
+                        setFormData({ ...formData, externalWatchUrl: e.target.value })
+                      }
+                      placeholder="https://www.youtube.com/watch?v=..."
+                      className={ADMIN_INPUT}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block font-bold text-slate-700">
+                  Author / Official Source Name
+                </label>
+                <input
+                  type="text"
+                  value={formData.sourceName}
+                  onChange={(e) => setFormData({ ...formData, sourceName: e.target.value })}
+                  placeholder="e.g. DENR EMB / Republic Act 9003"
+                  className={ADMIN_INPUT}
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block font-bold text-slate-700">
+                  Official Reference / Statute URL
+                </label>
+                <input
+                  type="url"
+                  value={formData.articleUrl}
+                  onChange={(e) => setFormData({ ...formData, articleUrl: e.target.value })}
+                  placeholder="https://lawphil.net/statutes/repacts/..."
+                  className={ADMIN_INPUT}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-bold text-slate-700">
+                Executive Summary (displayed on overview cards)
+              </label>
+              <textarea
+                rows={2}
+                value={formData.summary}
+                onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
+                placeholder="Concise overview explaining why this guide matters for residents..."
+                className={ADMIN_INPUT}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-bold text-slate-700">
+                Full Article Content (separate paragraphs by blank line)
+              </label>
+              <textarea
+                rows={4}
+                value={formData.contentRaw}
+                onChange={(e) => setFormData({ ...formData, contentRaw: e.target.value })}
+                placeholder="Enter detailed educational sections. Separate each distinct paragraph with an empty line..."
+                className={`${ADMIN_INPUT} font-mono text-[11px]`}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-bold text-slate-700">
+                Key Actionable Takeaways (one takeaway per line)
+              </label>
+              <textarea
+                rows={3}
+                value={formData.takeawaysRaw}
+                onChange={(e) => setFormData({ ...formData, takeawaysRaw: e.target.value })}
+                placeholder="Always rinse and dry recyclables before placing in bins&#10;Open burning carries barangay citation fines"
+                className={`${ADMIN_INPUT} text-[11px]`}
+              />
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-emerald-900/10 bg-emerald-50/50 p-3">
+              <input
+                type="checkbox"
+                checked={formData.isPublished}
+                onChange={(e) => setFormData({ ...formData, isPublished: e.target.checked })}
+                className="h-4 w-4 rounded border-emerald-400 text-emerald-700 focus:ring-emerald-600"
+              />
+              <span className="font-bold text-emerald-950">
+                Publish immediately to the Resident Awareness Hub
+              </span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowEditModal(false)}
+                className={ADMIN_BTN_SECONDARY}
+              >
+                Cancel
+              </button>
+              <button type="submit" className={ADMIN_BTN_PRIMARY}>
+                {editingItem ? 'Save Changes' : 'Create & Publish'}
+              </button>
+            </div>
+          </form>
+        </AdminModal>
+
+        {/* Preview Modal */}
+        <AdminModal
+          isOpen={Boolean(previewItem)}
+          onClose={() => setPreviewItem(null)}
+          title={previewItem?.title || ''}
+          subtitle={previewItem?.subtitle}
+          icon={BookOpen}
+          maxWidthClass="max-w-2xl"
+        >
+          {previewItem && (
+            <div className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`rounded-full border px-2.5 py-0.5 font-bold ${previewItem.badgeColor}`}>
+                  {previewItem.badge}
+                </span>
+                <span className="text-slate-500">{previewItem.durationOrReadTime}</span>
+                <span className="text-slate-400">&bull;</span>
+                <span className="font-medium text-slate-600">{previewItem.sourceName}</span>
               </div>
 
-              <div className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${previewItem.badgeColor}`}
-                  >
-                    {previewItem.badge}
-                  </span>
-                  <span className="text-[11px] text-slate-400 font-mono">
-                    {previewItem.durationOrReadTime}
-                  </span>
-                </div>
-
-                <h3 id="preview-modal-title" className="text-base font-black text-slate-900 leading-snug">
-                  {previewItem.title}
-                </h3>
-                <p className="text-xs text-slate-600 font-medium leading-relaxed">
-                  {previewItem.subtitle}
-                </p>
-
-                <div className="p-3 bg-emerald-50/60 rounded-xl border border-emerald-100 text-xs text-slate-700 leading-relaxed">
-                  <strong>Summary: </strong>
+              {previewItem.summary && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-emerald-950">
                   {previewItem.summary}
                 </div>
+              )}
 
-                <div className="space-y-2 text-xs text-slate-700 max-h-60 overflow-y-auto pr-1">
-                  <span className="font-bold text-slate-800 block text-[11px] uppercase tracking-wider">
-                    Content Sections:
-                  </span>
-                  {previewItem.content.map((p, idx) => (
-                    <p key={idx} className="leading-relaxed bg-slate-50 p-2 rounded-lg border border-slate-100">
-                      {p}
-                    </p>
-                  ))}
-                </div>
-
-                {previewItem.keyTakeaways.length > 0 && (
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1 text-xs">
-                    <span className="font-bold text-slate-800 block text-[11px] uppercase tracking-wider">
-                      Key Takeaways:
-                    </span>
-                    <ul className="list-disc list-inside space-y-0.5 text-slate-600">
-                      {previewItem.keyTakeaways.map((t, idx) => (
-                        <li key={idx}>{t}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+              <div className="space-y-2.5 leading-relaxed text-slate-700">
+                {previewItem.content.map((paragraph, idx) => (
+                  <p key={idx}>{paragraph}</p>
+                ))}
               </div>
 
-              <div className="flex justify-end pt-3 border-t">
+              {previewItem.keyTakeaways.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <h4 className="mb-2 flex items-center gap-1.5 font-bold text-slate-900">
+                    <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                    Key Resident Takeaways
+                  </h4>
+                  <ul className="space-y-1.5 text-slate-700">
+                    {previewItem.keyTakeaways.map((tip, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+                        <span>{tip}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="flex justify-end border-t border-slate-100 pt-3">
                 <button
-                  onClick={() => setShowPreviewModal(false)}
-                  className="px-4 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  type="button"
+                  onClick={() => setPreviewItem(null)}
+                  className={ADMIN_BTN_SECONDARY}
                 >
                   Close Preview
                 </button>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </AdminModal>
 
-        {/* Modal: Confirm Delete */}
-        {showDeleteModal && itemToDelete && (
-          <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="delete-dialog-title"
-              className="neu-modal rounded-3xl border border-rose-200 max-w-sm w-full p-6 space-y-4 shadow-neu-raised"
-            >
-              <div className="flex items-center space-x-2 text-rose-700">
-                <AlertCircle className="w-5 h-5 flex-shrink-0" />
-                <h3 id="delete-dialog-title" className="font-bold text-slate-900 text-base">
-                  Remove Educational Resource?
-                </h3>
-              </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Are you sure you want to remove <strong>"{itemToDelete.title}"</strong> from the Awareness Hub? Residents will no longer see this guide.
-              </p>
-              <div className="flex justify-end gap-2 pt-2 border-t">
-                <button
-                  type="button"
-                  onClick={() => setShowDeleteModal(false)}
-                  className="px-3.5 py-1.5 text-xs text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteConfirm}
-                  className="px-4 py-1.5 text-xs text-white bg-rose-700 hover:bg-rose-800 rounded-lg font-bold"
-                >
-                  Confirm Delete
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* Confirm Delete */}
+        <AdminConfirmDialog
+          isOpen={Boolean(itemToDelete)}
+          title="Delete Awareness Resource?"
+          message={
+            itemToDelete
+              ? `Remove "${itemToDelete.title}" from the Awareness Hub catalog? This cannot be undone unless defaults are reset.`
+              : ''
+          }
+          confirmLabel="Delete Resource"
+          tone="danger"
+          onConfirm={handleDeleteConfirm}
+          onCancel={() => setItemToDelete(null)}
+        />
+
+        {/* Confirm Reset Defaults */}
+        <AdminConfirmDialog
+          isOpen={showResetConfirm}
+          title="Restore Official Verified Catalog?"
+          message="Reset the Awareness Hub catalog back to the original verified baseline? Custom articles will be cleared."
+          confirmLabel="Restore Baseline"
+          tone="primary"
+          onConfirm={handleConfirmResetDefaults}
+          onCancel={() => setShowResetConfirm(false)}
+        />
       </div>
     </ProtectedRoute>
   );
@@ -1038,10 +911,10 @@ export default function AdminAwarenessPage() {
   return (
     <Suspense
       fallback={
-        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
-          <BookOpen className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
-          Loading educational catalog...
-        </div>
+        <PortalNavigationSkeleton
+          mode="content"
+          label="Loading Awareness Hub manager..."
+        />
       }
     >
       <AdminAwarenessContent />

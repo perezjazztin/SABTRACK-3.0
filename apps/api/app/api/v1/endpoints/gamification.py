@@ -1,5 +1,6 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -7,7 +8,13 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission, require_role, verify_csrf
 from app.core.security import Permission, UserRole
 from app.core.websocket import ws_manager
+from app.modules.gamification.models import PointsLedger, TransactionType
 from app.modules.identity.models import User
+from app.modules.notifications.user_notifications import (
+    create_notifications_for_users,
+    get_active_user_ids_by_roles,
+    resolve_entity_notifications,
+)
 from app.modules.gamification.schemas import (
     InitiativeCreate,
     InitiativeRead,
@@ -95,7 +102,30 @@ def complete_article_reading_endpoint(
     current_user: User = Depends(require_role(UserRole.RESIDENT)),
 ):
     try:
-        return complete_article_reading(db, current_user.id, payload.session_id)
+        result = complete_article_reading(db, current_user.id, payload.session_id)
+        if result.points_awarded > 0:
+            latest_entry = db.scalar(
+                select(PointsLedger)
+                .where(
+                    PointsLedger.resident_id == current_user.id,
+                    PointsLedger.transaction_type == TransactionType.ARTICLE_READ_AWARD,
+                )
+                .order_by(desc(PointsLedger.id))
+            )
+            if latest_entry:
+                create_notifications_for_users(
+                    db,
+                    [current_user.id],
+                    module="points",
+                    sub_key="history",
+                    event_type="POINTS_AWARDED",
+                    entity_type="points_ledger",
+                    entity_id=latest_entry.id,
+                    dedup_key=f"ledger:{latest_entry.id}",
+                    title=f"+{latest_entry.points} SAB-Points Awarded",
+                    message=latest_entry.description,
+                )
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
@@ -112,9 +142,32 @@ def awareness_heartbeat_endpoint(
     current_user: User = Depends(require_role(UserRole.RESIDENT)),
 ):
     try:
-        return record_awareness_heartbeat(
+        result = record_awareness_heartbeat(
             db, current_user.id, payload.resource_id, payload.session_id
         )
+        if result.points_awarded > 0:
+            latest_entry = db.scalar(
+                select(PointsLedger)
+                .where(
+                    PointsLedger.resident_id == current_user.id,
+                    PointsLedger.transaction_type == TransactionType.ARTICLE_READ_AWARD,
+                )
+                .order_by(desc(PointsLedger.id))
+            )
+            if latest_entry:
+                create_notifications_for_users(
+                    db,
+                    [current_user.id],
+                    module="points",
+                    sub_key="history",
+                    event_type="POINTS_AWARDED",
+                    entity_type="points_ledger",
+                    entity_id=latest_entry.id,
+                    dedup_key=f"ledger:{latest_entry.id}",
+                    title=f"+{latest_entry.points} SAB-Points Awarded",
+                    message=latest_entry.description,
+                )
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
@@ -235,6 +288,19 @@ def review_redemption_endpoint(
     """Approve, cancel, or fulfill a resident's in-app academic demonstration voucher."""
     try:
         redemption = review_redemption(db, redemption_id, current_user.id, payload)
+        create_notifications_for_users(
+            db,
+            [redemption.resident_id],
+            module="points",
+            sub_key="history",
+            event_type=f"REDEMPTION_{redemption.status.value}",
+            entity_type="redemption",
+            entity_id=redemption.id,
+            dedup_key=f"redemption_review:{redemption.id}:{redemption.status.value}",
+            title=f"Reward Voucher {redemption.claim_code} {redemption.status.value.title()}",
+            message=redemption.review_notes or f"Reward: {redemption.reward_name}",
+            supersede_existing_unread=True,
+        )
         ws_manager.broadcast_sync({
             "type": "REDEMPTION_REVIEWED",
             "entity": "redemptions",
@@ -271,6 +337,36 @@ def create_initiative_endpoint(
 ):
     """Publish a new civic initiative with SAB-Points reward value."""
     initiative = create_initiative(db, payload)
+    resident_ids = get_active_user_ids_by_roles(db, [UserRole.RESIDENT])
+    create_notifications_for_users(
+        db,
+        resident_ids,
+        module="points",
+        sub_key="tasks",
+        event_type="INITIATIVE_CREATED",
+        entity_type="initiative",
+        entity_id=initiative.id,
+        dedup_key=f"initiative:{initiative.id}",
+        title=f"New Clean-Up Campaign: {initiative.title}",
+        message=f"+{initiative.points_reward} SAB-Points · {initiative.event_date}",
+    )
+    staff_admin_ids = get_active_user_ids_by_roles(
+        db,
+        [UserRole.BARANGAY_STAFF, UserRole.BARANGAY_ADMIN],
+        exclude_user_id=current_user.id,
+    )
+    create_notifications_for_users(
+        db,
+        staff_admin_ids,
+        module="participation",
+        sub_key="initiatives",
+        event_type="INITIATIVE_CREATED",
+        entity_type="initiative",
+        entity_id=initiative.id,
+        dedup_key=f"initiative:{initiative.id}",
+        title=f"New Clean-Up Campaign: {initiative.title}",
+        message=f"+{initiative.points_reward} SAB-Points · {initiative.event_date}",
+    )
     ws_manager.broadcast_sync({"type": "INITIATIVE_CREATED", "entity": "initiatives", "id": initiative.id})
     return initiative
 
@@ -289,6 +385,23 @@ def submit_claim_endpoint(
 ):
     """Submit proof of participation in an initiative or verified waste segregation."""
     claim = submit_claim(db, current_user.id, payload)
+    personnel_ids = get_active_user_ids_by_roles(
+        db,
+        [UserRole.BARANGAY_STAFF, UserRole.BARANGAY_ADMIN],
+        exclude_user_id=current_user.id,
+    )
+    create_notifications_for_users(
+        db,
+        personnel_ids,
+        module="participation",
+        sub_key="PENDING",
+        event_type="CLAIM_SUBMITTED",
+        entity_type="claim",
+        entity_id=claim.id,
+        dedup_key=f"claim_submitted:{claim.id}",
+        title=f"New Participation Claim: {claim.activity_title}",
+        message=claim.description[:200],
+    )
     ws_manager.broadcast_sync({"type": "CLAIM_SUBMITTED", "entity": "claims", "id": claim.id})
     return claim
 
@@ -327,6 +440,47 @@ def review_claim_endpoint(
     """Approve or reject a participation claim. Approved claims automatically post to points_ledger."""
     try:
         claim = review_claim(db, claim_id, current_user.id, payload)
+        status_label = "Approved" if claim.status == ClaimStatus.APPROVED else "Rejected"
+        create_notifications_for_users(
+            db,
+            [claim.resident_id],
+            module="points",
+            sub_key="history",
+            event_type=f"CLAIM_{claim.status.value}",
+            entity_type="claim",
+            entity_id=claim.id,
+            dedup_key=f"claim_review:{claim.id}:{claim.status.value}",
+            title=f"Participation Claim {status_label}: {claim.activity_title}",
+            message=claim.review_notes or f"Your participation claim was {status_label.lower()}.",
+            supersede_existing_unread=True,
+        )
+        if claim.status == ClaimStatus.APPROVED:
+            bonus_entry = db.scalar(
+                select(PointsLedger).where(
+                    PointsLedger.resident_id == claim.resident_id,
+                    PointsLedger.task_key == "waste_warrior",
+                )
+            )
+            if bonus_entry:
+                create_notifications_for_users(
+                    db,
+                    [claim.resident_id],
+                    module="points",
+                    sub_key="history",
+                    event_type="POINTS_AWARDED",
+                    entity_type="points_ledger",
+                    entity_id=bonus_entry.id,
+                    dedup_key=f"ledger:{bonus_entry.id}",
+                    title=f"+{bonus_entry.points} SAB-Points Milestone Bonus",
+                    message=bonus_entry.description,
+                )
+
+        resolve_entity_notifications(
+            db,
+            entity_type="claim",
+            entity_id=claim.id,
+            sub_key="PENDING",
+        )
         ws_manager.broadcast_sync({
             "type": "CLAIM_REVIEWED",
             "entity": "claims",

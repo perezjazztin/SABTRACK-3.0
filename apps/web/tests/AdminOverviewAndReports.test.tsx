@@ -1,0 +1,285 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import React from 'react';
+import AdminDashboard from '@/app/admin/page';
+import AdminReportsPage from '@/app/admin/reports/page';
+import * as authContext from '@/lib/auth-context';
+import * as apiClient from '@/lib/api-client';
+import * as notificationContext from '@/lib/notification-context';
+import * as awarenessCatalog from '@/lib/awareness-catalog';
+import { WasteReport } from '@/types/reports';
+import { ClaimItem } from '@/types/gamification';
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/admin',
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({
+    push: vi.fn(),
+    replace: vi.fn(),
+  }),
+}));
+
+vi.mock('@/lib/use-realtime-sync', () => ({
+  useRealtimeSync: vi.fn(),
+}));
+
+const sampleReports: WasteReport[] = [
+  {
+    id: 101,
+    resident_id: 10,
+    resident_name: 'Juan Dela Cruz',
+    area_id: 1,
+    area_name: 'Purok 2',
+    title: 'Blocked Drainage Near Market',
+    category: 'ILLEGAL_DUMPING',
+    description: 'Plastic bags piled by drainage inlet.',
+    location_text: 'Purok 2 Market Gate',
+    latitude: null,
+    longitude: null,
+    status: 'SUBMITTED',
+    photo_url: null,
+    admin_notes: null,
+    is_demo_data: false,
+    created_at: '2026-10-01T08:00:00Z',
+    updated_at: '2026-10-01T08:00:00Z',
+    status_history: [],
+  },
+  {
+    id: 102,
+    resident_id: 11,
+    resident_name: 'Ana Reyes',
+    area_id: 2,
+    area_name: 'Purok 5',
+    title: 'Cleared Alley Trash Pile',
+    category: 'UNCOLLECTED_GARBAGE',
+    description: 'Already hauled away.',
+    location_text: 'Purok 5 Alley',
+    latitude: null,
+    longitude: null,
+    status: 'RESOLVED',
+    photo_url: null,
+    admin_notes: 'Collected by morning dispatch',
+    is_demo_data: false,
+    created_at: '2026-09-29T08:00:00Z',
+    updated_at: '2026-10-02T10:00:00Z',
+    status_history: [],
+  },
+];
+
+const sampleClaims: ClaimItem[] = [
+  {
+    id: 501,
+    resident_id: 10,
+    resident_name: 'Maria Clara',
+    activity_title: 'Purok 3 Segregation Proof',
+    activity_type: 'SEGREGATION',
+    description: 'Clean three-bin sorting.',
+    points_requested: 25,
+    status: 'PENDING',
+    created_at: '2026-10-02T09:00:00Z',
+  },
+  {
+    id: 502,
+    resident_id: 11,
+    resident_name: 'Jose Rizal',
+    activity_title: 'Old Clean-Up Verified',
+    activity_type: 'CLEANUP_DRIVE',
+    description: 'Attended drive.',
+    points_requested: 50,
+    points_awarded: 50,
+    status: 'APPROVED',
+    created_at: '2026-09-20T09:00:00Z',
+  },
+];
+
+describe('Admin Overview & Reports Portals', () => {
+  const markEntityRead = vi.fn().mockResolvedValue(undefined);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    awarenessCatalog.resetAwarenessCatalog();
+
+    const mockNotif: notificationContext.NotificationContextValue = {
+      summary: {
+        total_unread: 1,
+        module_counts: { reports: 1 },
+        sub_counts: {},
+        unread_entities: { report: [101] },
+      },
+      loading: false,
+      refreshNotifications: vi.fn().mockResolvedValue(undefined),
+      getModuleUnread: (mod: string) => (mod === 'reports' ? 1 : 0),
+      getSubUnread: () => 0,
+      isEntityUnread: (_type: string, id: string | number) => Number(id) === 101,
+      markOneRead: vi.fn().mockResolvedValue(undefined),
+      markEntityRead,
+      markAllModuleRead: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.spyOn(notificationContext, 'useOptionalNotifications').mockReturnValue(mockNotif);
+
+    vi.spyOn(apiClient, 'getAllReports').mockResolvedValue({
+      items: sampleReports,
+      total: sampleReports.length,
+    });
+    vi.spyOn(apiClient, 'getAllClaims').mockResolvedValue(sampleClaims);
+    vi.spyOn(apiClient, 'getAdvisories').mockResolvedValue({ items: [] });
+    vi.spyOn(apiClient, 'getSchedules').mockResolvedValue({ items: [] });
+    vi.spyOn(apiClient, 'getAnnouncements').mockResolvedValue({ items: [], total: 0 });
+  });
+
+  it('AdminDashboard prioritizes unresolved reports and pending claims in actionable queues for BARANGAY_ADMIN', async () => {
+    const authMock: ReturnType<typeof authContext.useAuth> = {
+      user: {
+        id: 101,
+        email: 'admin@sabtrack.local',
+        full_name: 'Kapitan Admin',
+        role: 'BARANGAY_ADMIN',
+        is_active: true,
+        area_id: null,
+        created_at: '2026-01-01T00:00:00Z',
+      },
+      permissions: [
+        'reports:review',
+        'participation:review',
+        'analytics:read',
+        'schedules:manage',
+        'users:manage',
+      ],
+      isAuthenticated: true,
+      loading: false,
+      isLoggingOut: false,
+      error: null,
+      login: vi.fn(),
+      loginWithFace: vi.fn(),
+      logout: vi.fn(),
+      refreshSession: vi.fn(),
+      hasRole: vi.fn().mockReturnValue(true),
+      hasPermission: vi.fn().mockReturnValue(true),
+    };
+    vi.spyOn(authContext, 'useAuth').mockReturnValue(authMock);
+
+    render(<AdminDashboard />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Executive Governance Controls')).toBeInTheDocument();
+      expect(screen.getByText('Blocked Drainage Near Market')).toBeInTheDocument();
+    });
+
+    const reviewHeading = screen.getByRole('heading', { name: 'Immediate Review Queue' });
+    const reviewSection = reviewHeading.closest('section')!;
+    expect(within(reviewSection).getByText('Blocked Drainage Near Market')).toBeInTheDocument();
+    expect(within(reviewSection).queryByText('Cleared Alley Trash Pile')).not.toBeInTheDocument();
+
+    expect(screen.getByText('Purok 3 Segregation Proof')).toBeInTheDocument();
+    const activitySection = screen
+      .getByRole('heading', { name: /Recent Completed Decisions/i })
+      .closest('section')!;
+    expect(within(activitySection).getByText('Cleared Alley Trash Pile')).toBeInTheDocument();
+  });
+
+  it('AdminDashboard shows Staff Awareness Hub spotlight instead of Executive Controls for BARANGAY_STAFF', async () => {
+    const authMock: ReturnType<typeof authContext.useAuth> = {
+      user: {
+        id: 102,
+        email: 'staff@sabtrack.local',
+        full_name: 'Kagawad Staff',
+        role: 'BARANGAY_STAFF',
+        is_active: true,
+        area_id: null,
+        created_at: '2026-01-01T00:00:00Z',
+      },
+      permissions: ['reports:review', 'participation:review'],
+      isAuthenticated: true,
+      loading: false,
+      isLoggingOut: false,
+      error: null,
+      login: vi.fn(),
+      loginWithFace: vi.fn(),
+      logout: vi.fn(),
+      refreshSession: vi.fn(),
+      hasRole: vi.fn().mockReturnValue(true),
+      hasPermission: vi.fn().mockReturnValue(true),
+    };
+    vi.spyOn(authContext, 'useAuth').mockReturnValue(authMock);
+
+    render(<AdminDashboard />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Staff Full Edit Access')).toBeInTheDocument();
+      expect(screen.getByText(/Awareness Hub & Community Education/i)).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText('Executive Governance Controls')).not.toBeInTheDocument();
+  });
+
+  it('AdminReportsPage supports live search filtering and opens status update modal cleanly', async () => {
+    const authMock: ReturnType<typeof authContext.useAuth> = {
+      user: {
+        id: 102,
+        email: 'staff@sabtrack.local',
+        full_name: 'Kagawad Staff',
+        role: 'BARANGAY_STAFF',
+        is_active: true,
+        area_id: null,
+        created_at: '2026-01-01T00:00:00Z',
+      },
+      permissions: ['reports:review'],
+      isAuthenticated: true,
+      loading: false,
+      isLoggingOut: false,
+      error: null,
+      login: vi.fn(),
+      loginWithFace: vi.fn(),
+      logout: vi.fn(),
+      refreshSession: vi.fn(),
+      hasRole: vi.fn().mockReturnValue(true),
+      hasPermission: vi.fn().mockReturnValue(true),
+    };
+    vi.spyOn(authContext, 'useAuth').mockReturnValue(authMock);
+
+    const mockUpdate = vi.spyOn(apiClient, 'updateReportStatus').mockResolvedValue({
+      ...sampleReports[0],
+      status: 'IN_PROGRESS',
+    });
+
+    render(<AdminReportsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Blocked Drainage Near Market')).toBeInTheDocument();
+      expect(screen.getByText('Cleared Alley Trash Pile')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText('Search waste reports'), {
+      target: { value: 'Drainage' },
+    });
+
+    expect(screen.getByText('Blocked Drainage Near Market')).toBeInTheDocument();
+    expect(screen.queryByText('Cleared Alley Trash Pile')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Update Status' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Update Report #101 Status')).toBeInTheDocument();
+    });
+
+    expect(markEntityRead).toHaveBeenCalledWith('report', 101);
+
+    fireEvent.change(
+      screen.getByPlaceholderText('e.g. Sanitation crew dispatched. Waste cleared and inspected.'),
+      { target: { value: 'Dispatching eco-patrol crew.' } }
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Status Change/i }));
+
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledWith(
+        101,
+        expect.objectContaining({
+          status: 'UNDER_REVIEW',
+          remarks: 'Dispatching eco-patrol crew.',
+        })
+      );
+    });
+  });
+});

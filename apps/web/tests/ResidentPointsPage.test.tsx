@@ -171,13 +171,13 @@ describe('ResidentPointsPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Civic Tasks' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Claim +25 pts' }));
-    fireEvent.change(screen.getByLabelText('Activity Title'), {
+    fireEvent.change(screen.getByLabelText(/Activity title/i), {
       target: { value: 'Sorted recyclables' },
     });
-    fireEvent.change(screen.getByLabelText('Description of Work Done'), {
+    fireEvent.change(screen.getByLabelText(/Description of work done/i), {
       target: { value: 'Sorted household recyclables for collection.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Submit Claim' }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit claim/i }));
 
     await waitFor(() => {
       expect(submitClaim).toHaveBeenCalledWith(
@@ -222,13 +222,13 @@ describe('ResidentPointsPage', () => {
     fireEvent.click(within(task).getByRole('button', { name: 'Claim again +25 pts' }));
 
     expect(
-      await screen.findByRole('heading', { name: 'Claim SAB-Points for Civic Action' })
+      await screen.findByRole('heading', { name: /Claim SAB-Points/i })
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('Activity Title')).toHaveValue('Proper Waste Segregation');
-    fireEvent.change(screen.getByLabelText('Description of Work Done'), {
+    expect(screen.getByLabelText(/Activity title/i)).toHaveValue('Proper Waste Segregation');
+    fireEvent.change(screen.getByLabelText(/Description of work done/i), {
       target: { value: 'Separated household recyclables.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Submit Claim' }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit claim/i }));
 
     await waitFor(() => {
       expect(submitClaim).toHaveBeenCalledWith(
@@ -254,7 +254,7 @@ describe('ResidentPointsPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Redeem Rewards' }));
 
-    expect(await screen.findByRole('button', { name: 'Need 80 more pts' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: /Earn 80 more pts/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Out of stock' })).toBeDisabled();
   });
 
@@ -272,12 +272,15 @@ describe('ResidentPointsPage', () => {
     render(<ResidentPointsPage />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Redeem Rewards' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Redeem Now' }));
+    const rewardName = await screen.findByText('Demo Eco Kit');
+    const rewardCard = rewardName.closest('article');
+    expect(rewardCard).not.toBeNull();
+    fireEvent.click(within(rewardCard as HTMLElement).getByRole('button', { name: /Redeem now/i }));
 
-    const confirmation = screen.getByRole('dialog', { name: 'Confirm Redemption' });
-    const balance = within(confirmation).getByText('Your Balance').parentElement;
+    const confirmation = screen.getByRole('dialog', { name: /Confirm redemption/i });
+    const balance = within(confirmation).getByText('Balance').parentElement;
     const cost = within(confirmation).getByText('Cost').parentElement;
-    const remaining = within(confirmation).getByText('Remaining').parentElement;
+    const remaining = within(confirmation).getByText('Left').parentElement;
     expect(balance).not.toBeNull();
     expect(cost).not.toBeNull();
     expect(remaining).not.toBeNull();
@@ -291,11 +294,14 @@ describe('ResidentPointsPage', () => {
     render(<ResidentPointsPage />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Redeem Rewards' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Redeem Now' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Redemption' }));
+    const rewardName = await screen.findByText('Demo Eco Kit');
+    const rewardCard = rewardName.closest('article');
+    expect(rewardCard).not.toBeNull();
+    fireEvent.click(within(rewardCard as HTMLElement).getByRole('button', { name: /Redeem now/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm redemption/i }));
 
     expect(await screen.findByText('AB12CD34')).toBeInTheDocument();
-    expect(screen.getByText('Redemption Successful!')).toBeInTheDocument();
+    expect(screen.getByText('Reward unlocked!')).toBeInTheDocument();
   });
 
   it('shows cancellation status and both redemption and refund ledger entries in history', async () => {
@@ -340,8 +346,8 @@ describe('ResidentPointsPage', () => {
 
     expect(await screen.findByText('CANCELLED')).toBeInTheDocument();
     expect(screen.getByText('PENDING')).toBeInTheDocument();
-    expect(screen.getByText('REWARD REFUND')).toBeInTheDocument();
-    expect(screen.getByText('-80 pts')).toBeInTheDocument();
+    expect(await screen.findByText(/REWARD REFUND/)).toBeInTheDocument();
+    expect(screen.getAllByText('-80 pts').length).toBeGreaterThan(0);
     expect(screen.getByText('+80 pts')).toBeInTheDocument();
   });
 
@@ -404,7 +410,7 @@ describe('ResidentPointsPage', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     render(<ResidentPointsPage />);
 
-    expect(await screen.findByText('Unable to load your SAB-Points data.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('rewards: Catalog unavailable');
     fireEvent.click(screen.getByRole('button', { name: 'Redeem Rewards' }));
     expect(screen.queryByText('No rewards available at the moment.')).not.toBeInTheDocument();
   });

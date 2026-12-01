@@ -25,7 +25,7 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
 
     // Brand and Page Headings
     expect(screen.getByRole('heading', { name: /Register as a Resident/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /SABTRACK 3\.0/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^SABTRACK$/i })).toBeInTheDocument();
 
     // ID & Biometric Verification Section
     expect(screen.getByRole('heading', { name: /Government ID &.*Biometric Verification/i })).toBeInTheDocument();

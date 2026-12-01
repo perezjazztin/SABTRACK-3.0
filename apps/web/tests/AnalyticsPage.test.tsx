@@ -6,7 +6,43 @@ import * as authContext from '@/lib/auth-context';
 import * as apiClient from '@/lib/api-client';
 import { AnalyticsOverviewResponse } from '@/types/analytics';
 
+const mockReplace = vi.fn();
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+    replace: mockReplace,
+    refresh: vi.fn(),
+  }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+
 const mockAnalyticsData: AnalyticsOverviewResponse = {
+  filters: {
+    days: null,
+    start_date: null,
+    end_date: null,
+    area_id: null,
+    category: null,
+    status: null,
+    granularity: 'daily',
+    horizon_days: 7,
+    dataset_mode: 'all',
+  },
+  dataset_profile: {
+    dataset_mode: 'all',
+    total_reports_in_scope: 24,
+    production_reports_count: 24,
+    demo_reports_count: 0,
+    contains_demo_data: false,
+    is_demonstration_only: false,
+    data_start_date: '2026-10-01',
+    data_end_date: '2026-10-30',
+    span_days: 30,
+    active_observation_days: 24,
+    geocoded_reports_count: 6,
+    scope_notice: 'Operational production records only (24 verified barangay report(s)).',
+  },
   total_reports: 24,
   open_reports: 6,
   resolved_reports: 18,
@@ -16,15 +52,18 @@ const mockAnalyticsData: AnalyticsOverviewResponse = {
     { category: 'ILLEGAL_DUMPING', count: 9, percentage: 37.5 },
   ],
   status_distribution: [
-    { status: 'SUBMITTED', count: 3 },
-    { status: 'IN_PROGRESS', count: 3 },
-    { status: 'RESOLVED', count: 18 },
+    { status: 'SUBMITTED', count: 3, percentage: 12.5 },
+    { status: 'IN_PROGRESS', count: 3, percentage: 12.5 },
+    { status: 'RESOLVED', count: 18, percentage: 75.0 },
   ],
   area_hotspots: [
     {
       area_id: 1,
       area_name: 'Purok 1 Centro',
       report_count: 14,
+      open_count: 4,
+      resolved_count: 10,
+      rejected_count: 0,
       percentage: 58.3,
       severity_level: 'CRITICAL',
     },
@@ -32,6 +71,9 @@ const mockAnalyticsData: AnalyticsOverviewResponse = {
       area_id: 2,
       area_name: 'Purok 2 Riverside',
       report_count: 10,
+      open_count: 2,
+      resolved_count: 8,
+      rejected_count: 0,
       percentage: 41.7,
       severity_level: 'ELEVATED',
     },
@@ -42,24 +84,41 @@ const mockAnalyticsData: AnalyticsOverviewResponse = {
     median_resolution_days: 1.2,
   },
   community_engagement: {
+    total_claims_submitted: 15,
     total_claims_awarded: 12,
+    total_claims_rejected: 2,
+    total_claims_pending: 1,
+    claim_approval_rate_pct: 85.7,
+    claim_rejection_rate_pct: 14.3,
     total_points_distributed: 600,
     active_initiatives_count: 3,
+    ledger_breakdown: [
+      { transaction_type: 'CLAIM_AWARD', entry_count: 12, total_points: 600 },
+    ],
+    participation_trend: [
+      {
+        date: '2026-10-25',
+        claims_submitted: 3,
+        claims_approved: 2,
+        claims_rejected: 0,
+        points_net: 100,
+      },
+    ],
   },
   decision_insights: [
     {
       title: 'Critical Waste Hotspot: Purok 1 Centro',
       level: 'CRITICAL',
       observation: 'Purok 1 Centro accounts for 58.3% of all community complaints.',
-      recommendation: 'Deploy an immediate supplementary waste collection truck.',
+      recommendation: 'Coordinate focused barangay inspection in Purok 1 Centro.',
     },
   ],
-  procedure_step: 'Step 6: Visual Indicators & Decision Support',
   generated_at: new Date().toISOString(),
   descriptive: {
     total_reports: 24,
     open_reports: 6,
     resolved_reports: 18,
+    rejected_reports: 0,
     resolution_rate_pct: 75.0,
     avg_resolution_days: 1.45,
     median_resolution_days: 1.2,
@@ -68,254 +127,462 @@ const mockAnalyticsData: AnalyticsOverviewResponse = {
     active_initiatives_count: 3,
     category_distribution: [
       { category: 'UNCOLLECTED_GARBAGE', count: 15, percentage: 62.5 },
+      { category: 'ILLEGAL_DUMPING', count: 9, percentage: 37.5 },
     ],
     status_distribution: [
-      { status: 'RESOLVED', count: 18 },
+      { status: 'RESOLVED', count: 18, percentage: 75.0 },
+      { status: 'SUBMITTED', count: 3, percentage: 12.5 },
+      { status: 'IN_PROGRESS', count: 3, percentage: 12.5 },
     ],
     area_hotspots: [
       {
         area_id: 1,
         area_name: 'Purok 1 Centro',
         report_count: 14,
+        open_count: 4,
+        resolved_count: 10,
+        rejected_count: 0,
         percentage: 58.3,
         severity_level: 'CRITICAL',
       },
     ],
+    top_locations: [
+      {
+        location_text: 'Purok 1 Waiting Shed',
+        area_name: 'Purok 1 Centro',
+        count: 6,
+        percentage: 25.0,
+      },
+    ],
+    backlog_aging: [
+      { bucket: '0-2 days', count: 2, percentage: 33.3 },
+      { bucket: '3-7 days', count: 3, percentage: 50.0 },
+      { bucket: '8-14 days', count: 1, percentage: 16.7 },
+      { bucket: '15+ days', count: 0, percentage: 0.0 },
+    ],
+    day_of_week_distribution: [
+      { day_index: 0, day_name: 'Mon', count: 6, percentage: 25.0 },
+      { day_index: 1, day_name: 'Tue', count: 3, percentage: 12.5 },
+      { day_index: 2, day_name: 'Wed', count: 4, percentage: 16.7 },
+      { day_index: 3, day_name: 'Thu', count: 3, percentage: 12.5 },
+      { day_index: 4, day_name: 'Fri', count: 4, percentage: 16.7 },
+      { day_index: 5, day_name: 'Sat', count: 2, percentage: 8.3 },
+      { day_index: 6, day_name: 'Sun', count: 2, percentage: 8.3 },
+    ],
+    temporal_heatmap: [
+      { area_name: 'Purok 1 Centro', day_index: 0, day_name: 'Mon', count: 4 },
+      { area_name: 'Purok 1 Centro', day_index: 1, day_name: 'Tue', count: 2 },
+    ],
+    geographic_summary: {
+      geocoded_reports_count: 6,
+      total_reports: 24,
+      coverage_pct: 25.0,
+      points: [
+        {
+          area_id: 1,
+          area_name: 'Purok 1 Centro',
+          latitude: 13.9425,
+          longitude: 121.1645,
+          report_count: 6,
+          open_count: 2,
+        },
+      ],
+      note: '6 of 24 reports (25.0%) carry GPS coordinates.',
+    },
     daily_operational_trend: [
-      { date: '2026-10-25', submitted_count: 4, resolved_count: 3 },
+      {
+        date: '2026-10-25',
+        submitted_count: 4,
+        resolved_count: 3,
+        cumulative_submitted: 4,
+        cumulative_resolved: 3,
+      },
+    ],
+    historical_trend_series: [
+      {
+        date: '2026-10-24',
+        submitted_count: 3,
+        resolved_count: 2,
+        cumulative_submitted: 3,
+        cumulative_resolved: 2,
+      },
+      {
+        date: '2026-10-25',
+        submitted_count: 4,
+        resolved_count: 3,
+        cumulative_submitted: 7,
+        cumulative_resolved: 5,
+      },
     ],
   },
   predictive: {
+    status: 'SUFFICIENT',
+    sufficiency_message: 'OLS regression trained on 30 contiguous daily observations (24 reports).',
+    required_min_periods: 14,
+    required_min_reports: 10,
+    available_periods: 30,
+    available_reports: 24,
+    available_active_periods: 20,
+    algorithm: 'Ordinary Least Squares (OLS) Simple Linear Regression with Non-Negative Clamping',
+    prediction_target: 'Future Waste Report Count (not physical waste weight)',
+    granularity: 'daily',
     forecast_horizon_days: 7,
+    forecast_horizon_periods: 7,
+    training_period_start: '2026-10-01',
+    training_period_end: '2026-10-30',
+    dataset_size_periods: 30,
+    generated_at: new Date().toISOString(),
+    coefficients: {
+      intercept: 0.45,
+      slope_per_period: 0.032,
+      equation: 'y_hat = max(0, 0.450 + 0.0320 * t)',
+      residual_std_error: 0.62,
+    },
     trend_direction: 'UPWARD',
-    projected_weekly_reports: 28.5,
-    projected_change_pct: 18.7,
-    backlog_clearance_eta_days: 2.1,
-    projected_truck_runs_needed: 6,
-    area_risk_forecasts: [
+    projected_horizon_reports: 10.5,
+    projected_weekly_reports: 10.5,
+    recent_equivalent_reports: 8.0,
+    projected_change_pct: 31.3,
+    baseline_moving_avg_horizon: 8.4,
+    post_processing_rule: 'Clamp predicted report counts at >= 0.0 during both model evaluation and forecasting.',
+    assumptions_and_limitations: [
+      'Forecast target is citizen waste report count, not physical waste tonnage.',
+    ],
+    historical_fitted_series: [
+      { date: '2026-10-29', period_index: 28, actual_count: 1, fitted_count: 1.35 },
+      { date: '2026-10-30', period_index: 29, actual_count: 2, fitted_count: 1.38 },
+    ],
+    forecast_series: [
+      {
+        date: '2026-10-31',
+        period_index: 30,
+        predicted_count: 1.41,
+        lower_bound: 0.2,
+        upper_bound: 2.62,
+        baseline_moving_avg: 1.2,
+      },
+      {
+        date: '2026-11-01',
+        period_index: 31,
+        predicted_count: 1.44,
+        lower_bound: 0.22,
+        upper_bound: 2.66,
+        baseline_moving_avg: 1.2,
+      },
+    ],
+    area_forecasts: [
       {
         area_id: 1,
         area_name: 'Purok 1 Centro',
         historical_count: 14,
-        predicted_weekly_incidents: 16.2,
-        overflow_probability_pct: 78.5,
-        risk_level: 'HIGH_RISK',
-        predicted_dominant_category: 'UNCOLLECTED_GARBAGE',
-        proactive_dispatch_action: 'Pre-deploy secondary waste collection vehicle and schedule daily eco-patrol inspection.',
+        open_count: 4,
+        historical_share_pct: 58.3,
+        status: 'SUFFICIENT',
+        sufficiency_note: 'OLS fitted across 30 daily periods.',
+        predicted_horizon_reports: 6.2,
+        slope_per_period: 0.025,
+        trend_direction: 'UPWARD',
+        dominant_category: 'UNCOLLECTED_GARBAGE',
+        recommended_monitoring_focus: 'Prioritize audit of recurring uncollected garbage complaints.',
+      },
+      {
+        area_id: 2,
+        area_name: 'Purok 2 Riverside',
+        historical_count: 3,
+        open_count: 1,
+        historical_share_pct: 12.5,
+        status: 'INSUFFICIENT_DATA',
+        sufficiency_note: 'Suppressed: needs >= 8 reports.',
+        predicted_horizon_reports: null,
+        slope_per_period: null,
+        trend_direction: 'INSUFFICIENT_DATA',
+        dominant_category: 'ILLEGAL_DUMPING',
+        recommended_monitoring_focus: 'Continue collecting area reports.',
       },
     ],
-    model_methodology: 'Linear Trend Regression with 7-Day Moving Window & Bayesian Prior',
+  },
+  model_validation: {
+    status: 'SUFFICIENT',
+    sufficiency_message: 'Validated on 30 chronological daily periods (Train=24, Test=6, CV Folds=3).',
+    is_synthetic_demo_data: false,
+    evaluation_method: 'Chronological Holdout (24/6) & 3-Fold Expanding-Window Time-Series CV',
+    train_period: '2026-10-01 to 2026-10-24',
+    test_period: '2026-10-25 to 2026-10-30',
+    train_size: 24,
+    test_size: 6,
+    data_validation_checks: ['Zero-fill missing-day handling applied.'],
+    leakage_prevention_notes: ['Strict chronological split: training precedes testing.'],
+    in_sample_metrics: {
+      sample_size: 24,
+      mae: 0.55,
+      mse: 0.41,
+      rmse: 0.64,
+      r2: 0.34,
+      r2_note: 'Explained variance relative to mean baseline.',
+    },
+    out_of_sample_metrics: {
+      sample_size: 6,
+      mae: 0.48,
+      mse: 0.36,
+      rmse: 0.6,
+      r2: 0.28,
+      r2_note: 'Explained variance relative to mean baseline (not percentage accuracy).',
+    },
+    baseline_comparisons: [
+      {
+        model_name: '7-Period Trailing Moving Average',
+        description: 'Trailing MA baseline.',
+        mae: 0.62,
+        mse: 0.51,
+        rmse: 0.71,
+        mae_improvement_vs_model: -0.14,
+      },
+    ],
+    overfitting_assessment: {
+      diagnosis: 'BALANCED_FIT',
+      summary: 'Training RMSE and out-of-sample test RMSE remain comparable.',
+      train_rmse: 0.64,
+      test_rmse: 0.6,
+      rmse_ratio: 0.94,
+    },
+    actual_vs_predicted: [
+      {
+        date: '2026-10-24',
+        period_index: 23,
+        split: 'TRAIN',
+        actual_count: 1,
+        predicted_count: 1.1,
+        baseline_predicted: 1.2,
+        residual: -0.1,
+      },
+      {
+        date: '2026-10-25',
+        period_index: 24,
+        split: 'TEST',
+        actual_count: 2,
+        predicted_count: 1.5,
+        baseline_predicted: 1.2,
+        residual: 0.5,
+      },
+    ],
+    cv_folds: [
+      {
+        fold: 1,
+        train_start: '2026-10-01',
+        train_end: '2026-10-14',
+        test_start: '2026-10-15',
+        test_end: '2026-10-19',
+        train_size: 14,
+        test_size: 5,
+        ols_mae: 0.52,
+        ols_rmse: 0.61,
+        baseline_mae: 0.65,
+        baseline_rmse: 0.75,
+      },
+    ],
+    cv_mean_mae: 0.52,
+    cv_mean_rmse: 0.61,
+    cv_baseline_mean_mae: 0.65,
+    cv_baseline_mean_rmse: 0.75,
+    model_limitations: ['Simple linear trend assumes approximately linear drift.'],
   },
   prescriptive: {
-    optimization_strategy: 'Constrained Heuristic Resource Allocation & Risk Minimization',
-    prescribed_actions: [
+    methodology: 'Transparent Rule-Based Priority Scoring & Advisory Queueing Simulation',
+    authority_notice:
+      'Advisory recommendations only. Fleet capacities and peso cost savings are excluded.',
+    recommendations: [
       {
-        action_id: 'ACT-01',
-        title: 'Dynamic Fleet Route Reallocation: Purok 1 Centro',
-        category: 'ROUTING_AND_DISPATCH',
-        target_area_id: 1,
-        target_area_name: 'Purok 1 Centro',
-        urgency: 'IMMEDIATE',
-        rationale: 'Purok 1 Centro exhibits 78.5% waste overflow probability with 16.2 predicted incidents.',
-        prescribed_action: 'Re-route primary compactor truck to prioritize morning collection in Purok 1 Centro (Mon/Wed/Fri, 06:00-09:00 AM).',
-        required_resources: '1 4-Ton Compactor Truck, 2 Sanitation Personnel, 35L Diesel Allocation',
-        expected_impact: 'Reduces Purok 1 Centro overflow probability to < 18.0%.',
-        impact_score: 47.1,
-      },
-      {
-        action_id: 'ACT-02',
-        title: 'Targeted Civic Incentive Boost for Uncollected Garbage',
-        category: 'CIVIC_INCENTIVES',
-        target_area_id: 1,
-        target_area_name: 'Purok 1 Centro',
-        urgency: 'HIGH',
-        rationale: 'Uncollected Garbage represents the largest volume of community reports.',
-        prescribed_action: 'Activate a 1.5x SAB-Points multiplier for verified segregation claims in Purok 1 Centro for 14 days.',
-        required_resources: 'Barangay Information Officer, 500 SAB-Points Incentive Ledger Reserve',
-        expected_impact: '+35% increase in verified household segregation claims.',
-        impact_score: 35.0,
+        action_id: 'REC-01',
+        title: 'Triage Open Backlog & Aging Cases',
+        category: 'TRIAGE_BACKLOG',
+        target_area_id: null,
+        target_area_name: 'All Pending Queues',
+        priority_level: 'CRITICAL',
+        priority_score: 76.0,
+        identified_concern: '6 report(s) remain unresolved.',
+        supporting_evidence: 'Median turnaround is 1.2 days.',
+        recommended_action: 'Prioritize resolving oldest unresolved reports first.',
+        rule_or_calculation: 'Score = min(100, 20 + min(40, open_count * 1.5) + min(40, aged_gt_7d * 3.0)).',
+        assumptions_and_limitations: 'Assumes staff capacity can be allocated to backlog triage.',
       },
     ],
-    resource_allocation: {
-      recommended_truck_runs: 6,
-      optimal_fleet_distribution: [
-        {
-          vehicle_id: 'TRUCK-01 (4-Ton Compactor)',
-          assigned_purok: 'Purok 1 Centro',
-          collection_window: '06:00 AM - 09:30 AM (Mon/Wed/Fri)',
-          target_capacity_kg: 4000,
-          priority_level: 'CRITICAL',
-        },
-        {
-          vehicle_id: 'TRUCK-02 (2-Ton Mini-Dump)',
-          assigned_purok: 'Purok 2 to Purok 7 (Peripheral Secondary Routes)',
-          collection_window: '08:30 AM - 12:00 PM (Tue/Thu/Sat)',
-          target_capacity_kg: 2000,
-          priority_level: 'HIGH',
-        },
-      ],
-      personnel_deployment_count: 14,
-      patrol_frequency_recommendation: 'Twice Daily (Dawn/Dusk) in Critical Sectors; Routine Daily for Secondary Routes',
-      estimated_operational_cost_php: 11120.0,
+    default_scenario: {
+      actual_open_backlog: 6,
+      actual_historical_daily_influx: 0.8,
+      actual_historical_daily_resolution: 0.6,
+      forecast_source: 'OLS_REGRESSION',
+      baseline_projected_daily_influx: 1.5,
+      assumed_daily_resolution_capacity: 2.5,
+      influx_adjustment_pct: 0,
+      backlog_focus_share_pct: 50,
+      scenario_daily_influx: 1.5,
+      effective_backlog_clearance_per_day: 1.25,
+      net_daily_backlog_change: -1.0,
+      projected_backlog_after_7_days: 0.0,
+      projected_backlog_after_14_days: 0.0,
+      estimated_days_to_clear_backlog: 6.0,
+      backlog_trajectory_status: 'CLEARING',
+      formula_explanation: 'Net daily backlog change = 1.5 - 2.5 = -1.0/day.',
+      advisory_note: 'Advisory simulation grounded in OLS forecast average.',
     },
-    impact_simulation: {
-      baseline_projected_reports: 28.5,
-      mitigated_projected_reports: 16.8,
-      projected_risk_reduction_pct: 41.1,
-      baseline_backlog_clearance_days: 2.1,
-      mitigated_backlog_clearance_days: 0.8,
-      estimated_cost_savings_php: 10530.0,
-    },
-    enacted_kpi_target: 'Target < 48h Resolution SLA & Zero Purok Overflow',
   },
 };
+
+function setupAuth(role: 'BARANGAY_ADMIN' | 'BARANGAY_STAFF') {
+  vi.spyOn(authContext, 'useAuth').mockReturnValue({
+    user: {
+      id: role === 'BARANGAY_ADMIN' ? 1 : 2,
+      email: role === 'BARANGAY_ADMIN' ? 'admin@sabtrack.local' : 'staff@sabtrack.local',
+      role,
+      full_name: role === 'BARANGAY_ADMIN' ? 'Barangay Captain Admin' : 'Kagawad Staff',
+      is_active: true,
+      created_at: new Date().toISOString(),
+    },
+    permissions: ['analytics:read', 'reports:review'],
+    loading: false,
+    error: null,
+    isAuthenticated: true,
+    login: vi.fn(),
+    loginWithFace: vi.fn(),
+    logout: vi.fn(),
+    hasPermission: vi.fn().mockReturnValue(true),
+    hasRole: (roles: string | string[]) => {
+      const list = Array.isArray(roles) ? roles : [roles];
+      return list.includes(role);
+    },
+    refreshSession: vi.fn(),
+  });
+}
 
 describe('AdminAnalyticsPage Component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-
-    vi.spyOn(authContext, 'useAuth').mockReturnValue({
-      user: {
-        id: 3,
-        email: 'admin.demo@sabtrack.local',
-        role: 'BARANGAY_ADMIN',
-        full_name: 'Barangay Captain Admin',
-        is_active: true,
-        created_at: new Date().toISOString(),
-      },
-      permissions: ['analytics:read', 'reports:review'],
-      loading: false,
-      error: null,
-      isAuthenticated: true,
-      login: vi.fn(),
-      logout: vi.fn(),
-      hasPermission: vi.fn().mockReturnValue(true),
-      hasRole: (roles: any) => {
-        const list = Array.isArray(roles) ? roles : [roles];
-        return list.includes('BARANGAY_ADMIN');
-      },
-      refreshSession: vi.fn(),
-    });
+    vi.spyOn(apiClient, 'getScheduleAreas').mockResolvedValue([]);
+    setupAuth('BARANGAY_ADMIN');
   });
 
-  it('renders executive analytics and 6-stage pipeline banner', async () => {
+  it('renders unified overview KPIs, 3-pillar summary, and decision insights', async () => {
     vi.spyOn(apiClient, 'getAnalyticsOverview').mockResolvedValue(mockAnalyticsData);
 
     render(<AdminAnalyticsPage />);
 
-    expect(screen.getByText(/Executive Business Analytics/i)).toBeInTheDocument();
-    expect(screen.getByText(/Formal 6-Stage Business Analytics Procedure/i)).toBeInTheDocument();
-    expect(screen.getByText(/RA 10173 Sanitized/i)).toBeInTheDocument();
-
+    expect(screen.getByText(/Business Analytics & Decision Intelligence/i)).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByText('24')).toBeInTheDocument();
+      expect(screen.getAllByText('24').length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText('75%')).toBeInTheDocument();
       expect(screen.getByText('600')).toBeInTheDocument();
-    });
-  });
-
-  it('displays geographic hotspot matrix and decision support insight', async () => {
-    vi.spyOn(apiClient, 'getAnalyticsOverview').mockResolvedValue(mockAnalyticsData);
-
-    render(<AdminAnalyticsPage />);
-
-    await waitFor(() => {
-      expect(screen.getAllByText('Purok 1 Centro').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText('Critical Hotspot')).toBeInTheDocument();
       expect(screen.getByText(/Critical Waste Hotspot: Purok 1 Centro/i)).toBeInTheDocument();
-      expect(screen.getByText(/Deploy an immediate supplementary waste collection truck/i)).toBeInTheDocument();
     });
   });
 
-  it('renders predictive forecasting results and risk matrix', async () => {
+  it('switches across Descriptive, Predictive, Model Validation, and Prescriptive tabs', async () => {
     vi.spyOn(apiClient, 'getAnalyticsOverview').mockResolvedValue(mockAnalyticsData);
+    const simSpy = vi.spyOn(apiClient, 'simulatePrescriptiveScenario').mockResolvedValue({
+      ...mockAnalyticsData.prescriptive.default_scenario,
+      assumed_daily_resolution_capacity: 4.0,
+      net_daily_backlog_change: -2.5,
+      estimated_days_to_clear_backlog: 2.4,
+    });
 
     render(<AdminAnalyticsPage />);
+    await waitFor(() => expect(screen.getByText('75%')).toBeInTheDocument());
+
+    // 1. Descriptive Tab
+    fireEvent.click(screen.getByRole('button', { name: /Descriptive Analytics/i }));
+    expect(screen.getByText(/Unresolved Backlog Aging/i)).toBeInTheDocument();
+    expect(screen.getByText(/Frequently Reported Locations/i)).toBeInTheDocument();
+    expect(screen.getByText('Purok 1 Waiting Shed')).toBeInTheDocument();
+
+    // 2. Predictive Tab
+    fireEvent.click(screen.getByRole('button', { name: /Predictive Analytics/i }));
+    expect(screen.getByText('y_hat = max(0, 0.450 + 0.0320 * t)')).toBeInTheDocument();
+    expect(screen.getByText(/Insufficient Area Data/i)).toBeInTheDocument();
+
+    // 3. Model Validation Tab
+    fireEvent.click(screen.getByRole('button', { name: /Model Validation/i }));
+    expect(screen.getByText(/Out-of-Sample MAE/i)).toBeInTheDocument();
+    expect(screen.getByText('0.480')).toBeInTheDocument();
+    expect(screen.getByText('0.600')).toBeInTheDocument();
+    expect(screen.getByText('BALANCED FIT')).toBeInTheDocument();
+    expect(screen.getByText(/7-Period Trailing Moving Average/i)).toBeInTheDocument();
+
+    // 4. Prescriptive Tab + Interactive What-If Scenario Simulator
+    fireEvent.click(screen.getByRole('button', { name: /Prescriptive Analytics/i }));
+    expect(screen.getByText(/Triage Open Backlog & Aging Cases/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Run Scenario/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Predictive Analytics & Operational Forecasts/i)).toBeInTheDocument();
-      expect(screen.getAllByText('28.5').length).toBeGreaterThanOrEqual(1); // Projected weekly
-      expect(screen.getAllByText('6').length).toBeGreaterThanOrEqual(2); // Open reports and truck runs
-      expect(screen.getAllByText('2.1d').length).toBeGreaterThanOrEqual(1); // Clearance ETA
-      expect(screen.getByText(/High Overflow Risk/i)).toBeInTheDocument();
-      expect(screen.getByText('78.5%')).toBeInTheDocument();
-      expect(screen.getByText(/Pre-deploy secondary waste collection vehicle/i)).toBeInTheDocument();
+      expect(simSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('2.4d')).toBeInTheDocument();
     });
   });
 
-  it('renders View-Only access mode banner for BARANGAY_STAFF', async () => {
-    vi.spyOn(authContext, 'useAuth').mockReturnValue({
-      user: {
-        id: 2,
-        email: 'staff.demo@sabtrack.local',
-        role: 'BARANGAY_STAFF',
-        full_name: 'Kagawad Staff',
-        is_active: true,
-        created_at: new Date().toISOString(),
+  it('suppresses forecasts and validation metrics when historical data is insufficient', async () => {
+    const insufficientData: AnalyticsOverviewResponse = {
+      ...mockAnalyticsData,
+      total_reports: 3,
+      open_reports: 2,
+      resolved_reports: 1,
+      resolution_rate_pct: 33.3,
+      predictive: {
+        ...mockAnalyticsData.predictive,
+        status: 'INSUFFICIENT_DATA',
+        sufficiency_message:
+          'Insufficient historical observations for reliable OLS forecasting. Requires at least 14 contiguous daily periods.',
+        projected_horizon_reports: null,
+        projected_weekly_reports: null,
+        coefficients: null,
+        forecast_series: [],
+        historical_fitted_series: [],
       },
-      permissions: ['analytics:read', 'reports:review'],
-      loading: false,
-      error: null,
-      isAuthenticated: true,
-      login: vi.fn(),
-      logout: vi.fn(),
-      hasPermission: vi.fn().mockReturnValue(true),
-      hasRole: (roles: any) => {
-        const list = Array.isArray(roles) ? roles : [roles];
-        return list.includes('BARANGAY_STAFF');
+      model_validation: {
+        ...mockAnalyticsData.model_validation,
+        status: 'INSUFFICIENT_DATA',
+        sufficiency_message:
+          'Chronological holdout and expanding-window validation suppressed: requires at least 21 contiguous daily observations.',
+        out_of_sample_metrics: null,
+        in_sample_metrics: null,
+        baseline_comparisons: [],
+        cv_folds: [],
+        actual_vs_predicted: [],
+        overfitting_assessment: null,
       },
-      refreshSession: vi.fn(),
-    });
+    };
 
+    vi.spyOn(apiClient, 'getAnalyticsOverview').mockResolvedValue(insufficientData);
+    render(<AdminAnalyticsPage />);
+
+    await waitFor(() => expect(screen.getAllByText('3').length).toBeGreaterThanOrEqual(1));
+
+    fireEvent.click(screen.getByRole('button', { name: /Predictive Analytics/i }));
+    expect(screen.getByText(/Forecasting Suppressed/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Model Validation/i }));
+    expect(screen.getByText(/Model Evaluation Suppressed/i)).toBeInTheDocument();
+  });
+
+  it('renders View-Only access mode banner for BARANGAY_STAFF and hides AI narrative generation', async () => {
+    setupAuth('BARANGAY_STAFF');
     vi.spyOn(apiClient, 'getAnalyticsOverview').mockResolvedValue(mockAnalyticsData);
 
     render(<AdminAnalyticsPage />);
 
     expect(screen.getByText('Staff View-Only Access Mode')).toBeInTheDocument();
     expect(screen.getByText('Read-Only')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Summarize Reports/i })).not.toBeInTheDocument();
   });
 
-  it('allows BARANGAY_ADMIN to summarize reports and download/print official PDF memorandum', async () => {
-    vi.spyOn(authContext, 'useAuth').mockReturnValue({
-      user: {
-        id: 1,
-        email: 'admin@sabtrack.local',
-        role: 'BARANGAY_ADMIN',
-        full_name: 'Barangay Captain Admin',
-        is_active: true,
-        created_at: new Date().toISOString(),
-      },
-      permissions: ['analytics:read', 'reports:review'],
-      loading: false,
-      error: null,
-      isAuthenticated: true,
-      login: vi.fn(),
-      logout: vi.fn(),
-      hasPermission: vi.fn().mockReturnValue(true),
-      hasRole: (roles: any) => {
-        const list = Array.isArray(roles) ? roles : [roles];
-        return list.includes('BARANGAY_ADMIN');
-      },
-      refreshSession: vi.fn(),
-    });
-
+  it('allows BARANGAY_ADMIN to synthesize and print official grounded memorandum', async () => {
     vi.spyOn(apiClient, 'getAnalyticsOverview').mockResolvedValue(mockAnalyticsData);
-
-    const mockNarrative = {
+    const spyNarrative = vi.spyOn(apiClient, 'getReportNarrativeSummary').mockResolvedValue({
       title: 'Official Solid Waste Governance Executive Decision-Support Memorandum',
-      executive_summary: 'Barangay Sabang recorded 24 community reports with 75% resolution rate. Purok 1 Centro requires supplementary collection.',
-      key_findings: [
-        'Resolution efficiency is at 75%.',
-        'Purok 1 Centro is the primary hotspot.',
-        'Forecast projects stable trend.',
-      ],
-      recommended_actions: [
-        'Dispatch immediate truck to Purok 1 Centro.',
-        'Enforce segregation advisory bulletins.',
-      ],
-      model_used: 'deterministic-municipal-synthesis-engine',
+      executive_summary:
+        'Barangay Sabang logged 24 community reports with 75% resolution rate.',
+      key_findings: ['Resolution rate is 75%.', 'Purok 1 Centro is primary hotspot.'],
+      recommended_actions: ['[CRITICAL] REC-01: Prioritize oldest reports.'],
+      model_used: 'deterministic-grounded-analytics-engine',
       generated_at: new Date().toISOString(),
-      governance_disclaimer: 'Draft Decision-Support Aid (RA 10173 Protected).',
+      governance_disclaimer: 'Zero resident PII (RA 10173).',
       metrics_snapshot: {
         total_reports: 24,
         open_reports: 6,
@@ -324,61 +591,26 @@ describe('AdminAnalyticsPage Component', () => {
         avg_resolution_days: 1.45,
         primary_hotspot: 'Purok 1 Centro',
         dominant_category: 'Uncollected Garbage',
-        trend_direction: 'STABLE',
-        projected_weekly_reports: 12.0,
-        backlog_clearance_eta_days: 2.3,
+        trend_direction: 'UPWARD',
+        projected_weekly_reports: 10.5,
         total_claims_awarded: 12,
         total_points_distributed: 600,
       },
-    };
-
-    const spyNarrative = vi.spyOn(apiClient, 'getReportNarrativeSummary').mockResolvedValue(mockNarrative);
+    });
     const spyPrint = vi.spyOn(window, 'print').mockImplementation(() => {});
 
     render(<AdminAnalyticsPage />);
 
-    // Admin should see Summarize Reports buttons
-    const summarizeBtns = screen.getAllByRole('button', { name: /Summarize Reports/i });
-    expect(summarizeBtns.length).toBeGreaterThanOrEqual(1);
-
-    // Click Summarize Reports
-    fireEvent.click(summarizeBtns[0]);
+    const btns = screen.getAllByRole('button', { name: /Summarize Reports/i });
+    fireEvent.click(btns[0]);
 
     await waitFor(() => {
       expect(spyNarrative).toHaveBeenCalledTimes(1);
       expect(screen.getByText(/Executive Narrative Overview/i)).toBeInTheDocument();
-      expect(screen.getAllByText(/Barangay Sabang recorded 24 community reports/i).length).toBeGreaterThanOrEqual(1);
     });
 
-    // Check Download / Print PDF button
     const printBtn = screen.getByRole('button', { name: /Download \/ Print PDF/i });
-    expect(printBtn).toBeInTheDocument();
-
     fireEvent.click(printBtn);
     expect(spyPrint).toHaveBeenCalledTimes(1);
-  });
-
-  it('renders prescriptive analytics results, actions, and simulation metrics', async () => {
-    vi.spyOn(apiClient, 'getAnalyticsOverview').mockResolvedValue(mockAnalyticsData);
-
-    render(<AdminAnalyticsPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText(/Prescriptive Analytics & Resource Optimization Plan/i)).toBeInTheDocument();
-      expect(screen.getByText('-41.1%')).toBeInTheDocument(); // Simulated Risk Mitigation
-      expect(screen.getByText('16.8')).toBeInTheDocument(); // Mitigated Weekly Influx
-      expect(screen.getByText('0.8d')).toBeInTheDocument(); // Compressed Clearance
-      expect(screen.getByText(/₱10,530/i)).toBeInTheDocument(); // Budget Savings
-      expect(screen.getByText(/Dynamic Fleet Route Reallocation: Purok 1 Centro/i)).toBeInTheDocument();
-      expect(screen.getByText(/Immediate Directive/i)).toBeInTheDocument();
-      expect(screen.getByText('TRUCK-01 (4-Ton Compactor)')).toBeInTheDocument();
-    });
-
-    // Test switching to Prescriptive tab
-    const prescriptiveTabBtn = screen.getByRole('button', { name: /Prescriptive \(Action Plan\)/i });
-    expect(prescriptiveTabBtn).toBeInTheDocument();
-    fireEvent.click(prescriptiveTabBtn);
-
-    expect(screen.getByText(/Prescriptive Analytics & Resource Optimization Plan/i)).toBeInTheDocument();
   });
 });

@@ -105,6 +105,12 @@ describe('AdminUsersPage Component', () => {
     fireEvent.click(screen.getByText('Reactivate'));
 
     await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate Account' }));
+
+    await waitFor(() => {
       expect(mockUpdateStatus).toHaveBeenCalledWith(1, true);
     });
   });

@@ -141,30 +141,31 @@ def verify_analytics_state(expected_trend: str = "UPWARD") -> None:
         print(f"  - Resolution Rate: {overview.resolution_rate_pct}%")
         print(f"  - Avg Resolution Days: {overview.resolution_performance.avg_resolution_days} days")
         print(f"  - Median Resolution Days: {overview.resolution_performance.median_resolution_days} days")
+        print(f"  - Predictive Status: {overview.predictive.status}")
         print(f"  - Trend Direction: {overview.predictive.trend_direction} (Expected: {expected_trend})")
         print(f"  - Projected Weekly Reports: {overview.predictive.projected_weekly_reports}")
-        print(f"  - Projected Truck Runs: {overview.predictive.projected_truck_runs_needed}")
+        assert overview.predictive.status == "SUFFICIENT"
         assert overview.predictive.trend_direction == expected_trend, f"Expected trend {expected_trend}, got {overview.predictive.trend_direction}"
+        assert overview.model_validation.status == "SUFFICIENT"
+        assert overview.model_validation.is_synthetic_demo_data is True
 
-        # 8. Risk Level Representation
-        risk_levels_present = {item.risk_level for item in overview.predictive.area_risk_forecasts}
-        print(f"[CHECK 9] Area Risk Level Scenarios Present: {risk_levels_present}")
-        assert "HIGH_RISK" in risk_levels_present, "HIGH_RISK scenario missing!"
-        assert "MODERATE_RISK" in risk_levels_present, "MODERATE_RISK scenario missing!"
-        assert "LOW_RISK" in risk_levels_present, "LOW_RISK scenario missing!"
-        for rf in overview.predictive.area_risk_forecasts:
-            print(f"  - {rf.area_name:32}: Overflow Prob={rf.overflow_probability_pct:4.1f}% | Risk={rf.risk_level:13} | Dominant={rf.predicted_dominant_category}")
+        # 8. Area Forecast Sufficiency Representation
+        statuses_present = {item.status for item in overview.predictive.area_forecasts}
+        print(f"[CHECK 9] Area Forecast Sufficiency Tiers Present: {statuses_present}")
+        assert "SUFFICIENT" in statuses_present
+        assert "INSUFFICIENT_DATA" in statuses_present
+        for rf in overview.predictive.area_forecasts:
+            print(f"  - {rf.area_name:32}: Status={rf.status:17} | Pred={rf.predicted_horizon_reports} | Dominant={rf.dominant_category}")
 
         # 9. Prescriptive Analytics Verification
-        print(f"[CHECK 10] Prescriptive Analytics Actions & Simulation:")
+        print(f"[CHECK 10] Prescriptive Analytics Recommendations & Queueing Simulation:")
         prescriptive = overview.prescriptive
         assert prescriptive is not None
-        assert len(prescriptive.prescribed_actions) >= 3
-        for act in prescriptive.prescribed_actions:
-            print(f"  - [{act.urgency:9}] {act.action_id}: {act.title}")
-        print(f"  - Recommended Truck Runs: {prescriptive.resource_allocation.recommended_truck_runs}")
-        print(f"  - Projected Risk Reduction: {prescriptive.impact_simulation.projected_risk_reduction_pct}%")
-        print(f"  - Estimated Operational Savings: PHP {prescriptive.impact_simulation.estimated_cost_savings_php:,.2f}")
+        assert len(prescriptive.recommendations) >= 2
+        for rec in prescriptive.recommendations:
+            print(f"  - [{rec.priority_level:8}] {rec.action_id} ({rec.priority_score}): {rec.title}")
+        print(f"  - Scenario Trajectory: {prescriptive.default_scenario.backlog_trajectory_status}")
+        print(f"  - Projected 7d Backlog: {prescriptive.default_scenario.projected_backlog_after_7_days}")
 
         # 10. Gamification & Ledger Verification
         claims_awarded = db.scalar(select(func.count(ParticipationClaim.id)).where(ParticipationClaim.status == ClaimStatus.APPROVED))

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { Suspense, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
@@ -12,8 +12,6 @@ import {
   BarChart3,
   Megaphone,
   Users,
-  Lock,
-  ChevronDown,
   Clock,
   AlertCircle,
   RefreshCw,
@@ -29,13 +27,14 @@ import {
   Activity,
   TrendingUp,
   Zap,
+  FlaskConical,
   User,
   ShieldCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth-context';
-import { getAllReports, getAllClaims } from '@/lib/api-client';
-import { useRealtimeSync } from '@/lib/use-realtime-sync';
+import { useOptionalNotifications } from '@/lib/notification-context';
+import { SidebarNav, SidebarNavItem, SidebarSubNavItem } from '@/components/dashboard/SidebarNav';
 
 export interface AdminSubNavItem {
   id: string;
@@ -136,13 +135,14 @@ export const ADMIN_NAV: AdminNavItem[] = [
     icon: CalendarDays,
     minRole: 'BARANGAY_STAFF',
     viewOnlyForStaff: true,
+    badgeKey: 'schedules_total',
   },
   {
     label: 'Community Participation',
     href: '/admin/participation',
     icon: Award,
     minRole: 'BARANGAY_STAFF',
-    badgeKey: 'claims_pending',
+    badgeKey: 'participation_total',
     children: [
       {
         id: 'claims-pending',
@@ -187,6 +187,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
         icon: Sparkles,
         paramName: 'tab',
         paramValue: 'initiatives',
+        badgeKey: 'participation_initiatives',
       },
     ],
   },
@@ -196,6 +197,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
     icon: BookOpen,
     minRole: 'BARANGAY_STAFF',
     staffOnly: true,
+    badgeKey: 'awareness_total',
     children: [
       {
         id: 'awareness-all',
@@ -245,6 +247,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
     icon: BarChart3,
     minRole: 'BARANGAY_STAFF',
     viewOnlyForStaff: true,
+    badgeKey: 'analytics_total',
     children: [
       {
         id: 'analytics-all',
@@ -271,6 +274,14 @@ export const ADMIN_NAV: AdminNavItem[] = [
         paramValue: 'predictive',
       },
       {
+        id: 'analytics-validation',
+        label: 'Model Validation',
+        href: '/admin/analytics?tab=validation',
+        icon: FlaskConical,
+        paramName: 'tab',
+        paramValue: 'validation',
+      },
+      {
         id: 'analytics-prescriptive',
         label: 'Prescriptive (Action Plan)',
         href: '/admin/analytics?tab=prescriptive',
@@ -285,6 +296,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
     href: '/admin/announcements',
     icon: Megaphone,
     minRole: 'BARANGAY_STAFF',
+    badgeKey: 'announcements_total',
   },
   {
     label: 'User Management',
@@ -293,6 +305,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
     minRole: 'BARANGAY_STAFF',
     viewOnlyForStaff: true,
     adminOnlyChildren: true,
+    badgeKey: 'users_total',
     children: [
       {
         id: 'users-all',
@@ -301,6 +314,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
         icon: Layers,
         paramName: 'role',
         paramValue: 'ALL',
+        badgeKey: 'users_total',
       },
       {
         id: 'users-residents',
@@ -309,6 +323,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
         icon: User,
         paramName: 'role',
         paramValue: 'RESIDENT',
+        badgeKey: 'users_resident',
       },
       {
         id: 'users-staff',
@@ -317,6 +332,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
         icon: ShieldCheck,
         paramName: 'role',
         paramValue: 'BARANGAY_STAFF',
+        badgeKey: 'users_staff',
       },
       {
         id: 'users-admins',
@@ -325,6 +341,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
         icon: ShieldAlert,
         paramName: 'role',
         paramValue: 'BARANGAY_ADMIN',
+        badgeKey: 'users_admin',
       },
     ],
   },
@@ -333,10 +350,17 @@ export const ADMIN_NAV: AdminNavItem[] = [
 interface AdminNavMenuProps {
   onNavigate?: () => void;
   className?: string;
+  collapsed?: boolean;
+  ariaLabel?: string;
 }
 
-function AdminNavMenuContent({ onNavigate, className }: AdminNavMenuProps) {
-  const pathname = usePathname();
+function AdminNavMenuContent({
+  onNavigate,
+  className,
+  collapsed = false,
+  ariaLabel = 'Administrative Portal Navigation',
+}: AdminNavMenuProps) {
+  const pathname = usePathname() || '';
   let searchParams: URLSearchParams | null = null;
   try {
     // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -346,82 +370,76 @@ function AdminNavMenuContent({ onNavigate, className }: AdminNavMenuProps) {
   }
 
   const { user } = useAuth();
-  const [expandedHref, setExpandedHref] = useState<string | null>(null);
-  const [counts, setCounts] = useState<Record<string, number>>({});
+  const { getModuleUnread, getSubUnread } = useOptionalNotifications();
 
-  // Fetch real-time count badges for queue triage
-  const fetchCounts = useCallback(async () => {
-    try {
-      const [reportsData, claimsData] = await Promise.allSettled([
-        getAllReports(),
-        getAllClaims(),
-      ]);
+  const counts = useMemo<Record<string, number>>(() => {
+    const claimsPending = getSubUnread('participation', 'PENDING');
+    const claimsApproved = getSubUnread('participation', 'APPROVED');
+    const claimsRejected = getSubUnread('participation', 'REJECTED');
 
-      const newCounts: Record<string, number> = {};
+    return {
+      reports_total: getModuleUnread('reports'),
+      reports_submitted: getSubUnread('reports', 'SUBMITTED'),
+      reports_under_review: getSubUnread('reports', 'UNDER_REVIEW'),
+      reports_in_progress: getSubUnread('reports', 'IN_PROGRESS'),
+      reports_resolved: getSubUnread('reports', 'RESOLVED'),
+      reports_rejected: getSubUnread('reports', 'REJECTED'),
+      schedules_total: getModuleUnread('schedules'),
+      participation_total: getModuleUnread('participation'),
+      claims_pending: claimsPending,
+      claims_approved: claimsApproved,
+      claims_rejected: claimsRejected,
+      claims_total: claimsPending + claimsApproved + claimsRejected,
+      participation_initiatives: getSubUnread('participation', 'initiatives'),
+      awareness_total: getModuleUnread('awareness'),
+      analytics_total: getModuleUnread('analytics'),
+      announcements_total: getModuleUnread('announcements'),
+      users_total: getModuleUnread('users'),
+      users_resident: getSubUnread('users', 'RESIDENT'),
+      users_staff: getSubUnread('users', 'BARANGAY_STAFF'),
+      users_admin: getSubUnread('users', 'BARANGAY_ADMIN'),
+    };
+  }, [getModuleUnread, getSubUnread]);
 
-      if (reportsData.status === 'fulfilled' && reportsData.value?.items) {
-        const items = reportsData.value.items;
-        newCounts.reports_total = items.length;
-        newCounts.reports_submitted = items.filter((r) => r.status === 'SUBMITTED').length;
-        newCounts.reports_under_review = items.filter((r) => r.status === 'UNDER_REVIEW').length;
-        newCounts.reports_in_progress = items.filter((r) => r.status === 'IN_PROGRESS').length;
-        newCounts.reports_resolved = items.filter((r) => r.status === 'RESOLVED').length;
-        newCounts.reports_rejected = items.filter((r) => r.status === 'REJECTED').length;
-      }
-
-      if (claimsData.status === 'fulfilled' && Array.isArray(claimsData.value)) {
-        const claims = claimsData.value;
-        newCounts.claims_total = claims.length;
-        newCounts.claims_pending = claims.filter((c) => c.status === 'PENDING').length;
-        newCounts.claims_approved = claims.filter((c) => c.status === 'APPROVED').length;
-        newCounts.claims_rejected = claims.filter((c) => c.status === 'REJECTED').length;
-      }
-
-      setCounts(newCounts);
-    } catch {
-      // Non-critical badge telemetry
+  // Filter navigation items based on user role:
+  // - Awareness Hub is staff-only (hidden for BARANGAY_ADMIN)
+  // - User Management is view-only for staff, fully managed by admin
+  const visibleNavItems: SidebarNavItem[] = ADMIN_NAV.filter((item) => {
+    if (item.staffOnly && user?.role === 'BARANGAY_ADMIN') {
+      return false;
     }
-  }, []);
-
-  useEffect(() => {
-    fetchCounts();
-  }, [fetchCounts]);
-
-  useRealtimeSync(fetchCounts, { entity: '*' });
-
-  // Auto-expand parent module on active route
-  useEffect(() => {
-    if (!pathname) return;
-    const matchedParent = ADMIN_NAV.find((item) => {
-      if (item.staffOnly && user?.role === 'BARANGAY_ADMIN') return false;
-      if (item.minRole === 'BARANGAY_ADMIN' && user?.role !== 'BARANGAY_ADMIN') return false;
-      const hasItemChildren = Boolean(
-        item.children &&
+    if (item.minRole === 'BARANGAY_ADMIN' && user?.role !== 'BARANGAY_ADMIN') {
+      return false;
+    }
+    return true;
+  }).map((item) => {
+    const showChildren = Boolean(
+      item.children &&
         item.children.length > 0 &&
         (!item.adminOnlyChildren || user?.role === 'BARANGAY_ADMIN')
-      );
-      if (!hasItemChildren) return false;
-      return pathname === item.href || pathname.startsWith(item.href + '/');
-    });
+    );
 
-    if (matchedParent) {
-      setExpandedHref(matchedParent.href);
-    }
-  }, [pathname, user?.role]);
+    return {
+      id: item.href.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'admin',
+      label: item.label,
+      href: item.href,
+      icon: item.icon,
+      badgeKey: item.badgeKey,
+      viewOnly: user?.role === 'BARANGAY_STAFF' && Boolean(item.viewOnlyForStaff),
+      isPermitted: user?.role === 'BARANGAY_ADMIN' || item.minRole !== 'BARANGAY_ADMIN',
+      toggleAriaLabel: `Toggle ${item.label} subtopics`,
+      submenuRegionLabel: `${item.label} subtopics`,
+      children: showChildren ? item.children : undefined,
+    };
+  });
 
-  const toggleExpand = (href: string, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setExpandedHref((prev) => (prev === href ? null : href));
-  };
-
-  const isParentActive = (item: AdminNavItem) => {
+  const isParentActive = (item: SidebarNavItem) => {
     if (pathname === item.href) return true;
     if (item.href !== '/admin' && pathname.startsWith(item.href + '/')) return true;
     return false;
   };
 
-  const isSubActive = (sub: AdminSubNavItem, parent: AdminNavItem) => {
+  const isSubActive = (sub: SidebarSubNavItem, parent: SidebarNavItem) => {
     if (pathname !== parent.href) return false;
     if (!sub.paramName) {
       return searchParams === null || searchParams.toString() === '';
@@ -433,172 +451,53 @@ function AdminNavMenuContent({ onNavigate, className }: AdminNavMenuProps) {
     return currentParam?.toUpperCase() === sub.paramValue?.toUpperCase();
   };
 
-  // Filter navigation items based on user role:
-  // - Awareness Hub is staff-only (hidden for BARANGAY_ADMIN)
-  // - User Management is view-only for staff, fully managed by admin
-  const visibleNavItems = ADMIN_NAV.filter((item) => {
-    if (item.staffOnly && user?.role === 'BARANGAY_ADMIN') {
-      return false;
-    }
-    if (item.minRole === 'BARANGAY_ADMIN' && user?.role !== 'BARANGAY_ADMIN') {
-      return false;
-    }
-    return true;
-  });
+  const activeParent = visibleNavItems.find(
+    (item) => item.children && item.children.length > 0 && isParentActive(item)
+  );
 
   return (
-    <nav className={cn('space-y-1', className)} aria-label="Administrative Portal Navigation">
-      {visibleNavItems.map((item) => {
-        const hasChildren = Boolean(
-          item.children &&
-          item.children.length > 0 &&
-          (!item.adminOnlyChildren || user?.role === 'BARANGAY_ADMIN')
-        );
-        const isExpanded = expandedHref === item.href;
-        const parentActive = isParentActive(item);
-        const Icon = item.icon;
-
-        const requiresAdmin = item.minRole === 'BARANGAY_ADMIN';
-        const isPermitted = user?.role === 'BARANGAY_ADMIN' || !requiresAdmin;
-        const isViewOnly = user?.role === 'BARANGAY_STAFF' && item.viewOnlyForStaff;
-        const parentBadgeCount = item.badgeKey ? counts[item.badgeKey] : undefined;
-
-        return (
-          <div key={item.href} className="space-y-1">
-            {/* Parent Navigation Item */}
-            <div
-              className={cn(
-                'group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all duration-150',
-                parentActive
-                  ? 'bg-civic-forest text-white font-bold shadow-neu-xs'
-                  : isPermitted
-                  ? 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/70'
-                  : 'text-slate-400 opacity-60 cursor-not-allowed'
-              )}
-            >
-              <Link
-                href={item.href}
-                onClick={() => {
-                  if (hasChildren) {
-                    setExpandedHref(item.href);
-                  }
-                  onNavigate?.();
-                }}
-                className="flex items-center space-x-3 flex-1 min-w-0"
-              >
-                <Icon
-                  className={cn(
-                    'w-4 h-4 flex-shrink-0 transition-colors',
-                    parentActive ? 'text-white' : 'text-slate-400 group-hover:text-emerald-700'
-                  )}
-                />
-                <span className="truncate">{item.label}</span>
-              </Link>
-
-              {/* Status Indicators & Chevrons */}
-              <div className="flex items-center space-x-2 flex-shrink-0 ml-2">
-                {isViewOnly && !parentActive && (
-                  <span className="inline-flex items-center text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded font-mono border border-slate-200">
-                    View Only
-                  </span>
-                )}
-
-                {!isPermitted && (
-                  <span className="inline-flex items-center text-[10px] text-rose-500 bg-rose-50 px-1.5 py-0.5 rounded font-mono border border-rose-200/60">
-                    <Lock className="w-2.5 h-2.5 mr-0.5" />
-                    Admin
-                  </span>
-                )}
-
-                {typeof parentBadgeCount === 'number' && parentBadgeCount > 0 && !parentActive && (
-                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    {parentBadgeCount}
-                  </span>
-                )}
-
-                {hasChildren && (
-                  <button
-                    type="button"
-                    onClick={(e) => toggleExpand(item.href, e)}
-                    aria-label={`Toggle ${item.label} subtopics`}
-                    aria-expanded={isExpanded}
-                    className={cn(
-                      'p-1 rounded-md hover:bg-black/10 transition-colors flex items-center justify-center',
-                      parentActive ? 'text-white hover:bg-white/20' : 'text-slate-400 hover:text-slate-700'
-                    )}
-                  >
-                    <ChevronDown
-                      className={cn(
-                        'w-3.5 h-3.5 transition-transform duration-200',
-                        isExpanded ? 'rotate-180' : 'rotate-0'
-                      )}
-                    />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Collapsible Subtopics (Accordion Menu) */}
-            {hasChildren && isExpanded && (
-              <div
-                className="ml-5 pl-2.5 border-l-2 border-emerald-300/60 space-y-0.5 py-1 animate-fadeIn"
-                role="region"
-                aria-label={`${item.label} subtopics`}
-              >
-                {item.children?.map((sub) => {
-                  const subActive = isSubActive(sub, item);
-                  const SubIcon = sub.icon || Layers;
-                  const badgeCount = sub.badgeKey ? counts[sub.badgeKey] : undefined;
-
-                  return (
-                    <Link
-                      key={sub.id}
-                      href={sub.href}
-                      onClick={() => onNavigate?.()}
-                      className={cn(
-                        'flex items-center justify-between px-3 py-1.5 rounded-lg text-xs transition-colors duration-150',
-                        subActive
-                          ? 'bg-emerald-100/90 text-emerald-950 font-bold border border-emerald-300 shadow-neu-xs'
-                          : 'text-slate-600 hover:text-emerald-800 hover:bg-emerald-50/70 font-medium'
-                      )}
-                    >
-                      <div className="flex items-center space-x-2.5 min-w-0">
-                        <SubIcon
-                          className={cn(
-                            'w-3.5 h-3.5 flex-shrink-0 transition-colors',
-                            subActive ? 'text-emerald-700' : 'text-slate-400 group-hover:text-emerald-600'
-                          )}
-                        />
-                        <span className="truncate">{sub.label}</span>
-                      </div>
-
-                      {typeof badgeCount === 'number' && badgeCount > 0 && (
-                        <span
-                          className={cn(
-                            'inline-flex items-center justify-center px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold flex-shrink-0 ml-1.5',
-                            subActive
-                              ? 'bg-emerald-700 text-white'
-                              : 'bg-slate-200 text-slate-700'
-                          )}
-                        >
-                          {badgeCount}
-                        </span>
-                      )}
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </nav>
+    <SidebarNav
+      items={visibleNavItems}
+      counts={counts}
+      collapsed={collapsed}
+      onNavigate={onNavigate}
+      ariaLabel={ariaLabel}
+      isParentActive={isParentActive}
+      isSubActive={isSubActive}
+      activeParentHref={activeParent?.href ?? null}
+      className={className}
+    />
   );
 }
 
 export function AdminNavMenu(props: AdminNavMenuProps) {
+  const { user } = useAuth();
+  const fallbackItems = ADMIN_NAV.filter((item) => {
+    if (item.staffOnly && user?.role === 'BARANGAY_ADMIN') return false;
+    if (item.minRole === 'BARANGAY_ADMIN' && user?.role !== 'BARANGAY_ADMIN') return false;
+    return true;
+  });
+
   return (
-    <Suspense fallback={<div className="space-y-2 p-2 text-xs text-slate-400 animate-pulse">Loading navigation...</div>}>
+    <Suspense
+      fallback={
+        <nav className={cn('space-y-1.5', props.className)} aria-label={props.ariaLabel || 'Administrative Portal Navigation'}>
+          {fallbackItems.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={cn(
+                'flex items-center rounded-xl text-sm font-medium text-white/70',
+                props.collapsed ? 'justify-center h-11 w-11 mx-auto' : 'space-x-3 px-3.5 py-2.5'
+              )}
+            >
+              <item.icon className="w-[18px] h-[18px] flex-shrink-0" aria-hidden="true" />
+              {!props.collapsed && <span className="truncate">{item.label}</span>}
+            </Link>
+          ))}
+        </nav>
+      }
+    >
       <AdminNavMenuContent {...props} />
     </Suspense>
   );

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { Bricolage_Grotesque } from 'next/font/google';
 import {
   Leaf,
   HelpCircle,
@@ -12,8 +13,114 @@ import {
   MapPin,
 } from 'lucide-react';
 
+// Same display font as the rest of the portal. The page components define
+// --font-display on their own wrapper, so the footer (which lives in the layout,
+// outside those wrappers) needs to define it too. Body text inherits the system font.
+const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
+const D = 'font-[family-name:var(--font-display)]';
+
 export interface DashboardFooterProps {
   className?: string;
+}
+
+// Shared dialog shell so Help and Privacy look identical.
+function FooterDialog({
+  labelId,
+  icon: Icon,
+  title,
+  subtitle,
+  onClose,
+  closeLabel,
+  actionLabel,
+  children,
+}: {
+  labelId: string;
+  icon: React.ElementType;
+  title: string;
+  subtitle: string;
+  onClose: () => void;
+  closeLabel: string;
+  actionLabel: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={labelId}
+      className={`${display.variable} fixed inset-0 z-50 flex items-center justify-center bg-[#082f23]/50 p-4 backdrop-blur-sm animate-in fade-in duration-150`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="max-h-[90vh] w-full max-w-lg space-y-5 overflow-y-auto rounded-3xl border border-white bg-white p-6 shadow-[0_30px_80px_-30px_rgba(6,78,59,0.55)] ring-1 ring-emerald-900/5 sm:p-7">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+              <Icon className="h-5 w-5" />
+            </span>
+            <div>
+              <h3 id={labelId} className={`${D} text-lg font-extrabold leading-tight tracking-tight text-[#082f23]`}>
+                {title}
+              </h3>
+              <p className="text-xs text-slate-500">{subtitle}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={closeLabel}
+            className="shrink-0 rounded-full p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {children}
+
+        <div className="flex justify-end pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 rounded-xl bg-[#0b5d3f] px-5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#0a6b48] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
+          >
+            {actionLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function InfoRow({
+  icon: Icon,
+  label,
+  children,
+}: {
+  icon: React.ElementType;
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-start gap-3 rounded-2xl bg-[#f4f8f5] p-3.5">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white text-emerald-700 shadow-sm">
+        <Icon className="h-4 w-4" />
+      </span>
+      <div className="min-w-0">
+        <span className="block text-sm font-bold text-slate-800">{label}</span>
+        <span className="block text-[13px] leading-relaxed text-slate-600">{children}</span>
+      </div>
+    </div>
+  );
+}
+
+function PolicyBlock({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl bg-[#f4f8f5] p-4">
+      <span className="block text-sm font-bold text-[#082f23]">{title}</span>
+      <p className="mt-1 text-[13px] leading-relaxed text-slate-600">{children}</p>
+    </div>
+  );
 }
 
 // Compact footer rendered at the bottom of administrative and resident portal layouts.
@@ -36,233 +143,129 @@ export const DashboardFooter: React.FC<DashboardFooterProps> = ({ className = ''
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [helpOpen, privacyOpen]);
 
+  const linkClass =
+    'inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold text-slate-600 transition-colors hover:bg-emerald-50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40';
+
   return (
     <>
       <footer
-        className={`w-full mt-auto border-t border-slate-200/70 bg-white/95 backdrop-blur-sm py-3.5 px-4 sm:px-6 lg:px-8 text-xs text-slate-500 shadow-[0_-2px_8px_rgba(163,177,198,0.18)] transition-all ${className}`}
+        className={`${display.variable} mt-auto w-full border-t border-slate-200/70 bg-white/85 px-4 py-3 text-xs text-slate-500 backdrop-blur-xl sm:px-6 lg:px-8 ${className}`}
         data-testid="dashboard-footer"
       >
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
-          {/* Left: Brand, Version & Copyright */}
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-2.5 gap-y-1">
-            <div className="flex items-center space-x-1.5 font-bold text-slate-800">
-              <div className="w-5 h-5 rounded-md bg-emerald-600 text-white flex items-center justify-center shadow-neu-xs flex-shrink-0">
-                <Leaf className="w-3 h-3 text-emerald-100" />
-              </div>
-              <span className="tracking-tight text-slate-900 font-extrabold">SABTRACK</span>
+        {/* sm:pr-40 keeps the links clear of the floating EcoBot button */}
+        <div className="mx-auto flex max-w-[1440px] flex-col items-center justify-between gap-3 text-center sm:flex-row sm:pr-40 sm:text-left">
+          {/* Left: brand, version and copyright */}
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 sm:justify-start">
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-[#0b5d3f] text-white shadow-sm">
+                <Leaf className="h-3.5 w-3.5" />
+              </span>
+              <span className={`${D} text-sm font-extrabold tracking-tight text-[#082f23]`}>SABTRACK</span>
+              <span className="rounded-full bg-[#b6f23a]/40 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-900">
+                v3.0.0
+              </span>
             </div>
 
-            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-emerald-50/90 text-emerald-800 border border-emerald-200/60 font-mono text-[10px] font-bold">
-              v3.0.0
+            <span className="hidden text-slate-300 sm:inline" aria-hidden="true">
+              &bull;
             </span>
 
-            <span className="hidden sm:inline text-slate-300 font-bold">&bull;</span>
-
-            <span className="text-[11px] text-slate-500 font-medium">
-              &copy; {new Date().getFullYear()} Barangay Sabang. All rights reserved.
+            <span className="text-[12px] text-slate-500">
+              &copy; {new Date().getFullYear()} Barangay Sabang, Lipa City. All rights reserved.
             </span>
           </div>
 
-          {/* Right: Help & Support and Privacy Policy Links */}
-          <div className="flex items-center space-x-4 text-[11px] font-semibold">
+          {/* Right: help and privacy */}
+          <nav className="flex items-center gap-1" aria-label="Footer links">
             <button
               type="button"
               onClick={() => setHelpOpen(true)}
-              className="inline-flex items-center space-x-1 text-slate-600 hover:text-emerald-700 transition-colors py-1 focus-visible:outline-emerald-600"
+              className={linkClass}
               aria-label="Open Help & Support dialog"
             >
-              <HelpCircle className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-              <span>Help &amp; Support</span>
+              <HelpCircle className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              Help &amp; Support
             </button>
-
-            <span className="text-slate-300 font-bold">&bull;</span>
-
             <button
               type="button"
               onClick={() => setPrivacyOpen(true)}
-              className="inline-flex items-center space-x-1 text-slate-600 hover:text-emerald-700 transition-colors py-1 focus-visible:outline-emerald-600"
+              className={linkClass}
               aria-label="Open Privacy Policy dialog"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-              <span>Privacy Policy</span>
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              Privacy Policy
             </button>
-          </div>
+          </nav>
         </div>
       </footer>
 
-      {/* Help & Support Accessible Modal */}
+      {/* Help & Support */}
       {helpOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="help-support-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setHelpOpen(false);
-          }}
+        <FooterDialog
+          labelId="help-support-title"
+          icon={HelpCircle}
+          title="Help & Support"
+          subtitle="Barangay Sabang Solid Waste Management Desk"
+          onClose={() => setHelpOpen(false)}
+          closeLabel="Close Help & Support dialog"
+          actionLabel="Close"
         >
-          <div className="neu-card w-full max-w-lg rounded-3xl p-6 sm:p-7 space-y-5 border border-slate-200/70 shadow-neu-raised max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center shadow-neu-xs">
-                  <HelpCircle className="w-5 h-5 text-emerald-700" />
-                </div>
-                <div>
-                  <h3 id="help-support-title" className="text-base font-extrabold text-slate-900">
-                    Help &amp; Support
-                  </h3>
-                  <p className="text-xs text-slate-500 font-medium">
-                    Barangay Sabang Solid Waste Management Desk
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setHelpOpen(false)}
-                className="neu-button p-2 rounded-xl text-slate-500 hover:text-slate-900 transition-colors"
-                aria-label="Close Help & Support dialog"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Assistance Contact Cards */}
-            <div className="space-y-2.5 text-xs">
-              <div className="neu-socket p-3 rounded-2xl flex items-start space-x-3 border border-emerald-900/5">
-                <Phone className="w-4 h-4 text-emerald-700 flex-shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-slate-800 block">Hotline Assistance</span>
-                  <span className="text-slate-600 font-mono text-[11px]">(043) 784-2190 &bull; +63 917 842 1900</span>
-                </div>
-              </div>
-
-              <div className="neu-socket p-3 rounded-2xl flex items-start space-x-3 border border-emerald-900/5">
-                <Mail className="w-4 h-4 text-emerald-700 flex-shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-slate-800 block">Support Email</span>
-                  <span className="text-slate-600 text-[11px]">swmo@sabtrack.lipa.gov.ph</span>
-                </div>
-              </div>
-
-              <div className="neu-socket p-3 rounded-2xl flex items-start space-x-3 border border-emerald-900/5">
-                <Clock className="w-4 h-4 text-emerald-700 flex-shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-slate-800 block">Office Hours</span>
-                  <span className="text-slate-600 text-[11px]">Monday &ndash; Friday: 8:00 AM &ndash; 5:00 PM</span>
-                </div>
-              </div>
-
-              <div className="neu-socket p-3 rounded-2xl flex items-start space-x-3 border border-emerald-900/5">
-                <MapPin className="w-4 h-4 text-emerald-700 flex-shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-slate-800 block">Barangay Hall</span>
-                  <span className="text-slate-600 text-[11px]">Barangay Sabang Council, Lipa City, Batangas 4217</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Guidance Box */}
-            <div className="neu-socket-green p-3.5 rounded-2xl text-[11px] text-emerald-900 space-y-1">
-              <span className="font-bold block">Need Assistance with Schedules or Reports?</span>
-              <p className="text-emerald-800/90 leading-relaxed font-medium">
-                For missed garbage pickups or urgent waste incident inquiries, submit a report via <strong>My Reports</strong> or reach out to the Barangay Desk during office hours.
-              </p>
-            </div>
-
-            <div className="pt-1 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setHelpOpen(false)}
-                className="neu-btn-primary px-5 py-2 rounded-xl text-xs font-bold text-white uppercase tracking-wider"
-              >
-                Close
-              </button>
-            </div>
+          <div className="space-y-2.5">
+            <InfoRow icon={Phone} label="Hotline assistance">
+              <span className="tabular-nums">(043) 784-2190 &bull; +63 917 842 1900</span>
+            </InfoRow>
+            <InfoRow icon={Mail} label="Support email">
+              swmo@sabtrack.lipa.gov.ph
+            </InfoRow>
+            <InfoRow icon={Clock} label="Office hours">
+              Monday &ndash; Friday, 8:00 AM &ndash; 5:00 PM
+            </InfoRow>
+            <InfoRow icon={MapPin} label="Barangay Hall">
+              Barangay Sabang Council, Lipa City, Batangas 4217
+            </InfoRow>
           </div>
-        </div>
+
+          <div className="rounded-2xl border border-emerald-200/70 bg-emerald-50 p-4 text-[13px] leading-relaxed text-emerald-900">
+            <span className="block font-bold">Need help with schedules or reports?</span>
+            <p className="mt-1 text-emerald-800/90">
+              For missed garbage pickups or urgent waste incidents, submit a report through{' '}
+              <strong className="font-semibold">My Reports</strong> or reach the Barangay Desk during office hours.
+            </p>
+          </div>
+        </FooterDialog>
       )}
 
-      {/* Privacy Policy Accessible Modal */}
+      {/* Privacy Policy */}
       {privacyOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="privacy-policy-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPrivacyOpen(false);
-          }}
+        <FooterDialog
+          labelId="privacy-policy-title"
+          icon={ShieldCheck}
+          title="Data Privacy Policy"
+          subtitle="Republic Act No. 10173 · Data Privacy Act of 2012"
+          onClose={() => setPrivacyOpen(false)}
+          closeLabel="Close Privacy Policy dialog"
+          actionLabel="Understood"
         >
-          <div className="neu-card w-full max-w-lg rounded-3xl p-6 sm:p-7 space-y-5 border border-slate-200/70 shadow-neu-raised max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center shadow-neu-xs">
-                  <ShieldCheck className="w-5 h-5 text-emerald-700" />
-                </div>
-                <div>
-                  <h3 id="privacy-policy-title" className="text-base font-extrabold text-slate-900">
-                    Data Privacy Policy
-                  </h3>
-                  <p className="text-xs text-slate-500 font-medium">
-                    Republic Act No. 10173 &bull; Data Privacy Act of 2012
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPrivacyOpen(false)}
-                className="neu-button p-2 rounded-xl text-slate-500 hover:text-slate-900 transition-colors"
-                aria-label="Close Privacy Policy dialog"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
-              <div className="neu-socket p-3.5 rounded-2xl space-y-1.5 border border-emerald-900/5">
-                <span className="font-bold text-slate-900 block text-xs">
-                  1. Purpose &amp; Scope of Data Collection
-                </span>
-                <p className="text-[11px] text-slate-600">
-                  SABTRACK processes user identity details exclusively for municipal waste collection scheduling, verified community incident reporting, and civic stewardship rewards in Barangay Sabang.
-                </p>
-              </div>
-
-              <div className="neu-socket p-3.5 rounded-2xl space-y-1.5 border border-emerald-900/5">
-                <span className="font-bold text-slate-900 block text-xs">
-                  2. EXIF &amp; GPS Telemetry Sanitization
-                </span>
-                <p className="text-[11px] text-slate-600">
-                  In strict compliance with RA 10173, all user-submitted incident photos undergo automatic sanitization upon upload to strip embedded EXIF camera telemetry and device identifiers.
-                </p>
-              </div>
-
-              <div className="neu-socket p-3.5 rounded-2xl space-y-1.5 border border-emerald-900/5">
-                <span className="font-bold text-slate-900 block text-xs">
-                  3. Role-Based Confidentiality &amp; Integrity
-                </span>
-                <p className="text-[11px] text-slate-600">
-                  Personal reports are accessible only to authorized Barangay Staff and Administrators. Unauthorized personnel are strictly sequestered from confidential resident information.
-                </p>
-              </div>
-            </div>
-
-            <div className="neu-socket-green p-3 rounded-2xl text-[11px] text-emerald-900">
-              <span className="font-bold">Barangay Data Protection Officer:</span>{' '}
-              <span className="font-medium">swmo@sabtrack.lipa.gov.ph &bull; Barangay Sabang Council</span>
-            </div>
-
-            <div className="pt-1 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setPrivacyOpen(false)}
-                className="neu-btn-primary px-5 py-2 rounded-xl text-xs font-bold text-white uppercase tracking-wider"
-              >
-                Understood
-              </button>
-            </div>
+          <div className="space-y-2.5">
+            <PolicyBlock title="1. Purpose and scope of data collection">
+              SABTRACK processes user identity details exclusively for municipal waste collection scheduling,
+              verified community incident reporting, and civic stewardship rewards in Barangay Sabang.
+            </PolicyBlock>
+            <PolicyBlock title="2. EXIF and GPS telemetry sanitization">
+              In compliance with RA 10173, all user-submitted incident photos are automatically sanitized on upload
+              to strip embedded EXIF camera telemetry and device identifiers.
+            </PolicyBlock>
+            <PolicyBlock title="3. Role-based confidentiality and integrity">
+              Personal reports are accessible only to authorized Barangay Staff and Administrators. Unauthorized
+              personnel are strictly kept away from confidential resident information.
+            </PolicyBlock>
           </div>
-        </div>
+
+          <div className="rounded-2xl border border-emerald-200/70 bg-emerald-50 p-4 text-[13px] leading-relaxed text-emerald-900">
+            <span className="font-bold">Barangay Data Protection Officer:</span>{' '}
+            swmo@sabtrack.lipa.gov.ph &bull; Barangay Sabang Council
+          </div>
+        </FooterDialog>
       )}
     </>
   );

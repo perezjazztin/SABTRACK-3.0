@@ -87,7 +87,16 @@ function CloudEdge() {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login, loginWithFace, isAuthenticated, user } = useAuth();
+  const {
+    login,
+    loginWithFace,
+    isAuthenticated,
+    user,
+    loading = false,
+    isLoggingOut = false,
+    sessionExpired = false,
+  } = useAuth();
+  const hasRedirectedRef = React.useRef(false);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -97,6 +106,7 @@ export default function LoginPage() {
   const [isFaceModalOpen, setIsFaceModalOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
+  const [expiredNotice, setExpiredNotice] = useState<string | null>(null);
   const [lockoutSeconds, setLockoutSeconds] = useState<number | null>(null);
 
   const isLockedOut = lockoutSeconds !== null && lockoutSeconds > 0;
@@ -134,11 +144,17 @@ export default function LoginPage() {
             'Account registered successfully! Please enter your password or click Facial Verification to sign in.'
           );
         }
+
+        if (params.get('expired') === '1' || sessionExpired) {
+          setExpiredNotice(
+            'Your previous session ended for security. Please sign in again to continue.'
+          );
+        }
       }
     } catch {
       // Storage or URLSearchParams unavailable in test/sandboxed environments
     }
-  }, []);
+  }, [sessionExpired]);
 
   // Restore active lockout countdown on page load if still active
   useEffect(() => {
@@ -195,20 +211,25 @@ export default function LoginPage() {
 
   const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
-  const navigateTo = (path: string) => {
-    if (typeof router.push === 'function') {
-      router.push(path);
-    } else if (typeof router.replace === 'function') {
-      router.replace(path);
-    }
-  };
+  const navigateTo = React.useCallback(
+    (path: string) => {
+      if (hasRedirectedRef.current) return;
+      hasRedirectedRef.current = true;
+      if (typeof router.push === 'function') {
+        router.push(path);
+      } else if (typeof router.replace === 'function') {
+        router.replace(path);
+      }
+    },
+    [router]
+  );
 
-  // Already signed in: send them to their portal.
+  // Already signed in (once session verification settles): send user to their role dashboard.
   useEffect(() => {
-    if (isAuthenticated && user) {
+    if (!loading && !isLoggingOut && isAuthenticated && user) {
       navigateTo(getRedirectPath(user.role));
     }
-  }, [isAuthenticated, user]);
+  }, [loading, isLoggingOut, isAuthenticated, user, navigateTo]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -292,16 +313,37 @@ export default function LoginPage() {
     }
   };
 
-  // Avoid flashing the form while an authenticated user is being redirected.
-  if (isAuthenticated && user) {
+  // Calm branded portal handoff once an active session is confirmed.
+  if (!loading && !isLoggingOut && isAuthenticated && user) {
+    const portalLabel = ADMIN_ROLES.includes(user.role)
+      ? 'Barangay Operations & Governance Portal'
+      : 'Resident Environmental Portal';
     return (
       <div
-        className={`${raleway.className} w-full min-h-screen flex flex-col items-center justify-center gap-3 text-slate-600 bg-white`}
+        className={`${raleway.className} fixed inset-0 z-30 flex items-center justify-center bg-[#f4f8f5] p-6`}
         role="status"
         aria-live="polite"
       >
-        <Loader2 className="w-8 h-8 animate-spin text-emerald-700" />
-        <p className="text-sm font-medium">You&apos;re signed in. Redirecting…</p>
+        <div className="w-full max-w-md rounded-3xl border border-emerald-900/10 bg-white p-8 text-center shadow-[0_20px_50px_-24px_rgba(6,78,59,0.35)] space-y-4 sab-page-enter">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0b5d3f] to-[#064e3b] text-[#b6f23a] shadow-md">
+            <Recycle className="h-7 w-7" aria-hidden="true" />
+          </div>
+          <div className="space-y-1">
+            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200">
+              Session verified
+            </span>
+            <h2 className="text-lg font-extrabold text-emerald-950">
+              Opening {portalLabel}…
+            </h2>
+            <p className="text-xs text-slate-500">
+              Taking you directly to your dashboard.
+            </p>
+          </div>
+          <div className="space-y-2 pt-1">
+            <div className="sab-skeleton h-3 w-3/4 mx-auto rounded-full" />
+            <div className="sab-skeleton h-3 w-1/2 mx-auto rounded-full" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -349,6 +391,17 @@ export default function LoginPage() {
           <p className="text-sm text-slate-500 text-left mb-8">
             Sign in to your SABTRACK account to continue
           </p>
+
+          {/* Session Expired Notice */}
+          {expiredNotice && !displayError && !successNotice && (
+            <div
+              role="status"
+              className="mb-5 p-3.5 rounded-2xl text-xs flex items-start gap-2.5 bg-amber-50 text-amber-900 border border-amber-200"
+            >
+              <Clock className="w-4 h-4 text-amber-700 flex-shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="flex-1 font-medium">{expiredNotice}</div>
+            </div>
+          )}
 
           {/* Registration / Account Creation Success Notice */}
           {successNotice && !displayError && (

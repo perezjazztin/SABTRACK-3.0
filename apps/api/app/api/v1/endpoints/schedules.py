@@ -1,13 +1,18 @@
+import uuid
 from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from app.modules.notifications.service import email_service
+from app.modules.notifications.user_notifications import (
+    create_notifications_for_users,
+    get_active_user_ids_by_roles,
+)
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission, verify_csrf
-from app.core.security import Permission, hash_token
+from app.core.security import Permission, UserRole, hash_token
 from app.core.logging import logger
 from app.core.websocket import ws_manager
 from app.modules.identity.models import Session as SessionModel, User
@@ -67,6 +72,24 @@ def create_schedule_endpoint(
     """Create a new collection timetable slot for an area. Requires `schedules:manage` permission."""
     try:
         schedule = create_schedule(db, payload)
+        recipient_ids = get_active_user_ids_by_roles(
+            db,
+            [UserRole.RESIDENT, UserRole.BARANGAY_STAFF],
+            exclude_user_id=current_user.id,
+            resident_area_id=schedule.area_id,
+        )
+        create_notifications_for_users(
+            db,
+            recipient_ids,
+            module="schedules",
+            sub_key=None,
+            event_type="SCHEDULE_CREATED",
+            entity_type="schedule",
+            entity_id=schedule.id,
+            dedup_key=f"schedule_created:{schedule.id}",
+            title=f"New Collection Schedule: {schedule.day_of_week.value.title()}",
+            message=f"{schedule.area_name or 'Barangay Sabang'} · {schedule.waste_type.value.replace('_', ' ').title()} ({schedule.start_time} - {schedule.end_time})",
+        )
         ws_manager.broadcast_sync({"type": "SCHEDULE_CREATED", "entity": "schedules"})
         return schedule
     except ValueError as e:
@@ -96,6 +119,24 @@ def update_schedule_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Schedule with ID {schedule_id} not found.",
         )
+    recipient_ids = get_active_user_ids_by_roles(
+        db,
+        [UserRole.RESIDENT, UserRole.BARANGAY_STAFF],
+        exclude_user_id=current_user.id,
+        resident_area_id=schedule.area_id,
+    )
+    create_notifications_for_users(
+        db,
+        recipient_ids,
+        module="schedules",
+        sub_key=None,
+        event_type="SCHEDULE_UPDATED",
+        entity_type="schedule",
+        entity_id=schedule.id,
+        dedup_key=f"schedule_updated:{schedule.id}:{uuid.uuid4().hex[:10]}",
+        title=f"Schedule Updated: {schedule.day_of_week.value.title()}",
+        message=f"{schedule.area_name or 'Barangay Sabang'} · {schedule.waste_type.value.replace('_', ' ').title()} ({schedule.start_time} - {schedule.end_time})",
+    )
     ws_manager.broadcast_sync({"type": "SCHEDULE_UPDATED", "entity": "schedules", "id": schedule_id})
     return schedule
 
@@ -118,6 +159,23 @@ def delete_schedule_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Schedule with ID {schedule_id} not found.",
         )
+    recipient_ids = get_active_user_ids_by_roles(
+        db,
+        [UserRole.RESIDENT, UserRole.BARANGAY_STAFF],
+        exclude_user_id=current_user.id,
+    )
+    create_notifications_for_users(
+        db,
+        recipient_ids,
+        module="schedules",
+        sub_key=None,
+        event_type="SCHEDULE_DEACTIVATED",
+        entity_type="schedule",
+        entity_id=schedule_id,
+        dedup_key=f"schedule_deactivated:{schedule_id}",
+        title="Collection Schedule Updated",
+        message=f"Collection timetable slot #{schedule_id} was deactivated.",
+    )
     ws_manager.broadcast_sync({"type": "SCHEDULE_DEACTIVATED", "entity": "schedules", "id": schedule_id})
     return {"message": "Schedule deactivated successfully", "id": schedule_id}
 
@@ -237,6 +295,24 @@ def create_advisory_endpoint(
     """Publish a collection delay, route modification, or advisory notice."""
     try:
         advisory = create_advisory(db, payload, current_user.id)
+        recipient_ids = get_active_user_ids_by_roles(
+            db,
+            [UserRole.RESIDENT, UserRole.BARANGAY_STAFF],
+            exclude_user_id=current_user.id,
+            resident_area_id=advisory.area_id,
+        )
+        create_notifications_for_users(
+            db,
+            recipient_ids,
+            module="schedules",
+            sub_key=None,
+            event_type="ADVISORY_BROADCAST",
+            entity_type="advisory",
+            entity_id=advisory.id,
+            dedup_key=f"advisory:{advisory.id}",
+            title=advisory.title,
+            message=advisory.message[:240],
+        )
         ws_manager.broadcast_sync({"type": "ADVISORY_BROADCAST", "entity": "schedules", "id": advisory.id})
         return advisory
     except ValueError as e:

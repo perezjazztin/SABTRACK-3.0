@@ -728,8 +728,6 @@ export default function ResidentDashboard() {
             <Video className="h-4 w-4" />
             Open Awareness Hub
             <ArrowRight className="h-4 w-4" />
-          <Link href="/resident/awareness" className={`inline-flex flex-shrink-0 items-center justify-center gap-2 rounded-full ${LIME} px-5 py-2.5 text-sm font-bold text-emerald-950 transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white`}>
-            <Video className="h-4 w-4" /> Open AwarenessHub <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
       </section>

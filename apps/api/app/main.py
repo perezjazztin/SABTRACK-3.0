@@ -26,6 +26,7 @@ import app.modules.reports.models  # noqa: F401
 import app.modules.schedules.models  # noqa: F401
 import app.modules.gamification.models  # noqa: F401
 import app.modules.announcements.models  # noqa: F401
+import app.modules.notifications.models  # noqa: F401
 
 
 # Lifespan context manager runs startup tasks before requests are accepted and cleanup tasks on shutdown.

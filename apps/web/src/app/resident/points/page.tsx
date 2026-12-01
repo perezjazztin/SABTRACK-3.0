@@ -14,10 +14,13 @@ import {
   getMyPointsSummary, getInitiatives, submitClaim, getLeaderboard, getCivicTasks, getRewards,
   redeemReward, getMyRedemptions,
 } from '@/lib/api-client';
+import { useOptionalNotifications } from '@/lib/notification-context';
+import { MarkAllReadButton, ModuleNotificationBanner, UnreadDotPill } from '@/components/dashboard/UnreadControls';
 import {
   ResidentPointsSummary, InitiativeItem, ClaimCreatePayload, LeaderboardEntry, CivicTaskItem,
   RewardItem, RedemptionRequest,
 } from '@/types/gamification';
+import { PortalNavigationSkeleton } from '@/components/ui/SystemStates';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
 const D = 'font-[family-name:var(--font-display)]';
@@ -30,6 +33,7 @@ const inputClass =
 /* ─── constants ─── */
 
 type Tab = 'leaderboard' | 'tasks' | 'redeem' | 'history';
+type DataSection = 'points summary' | 'initiatives' | 'leaderboard' | 'civic tasks' | 'rewards' | 'redemptions';
 
 // Points needed to reach Bronze / Silver / Gold. Edit these to match your backend tier rules.
 const TIER_AT = [0, 50, 200];
@@ -149,7 +153,6 @@ function ResidentPointsContent() {
     // Graceful fallback for isolated test environments
   }
 
-export default function ResidentPointsPage() {
   const [summary, setSummary] = useState<ResidentPointsSummary | null>(null);
   const [initiatives, setInitiatives] = useState<InitiativeItem[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -159,7 +162,7 @@ export default function ResidentPointsPage() {
 
   const [activeTab, setActiveTab] = useState<Tab>('leaderboard');
   const [loading, setLoading] = useState(true);
-  const [failedCount, setFailedCount] = useState(0);
+  const [loadErrors, setLoadErrors] = useState<Partial<Record<DataSection, string>>>({});
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Synchronize state with URL search param
@@ -210,9 +213,26 @@ export default function ResidentPointsPage() {
     if (res[3].status === 'fulfilled') setCivicTasks(res[3].value);
     if (res[4].status === 'fulfilled') setRewards(res[4].value);
     if (res[5].status === 'fulfilled') setMyRedemptions(res[5].value);
-    setFailedCount(res.filter((r) => r.status === 'rejected').length);
+    const sectionNames: DataSection[] = [
+      'points summary',
+      'initiatives',
+      'leaderboard',
+      'civic tasks',
+      'rewards',
+      'redemptions',
+    ];
+    const errors: Partial<Record<DataSection, string>> = {};
+    res.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        const reason: unknown = result.reason;
+        errors[sectionNames[index]] = reason instanceof Error ? reason.message : 'Unknown error';
+      }
+    });
+    setLoadErrors(errors);
     setLoading(false);
   }, []);
+
+  const { isEntityUnread, markEntityRead } = useOptionalNotifications();
 
   useEffect(() => { loadData(); }, [loadData]);
   useRealtimeSync(loadData, { entity: '*' });
@@ -304,8 +324,8 @@ export default function ResidentPointsPage() {
 
   const TABS: { key: Tab; label: string; icon: React.ElementType; count?: number }[] = [
     { key: 'leaderboard', label: 'Leaderboard', icon: Trophy },
-    { key: 'tasks', label: 'Quests', icon: Target, count: availableTasks },
-    { key: 'redeem', label: 'Rewards', icon: Gift, count: affordableCount },
+    { key: 'tasks', label: 'Civic Tasks', icon: Target, count: availableTasks },
+    { key: 'redeem', label: 'Redeem Rewards', icon: Gift, count: affordableCount },
     { key: 'history', label: 'My Claims & Vouchers', icon: FileText, count: pendingClaims },
   ];
 
@@ -364,7 +384,11 @@ export default function ResidentPointsPage() {
                     : <>You reached the top level. Thank you for leading Sabang!</>}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <MarkAllReadButton
+                  module="points"
+                  className="h-10 border-white/25 bg-white/15 text-white hover:bg-[#b6f23a] hover:text-emerald-950"
+                />
                 <button
                   onClick={loadData} disabled={loading} title="Refresh" aria-label="Refresh"
                   className="grid h-10 w-10 place-items-center rounded-full border border-white/25 bg-white/10 transition hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50"
@@ -422,9 +446,11 @@ export default function ResidentPointsPage() {
         </div>
       </section>
 
-      {failedCount > 0 && (
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <span>Some sections couldn&apos;t load right now. The rest of the page still works.</span>
+      {Object.keys(loadErrors).length > 0 && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span>
+            Could not load {Object.entries(loadErrors).map(([section, error]) => `${section}: ${error}`).join('; ')}.
+          </span>
           <button onClick={loadData} className="flex-shrink-0 text-xs font-bold underline">Try again</button>
         </div>
       )}
@@ -496,29 +522,14 @@ export default function ResidentPointsPage() {
         </div>
       </section>
 
-      {/* ── Tab Bar ── */}
-      <div className="neu-card p-2 rounded-2xl border border-slate-200/70 shadow-neu-xs flex items-center gap-2 overflow-x-auto text-xs">
-        {TABS.map(({ key, label, icon: TabIcon }) => (
-          <button
-            key={key}
-            onClick={() => handleTabChange(key)}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all whitespace-nowrap ${
-              activeTab === key
-                ? 'bg-civic-forest text-white shadow-neu-green'
-                : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/70'
-            }`}
-          >
-            <TabIcon className="w-4 h-4" />
-            {label}
-          </button>
-        ))}
       {/* ===== TABS ===== */}
       <div className={`${CARD} flex items-center gap-1.5 overflow-x-auto p-1.5`}>
         {TABS.map(({ key, label, icon: I, count }) => {
           const on = activeTab === key;
           return (
             <button
-              key={key} onClick={() => setActiveTab(key)}
+              key={key} onClick={() => handleTabChange(key)}
+              aria-label={label}
               className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition-colors ${on ? 'bg-[#0b5d3f] text-white' : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'}`}
             >
               <I className="h-4 w-4" /> {label}
@@ -614,6 +625,7 @@ export default function ResidentPointsPage() {
       {/* ===== QUESTS ===== */}
       {activeTab === 'tasks' && (
         <section className="space-y-4">
+          <ModuleNotificationBanner module="points" title="SAB-Points & clean-up updates" />
           <div className={`${CARD} space-y-2.5 p-4`}>
             <SectionTitle icon={Target} title="Civic quests" right="Complete quests to earn SAB-Points" />
             <div className="space-y-1.5">
@@ -627,6 +639,10 @@ export default function ResidentPointsPage() {
 
           {loading && civicTasks.length === 0 ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-72" />)}</div>
+          ) : loadErrors['civic tasks'] ? (
+            <div role="alert" className={`${CARD} py-6 text-center text-xs text-rose-700`}>
+              Civic quests could not be loaded. Try again.
+            </div>
           ) : civicTasks.length === 0 ? (
             <div className={`${CARD} py-6 text-center text-xs text-slate-500`}>No quests available right now. Check back soon!</div>
           ) : (
@@ -706,6 +722,10 @@ export default function ResidentPointsPage() {
 
           {loading && rewards.length === 0 ? (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-72" />)}</div>
+          ) : loadErrors.rewards ? (
+            <div role="alert" className={`${CARD} py-6 text-center text-xs text-rose-700`}>
+              Rewards could not be loaded. Try again.
+            </div>
           ) : rewards.length === 0 ? (
             <div className={`${CARD} py-6 text-center text-xs text-slate-500`}>No rewards available at the moment.</div>
           ) : (
@@ -767,19 +787,45 @@ export default function ResidentPointsPage() {
               <div className="rounded-2xl bg-slate-50/70 py-5 text-center text-xs text-slate-500">No vouchers yet. Earn points and redeem your first reward!</div>
             ) : (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                {myRedemptions.map((r) => (
-                  <div key={r.id} className="flex items-stretch overflow-hidden rounded-2xl border border-violet-200 bg-violet-50/50">
-                    <div className="grid w-14 flex-shrink-0 place-items-center bg-violet-600 text-white"><Ticket className="h-6 w-6" /></div>
-                    <div className="min-w-0 flex-1 border-l-2 border-dashed border-violet-300 p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="truncate text-sm font-extrabold text-slate-900">{r.reward_name}</p>
-                        <span className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-bold ${REDEMPTION_STATUS_STYLES[r.status] ?? 'bg-slate-100 text-slate-600 border-slate-200'}`}>{r.status}</span>
+                {myRedemptions.map((r) => {
+                  const unread = isEntityUnread('redemption', r.id);
+                  return (
+                    <div
+                      key={r.id}
+                      onClick={() => unread && void markEntityRead('redemption', r.id)}
+                      className={`flex items-stretch overflow-hidden rounded-2xl border bg-violet-50/50 ${
+                        unread ? 'cursor-pointer border-[#84cc16] ring-2 ring-[#b6f23a]/60' : 'border-violet-200'
+                      }`}
+                    >
+                      <div className="grid w-14 flex-shrink-0 place-items-center bg-violet-600 text-white"><Ticket className="h-6 w-6" /></div>
+                      <div className="min-w-0 flex-1 border-l-2 border-dashed border-violet-300 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <p className="truncate text-sm font-extrabold text-slate-900">{r.reward_name}</p>
+                            {unread && <UnreadDotPill label="Updated" />}
+                          </div>
+                          <span className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-bold ${REDEMPTION_STATUS_STYLES[r.status] ?? 'bg-slate-100 text-slate-600 border-slate-200'}`}>{r.status}</span>
+                        </div>
+                        <code className="mt-2 inline-block rounded-lg bg-white px-2.5 py-1 font-mono text-xs font-bold tracking-wider text-violet-800 ring-1 ring-violet-200">{r.claim_code}</code>
+                        <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                          <p><span className="font-bold text-rose-600">-{r.points_spent} pts</span> · {new Date(r.created_at).toLocaleDateString()}</p>
+                          {unread && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void markEntityRead('redemption', r.id);
+                              }}
+                              className="rounded-full border border-emerald-700/20 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900 hover:bg-[#b6f23a]/40"
+                            >
+                              Mark read
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <code className="mt-2 inline-block rounded-lg bg-white px-2.5 py-1 font-mono text-xs font-bold tracking-wider text-violet-800 ring-1 ring-violet-200">{r.claim_code}</code>
-                      <p className="mt-2 text-[11px] text-slate-500"><span className="font-bold text-rose-600">-{r.points_spent} pts</span> · {new Date(r.created_at).toLocaleDateString()}</p>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -796,24 +842,50 @@ export default function ResidentPointsPage() {
                     {!summary?.recent_claims.length ? (
                       <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">No claims yet. Tap “Claim participation” to submit your first one!</td></tr>
                     ) : (
-                      summary.recent_claims.map((claim) => (
-                        <tr key={claim.id} className="hover:bg-slate-50/80">
-                          <td className="max-w-xs px-4 py-3 font-medium text-slate-900">
-                            <div className="truncate">{claim.activity_title}</div>
-                            <div className="truncate text-[11px] text-slate-500">{claim.description}</div>
-                          </td>
-                          <td className="px-4 py-3 font-bold text-emerald-800">+{claim.points_requested}</td>
-                          <td className="px-4 py-3">
-                            <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-                              claim.status === 'APPROVED' ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                              : claim.status === 'REJECTED' ? 'border-rose-300 bg-rose-50 text-rose-800'
-                              : 'border-amber-300 bg-amber-50 text-amber-800'
-                            }`}>{claim.status}</span>
-                          </td>
-                          <td className="px-4 py-3 text-slate-500">{new Date(claim.created_at).toLocaleDateString()}</td>
-                          <td className="px-4 py-3 italic text-slate-600">{claim.review_notes || 'Pending barangay staff review'}</td>
-                        </tr>
-                      ))
+                      summary.recent_claims.map((claim) => {
+                        const unread = isEntityUnread('claim', claim.id);
+                        return (
+                          <tr
+                            key={claim.id}
+                            onClick={() => unread && void markEntityRead('claim', claim.id)}
+                            className={`hover:bg-slate-50/80 ${unread ? 'bg-lime-50/60 cursor-pointer' : ''}`}
+                          >
+                            <td className="max-w-xs px-4 py-3 font-medium text-slate-900">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate">{claim.activity_title}</span>
+                                {unread && <UnreadDotPill label="Updated" />}
+                              </div>
+                              <div className="truncate text-[11px] text-slate-500">{claim.description}</div>
+                            </td>
+                            <td className="px-4 py-3 font-bold text-emerald-800">+{claim.points_requested}</td>
+                            <td className="px-4 py-3">
+                              <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                                claim.status === 'APPROVED' ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                : claim.status === 'REJECTED' ? 'border-rose-300 bg-rose-50 text-rose-800'
+                                : 'border-amber-300 bg-amber-50 text-amber-800'
+                              }`}>{claim.status}</span>
+                            </td>
+                            <td className="px-4 py-3 text-slate-500">{new Date(claim.created_at).toLocaleDateString()}</td>
+                            <td className="px-4 py-3 italic text-slate-600">
+                              <div className="flex items-center justify-between gap-2">
+                                <span>{claim.review_notes || 'Pending barangay staff review'}</span>
+                                {unread && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void markEntityRead('claim', claim.id);
+                                    }}
+                                    className="not-italic rounded-full border border-emerald-700/20 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900 hover:bg-[#b6f23a]/40"
+                                  >
+                                    Mark read
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -827,18 +899,40 @@ export default function ResidentPointsPage() {
               <div className="rounded-2xl bg-slate-50/70 py-5 text-center text-xs text-slate-500">No points activity yet.</div>
             ) : (
               <ul className="divide-y divide-slate-100">
-                {summary.ledger_history.map((entry) => (
-                  <li key={entry.id} className="flex items-center gap-3 py-3">
-                    <span className={`grid h-9 w-9 flex-shrink-0 place-items-center rounded-xl text-sm font-black ${entry.points >= 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-600'}`}>
-                      {entry.points >= 0 ? '+' : '−'}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-slate-900">{entry.description}</p>
-                      <p className="text-[11px] text-slate-500">{entry.transaction_type.replace(/_/g, ' ')} · {new Date(entry.created_at).toLocaleString()}</p>
-                    </div>
-                    <span className={`flex-shrink-0 text-sm font-black tabular-nums ${entry.points >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>{entry.points >= 0 ? '+' : ''}{entry.points} pts</span>
-                  </li>
-                ))}
+                {summary.ledger_history.map((entry) => {
+                  const unread = isEntityUnread('points_ledger', entry.id);
+                  return (
+                    <li
+                      key={entry.id}
+                      onClick={() => unread && void markEntityRead('points_ledger', entry.id)}
+                      className={`flex items-center gap-3 py-3 ${unread ? 'rounded-xl bg-lime-50/60 px-2 cursor-pointer' : ''}`}
+                    >
+                      <span className={`grid h-9 w-9 flex-shrink-0 place-items-center rounded-xl text-sm font-black ${entry.points >= 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-600'}`}>
+                        {entry.points >= 0 ? '+' : '−'}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-sm font-semibold text-slate-900">{entry.description}</p>
+                          {unread && <UnreadDotPill label="New" />}
+                        </div>
+                        <p className="text-[11px] text-slate-500">{entry.transaction_type.replace(/_/g, ' ')} · {new Date(entry.created_at).toLocaleString()}</p>
+                      </div>
+                      <span className={`flex-shrink-0 text-sm font-black tabular-nums ${entry.points >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>{entry.points >= 0 ? '+' : ''}{entry.points} pts</span>
+                      {unread && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void markEntityRead('points_ledger', entry.id);
+                          }}
+                          className="rounded-full border border-emerald-700/20 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900 hover:bg-[#b6f23a]/40"
+                        >
+                          Mark read
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -872,6 +966,9 @@ export default function ResidentPointsPage() {
                     const id = e.target.value ? Number(e.target.value) : null;
                     const selected = initiatives.find((i) => i.id === id);
                     setForm({ ...form, initiative_id: id, points_requested: selected ? selected.points_reward : 25 });
+                    if (id !== null) {
+                      void markEntityRead('initiative', id);
+                    }
                   }}
                   className={inputClass}
                 >
@@ -950,8 +1047,6 @@ export default function ResidentPointsPage() {
               className="w-full py-3 text-sm font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-2xl transition-all"
             >
               Done — View My Vouchers
-            <button onClick={() => { setRedeemResult(null); setRedeemTarget(null); setActiveTab('history'); }} className="relative w-full rounded-full bg-[#0b5d3f] py-3 text-sm font-bold text-white hover:bg-[#0a6b48]">
-              Done — view my vouchers
             </button>
           </div>
         </div>
@@ -964,14 +1059,10 @@ export default function ResidentPointsPage() {
   return (
     <Suspense
       fallback={
-        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
-          <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
-          Loading SAB-Points...
-        </div>
+        <PortalNavigationSkeleton mode="content" label="Loading SAB-Points workspace..." />
       }
     >
       <ResidentPointsContent />
     </Suspense>
   );
-}
 }

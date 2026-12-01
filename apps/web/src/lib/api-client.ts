@@ -182,6 +182,21 @@ export async function apiFetch<T>(
         }
       }
 
+      // Notify active auth sessions if a previously signed-in request returns 401 Unauthorized
+      if (
+        response.status === 401 &&
+        typeof window !== 'undefined' &&
+        ![
+          '/api/v1/auth/me',
+          '/api/v1/auth/login',
+          '/api/v1/auth/login-face',
+          '/api/v1/auth/register',
+          '/api/v1/auth/logout',
+        ].includes(endpoint)
+      ) {
+        window.dispatchEvent(new CustomEvent('sabtrack:session-expired'));
+      }
+
       throw new ApiClientError(errorMessage, response.status, errorData);
     }
 
@@ -583,16 +598,59 @@ export async function reviewClaim(
 }
 
 
-import { AnalyticsOverviewResponse, NarrativeSummaryResponse } from '@/types/analytics';
+import {
+  AnalyticsOverviewResponse,
+  AnalyticsQueryFilters,
+  DatasetMode,
+  NarrativeSummaryResponse,
+  WhatIfScenarioRequest,
+  WhatIfScenarioResult,
+} from '@/types/analytics';
 
-export async function getAnalyticsOverview(): Promise<AnalyticsOverviewResponse> {
-  return apiFetch<AnalyticsOverviewResponse>('/api/v1/analytics/overview');
+function buildAnalyticsQuery(filters?: AnalyticsQueryFilters): string {
+  if (!filters) return '';
+  const query = new URLSearchParams();
+  if (filters.days !== undefined) query.set('days', String(filters.days));
+  if (filters.start_date) query.set('start_date', filters.start_date);
+  if (filters.end_date) query.set('end_date', filters.end_date);
+  if (filters.area_id !== undefined) query.set('area_id', String(filters.area_id));
+  if (filters.category && filters.category !== 'ALL') query.set('category', filters.category);
+  if (filters.status && filters.status !== 'ALL') query.set('status', filters.status);
+  if (filters.granularity) query.set('granularity', filters.granularity);
+  if (filters.horizon_days !== undefined) query.set('horizon_days', String(filters.horizon_days));
+  if (filters.dataset_mode) query.set('dataset_mode', filters.dataset_mode);
+  const qs = query.toString();
+  return qs ? `?${qs}` : '';
 }
 
-export async function getReportNarrativeSummary(): Promise<NarrativeSummaryResponse> {
-  return apiFetch<NarrativeSummaryResponse>('/api/v1/analytics/narrative-summary', {
-    method: 'POST',
-  });
+export async function getAnalyticsOverview(
+  filters?: AnalyticsQueryFilters
+): Promise<AnalyticsOverviewResponse> {
+  return apiFetch<AnalyticsOverviewResponse>(`/api/v1/analytics/overview${buildAnalyticsQuery(filters)}`);
+}
+
+export async function simulatePrescriptiveScenario(
+  payload: WhatIfScenarioRequest,
+  filters?: AnalyticsQueryFilters
+): Promise<WhatIfScenarioResult> {
+  return apiFetch<WhatIfScenarioResult>(
+    `/api/v1/analytics/prescriptive/simulate${buildAnalyticsQuery(filters)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function getReportNarrativeSummary(
+  datasetMode: DatasetMode = 'all'
+): Promise<NarrativeSummaryResponse> {
+  return apiFetch<NarrativeSummaryResponse>(
+    `/api/v1/analytics/narrative-summary?dataset_mode=${encodeURIComponent(datasetMode)}`,
+    {
+      method: 'POST',
+    }
+  );
 }
 
 
@@ -791,4 +849,64 @@ export async function reviewRedemption(
       body: JSON.stringify(payload),
     }
   );
+}
+
+// ---------------------------------------------------------------------------
+// Centralized Per-User Notifications & Read/Unread Tracking
+// ---------------------------------------------------------------------------
+import {
+  NotificationListResponse,
+  NotificationSummary,
+  MarkReadResponse,
+} from '@/types/notifications';
+
+export async function getNotifications(params?: {
+  module?: string;
+  subKey?: string;
+  unreadOnly?: boolean;
+  limit?: number;
+}): Promise<NotificationListResponse> {
+  const searchParams = new URLSearchParams();
+  if (params?.module) searchParams.set('module', params.module);
+  if (params?.subKey) searchParams.set('sub_key', params.subKey);
+  if (params?.unreadOnly) searchParams.set('unread_only', 'true');
+  if (params?.limit) searchParams.set('limit', String(params.limit));
+  const query = searchParams.toString();
+  return apiFetch<NotificationListResponse>(`/api/v1/notifications${query ? `?${query}` : ''}`);
+}
+
+export async function getNotificationSummary(): Promise<NotificationSummary> {
+  return apiFetch<NotificationSummary>('/api/v1/notifications/summary');
+}
+
+export async function markNotificationRead(notificationId: number): Promise<MarkReadResponse> {
+  return apiFetch<MarkReadResponse>(`/api/v1/notifications/${notificationId}/read`, {
+    method: 'POST',
+  });
+}
+
+export async function markNotificationsRead(payload: {
+  entity_type?: string;
+  entity_id?: string | number;
+  module?: string;
+  sub_key?: string;
+  notification_ids?: number[];
+}): Promise<MarkReadResponse> {
+  return apiFetch<MarkReadResponse>('/api/v1/notifications/mark-read', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...payload,
+      entity_id: payload.entity_id !== undefined ? String(payload.entity_id) : undefined,
+    }),
+  });
+}
+
+export async function markAllNotificationsRead(payload?: {
+  module?: string;
+  sub_key?: string;
+}): Promise<MarkReadResponse> {
+  return apiFetch<MarkReadResponse>('/api/v1/notifications/mark-all-read', {
+    method: 'POST',
+    body: JSON.stringify(payload || {}),
+  });
 }

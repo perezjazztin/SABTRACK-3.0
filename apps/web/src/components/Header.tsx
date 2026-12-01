@@ -44,7 +44,6 @@ const ROLE_LABELS: Record<string, string> = {
 
 // Main civic portal navigation bar with active section indicator, clock, and authentication state.
 export const Header: React.FC = () => {
-  // Consumes authentication session and logout handler from AuthContext.
   const { user, isAuthenticated, logout, loading } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -62,16 +61,37 @@ export const Header: React.FC = () => {
     pathname.startsWith('/login') ||
     pathname === '/register' ||
     pathname.startsWith('/register');
+  const isPortalRoute =
+    pathname === '/resident' ||
+    pathname.startsWith('/resident/') ||
+    pathname === '/admin' ||
+    pathname.startsWith('/admin/');
   const isLanding = pathname === '' || pathname === '/' || pathname.startsWith('/#');
   const isTimeHidden = isLanding || isAuthPage;
   const isOverlayPage = isLanding || isAuthPage;
-  // Signed-in dashboard pages get the dashboard bar (brand left; clock + profile + sign out right)
+  // Signed-in dashboard pages use the unified sidebar layout instead of the global top header.
   const isDashboard = !isOverlayPage && isAuthenticated && !!user;
 
-  // Everything uses the green theme.
-  const focusRing = ring;
+  /* Theme tokens. Light and translucent so the header melts into the hero;
+     deep emerald (#064e3b, the footer's top colour) is reserved for the active pill and primary button. */
+  const t = {
+    title: 'text-slate-900',
+    sub: 'text-slate-600',
+    navWrap: 'bg-emerald-900/[0.06] ring-1 ring-emerald-900/10',
+    navPill: 'bg-[#064e3b] shadow-md shadow-emerald-900/25',
+    navActive: 'text-white',
+    navIdle: 'text-slate-600 hover:text-emerald-800',
+    ghost: 'text-slate-700 hover:bg-emerald-900/[0.06] hover:text-emerald-800',
+    ghostIcon: 'text-emerald-600',
+    primary:
+      'bg-gradient-to-br from-emerald-600 to-[#064e3b] text-white hover:from-emerald-700 hover:to-[#043327] shadow-lg shadow-emerald-900/25',
+    portal: 'text-emerald-900 bg-emerald-50/90 hover:bg-emerald-100 ring-1 ring-emerald-200',
+    portalIcon: 'text-emerald-600',
+    signout: 'text-slate-600 hover:text-rose-700 hover:bg-rose-50',
+    burger: 'text-emerald-900 bg-white/80 hover:bg-white ring-1 ring-emerald-900/10',
+  };
 
-  /* Scroll state: shadow + thin reading-progress line */
+  /* Scroll state: surface firms up + thin reading-progress line */
   useEffect(() => {
     const onScroll = () => {
       const y = window.scrollY;
@@ -187,12 +207,12 @@ export const Header: React.FC = () => {
 
   /* Profile chip data (falls back gracefully if your user object has no name field) */
   const roleLabel = ROLE_LABELS[user?.role ?? ''] ?? 'Account';
-  const u = user as unknown as Record<string, any> | null;
+  const u = user as unknown as Record<string, unknown> | null;
   const rawName: string =
-    u?.full_name ||
-    u?.fullName ||
-    u?.name ||
-    u?.username ||
+    (typeof u?.full_name === 'string' && u.full_name) ||
+    (typeof u?.fullName === 'string' && u.fullName) ||
+    (typeof u?.name === 'string' && u.name) ||
+    (typeof u?.username === 'string' && u.username) ||
     (typeof u?.email === 'string' ? u.email.split('@')[0] : '') ||
     roleLabel;
   // Strip any "(Fictional)" tag from the shown name
@@ -202,7 +222,7 @@ export const Header: React.FC = () => {
 
   const profileChip = (
     <>
-      <span className="grid h-9 w-9 flex-shrink-0 place-items-center rounded-full bg-gradient-to-br from-emerald-500 to-emerald-800 text-sm font-extrabold text-white shadow-sm shadow-emerald-900/20">
+      <span className="grid h-9 w-9 flex-shrink-0 place-items-center rounded-xl rounded-tr-md bg-gradient-to-br from-lime-300 to-emerald-500 text-sm font-extrabold text-emerald-950 shadow-sm shadow-emerald-900/20 ring-2 ring-white">
         {initial}
       </span>
       <span className="hidden lg:block text-left leading-tight">
@@ -211,6 +231,25 @@ export const Header: React.FC = () => {
       </span>
     </>
   );
+
+  const signOutContent = isProcessingSignOut ? (
+    <>
+      <span
+        className="mr-1.5 h-4 w-4 animate-spin rounded-full border-2 border-rose-600 border-t-transparent motion-reduce:animate-none"
+        aria-hidden="true"
+      />
+      Signing out…
+    </>
+  ) : (
+    <>
+      <LogOut className="mr-1.5 h-4 w-4" aria-hidden="true" />
+      Sign out
+    </>
+  );
+
+  if (isPortalRoute) {
+    return null;
+  }
 
   return (
     <>
@@ -221,46 +260,44 @@ export const Header: React.FC = () => {
       `}</style>
 
       <header
-        className={`${display.variable} ${body.variable} font-[family-name:var(--font-body)] z-50 w-full transition-all ${isOverlayPage ? 'sticky top-3 sm:top-4 px-3 sm:px-6 lg:px-8 pointer-events-none -mb-[68px] sm:-mb-[76px]' : 'sticky top-0'
-          }`}
+        className={`${display.variable} ${body.variable} font-[family-name:var(--font-body)] z-50 w-full antialiased transition-all ${
+          isOverlayPage
+            ? 'sticky top-3 sm:top-4 px-3 sm:px-6 lg:px-8 pointer-events-none -mb-[68px] sm:-mb-[76px]'
+            : 'sticky top-0'
+        }`}
       >
-        {/* Standard box with a simple hairline border */}
+        {/* Shell. Landing/auth: frosted-glass capsule as wide as the footer and hero (max-w-7xl). Elsewhere: flat bar. */}
         <div
-          className={`${isOverlayPage ? 'max-w-6xl mx-auto rounded-xl p-px bg-slate-200/80 pointer-events-auto' : 'w-full'} transition-shadow duration-300 motion-reduce:transition-none ${scrolled ? (isOverlayPage ? 'shadow-2xl shadow-emerald-900/15' : '') : (isOverlayPage ? 'shadow-lg shadow-slate-900/5' : '')
-            }`}
+          className={`transition-shadow duration-300 motion-reduce:transition-none ${
+            isOverlayPage
+              ? `pointer-events-auto mx-auto max-w-7xl rounded-[1.75rem] ${
+                  scrolled ? 'shadow-xl shadow-emerald-900/15' : 'shadow-lg shadow-emerald-900/[0.07]'
+                }`
+              : `w-full border-b border-emerald-900/10 ${scrolled ? 'shadow-lg shadow-emerald-900/10' : ''}`
+          }`}
         >
           <div
-            className={`relative backdrop-blur-xl flex items-center justify-between gap-3 py-2.5 ${isOverlayPage
-              ? 'rounded-[11px] bg-white/90 px-3 sm:px-4'
-              : isDashboard
-                ? 'bg-[#f4f8f5] px-4 sm:px-6'
-                : 'bg-[#f4f8f5] px-4 sm:px-6 lg:px-8'
-              }`}
+            className={`relative flex items-center justify-between gap-3 py-2.5 backdrop-blur-2xl backdrop-saturate-150 transition-colors duration-300 motion-reduce:transition-none ${
+              isOverlayPage
+                ? `overflow-hidden rounded-[1.75rem] px-3 ring-1 ring-white/70 sm:px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] ${
+                    scrolled ? 'bg-white/85' : 'bg-gradient-to-r from-white/70 via-white/55 to-emerald-50/60'
+                  }`
+                : isDashboard
+                  ? 'bg-[#f4f8f5]/95 px-4 sm:px-6'
+                  : 'bg-[#f4f8f5]/95 px-4 sm:px-6 lg:px-8'
+            }`}
           >
             {/* Brand */}
-            <Link href="/" aria-label="SABTRACK home" className={`group flex items-center gap-2.5 sm:gap-3 rounded-lg pr-2 ${focusRing}`}>
-              <span
-                className={`relative grid h-10 w-10 sm:h-11 sm:w-11 place-items-center rounded-xl bg-gradient-to-br text-white shadow-md group-hover:rotate-[-6deg] transition-transform motion-reduce:transition-none flex-shrink-0 ${isDashboard
-                  ? 'from-emerald-500 via-emerald-600 to-emerald-800 shadow-emerald-700/30'
-                  : 'from-emerald-500 via-emerald-700 to-emerald-900 shadow-emerald-700/30'
-                  }`}
-              >
-                <Leaf className={`w-5 h-5 ${'text-lime-200'}`} aria-hidden="true" />
-                <span
-                  aria-hidden="true"
-                  className={`absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-white ${isDashboard ? 'bg-lime-300' : 'bg-lime-300'}`}
-                />
+            <Link href="/" aria-label="SABTRACK home" className={`group relative flex items-center gap-2.5 rounded-xl pr-2 sm:gap-3 ${ring}`}>
+              <span className="grid h-10 w-10 flex-shrink-0 place-items-center rounded-2xl rounded-tr-md bg-gradient-to-br from-lime-300 to-emerald-500 text-emerald-950 shadow-lg shadow-emerald-900/20 ring-2 ring-white transition-transform group-hover:-rotate-6 motion-reduce:transition-none sm:h-11 sm:w-11">
+                <Leaf className="h-5 w-5" aria-hidden="true" />
               </span>
               <span className="leading-none">
                 <span className="flex items-center gap-1.5">
-                  <span className={`${D} text-lg sm:text-xl font-extrabold tracking-[-0.03em] ${isDashboard ? 'text-slate-900' : 'text-slate-900'}`}>SABTRACK</span>
-                  <span
-                    className={`font-extrabold text-[10px] px-2 py-0.5 rounded-md ${isDashboard ? 'bg-lime-300 text-emerald-950' : 'bg-lime-300 text-emerald-950'}`}
-                  >
-                    3.0
-                  </span>
+                  <span className={`${D} text-lg font-extrabold tracking-tight sm:text-xl ${t.title}`}>SABTRACK</span>
+                  <span className="rounded-full bg-lime-300 px-2 py-0.5 text-[10px] font-extrabold text-emerald-950">3.0</span>
                 </span>
-                <span className="hidden sm:block mt-1 text-[11px] text-slate-500 font-medium">
+                <span className={`mt-1 hidden text-[11px] font-medium sm:block ${t.sub}`}>
                   Barangay Sabang &bull; Lipa City
                 </span>
               </span>
@@ -271,12 +308,12 @@ export const Header: React.FC = () => {
               <nav
                 ref={navRef}
                 aria-label="Primary"
-                className="relative hidden md:flex items-center gap-0.5 rounded-lg bg-slate-100/80 border border-slate-200/70 p-1"
+                className={`relative z-10 hidden items-center gap-0.5 rounded-full p-1 md:flex ${t.navWrap}`}
               >
                 {pill && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-1 bottom-1 rounded-md bg-white shadow-sm shadow-slate-900/10 ring-1 ring-slate-200/70 transition-[left,width] duration-300 ease-out motion-reduce:transition-none"
+                    className={`absolute bottom-1 top-1 rounded-full transition-[left,width] duration-300 ease-out motion-reduce:transition-none ${t.navPill}`}
                     style={{ left: pill.left, width: pill.width }}
                   />
                 )}
@@ -288,8 +325,9 @@ export const Header: React.FC = () => {
                       href={n.href}
                       data-nav={n.id}
                       aria-current={active ? 'location' : undefined}
-                      className={`relative z-10 px-4 py-2 rounded-md text-sm font-bold transition-colors motion-reduce:transition-none ${ring} ${active ? 'text-emerald-800' : 'text-slate-600 hover:text-emerald-700'
-                        }`}
+                      className={`relative z-10 rounded-full px-4 py-2 text-sm font-bold transition-colors motion-reduce:transition-none ${ring} ${
+                        active ? t.navActive : t.navIdle
+                      }`}
                     >
                       {n.label}
                     </Link>
@@ -300,47 +338,34 @@ export const Header: React.FC = () => {
 
             {/* Desktop actions */}
             {isDashboard && user ? (
-              <div className="hidden md:flex items-center gap-3 ml-auto">
-                {/* Clock now sits on the right, next to the profile */}
+              <div className="relative ml-auto hidden items-center gap-3 md:flex">
                 <RealTimeClock variant="minimal" />
-
 
                 {/* Profile chip */}
                 {isResident ? (
                   <Link
                     href="/resident/profile"
                     aria-label="Open my profile"
-                    className={`flex items-center gap-2.5 rounded-full py-1 pl-1 pr-2 hover:bg-emerald-50 transition-colors ${focusRing}`}
+                    className={`flex items-center gap-2.5 rounded-full py-1 pl-1 pr-3 transition-colors hover:bg-emerald-50 ${ring}`}
                   >
                     {profileChip}
                   </Link>
                 ) : (
-                  <div className="flex items-center gap-2.5 rounded-full py-1 pl-1 pr-2">{profileChip}</div>
+                  <div className="flex items-center gap-2.5 rounded-full py-1 pl-1 pr-3">{profileChip}</div>
                 )}
-
 
                 <button
                   type="button"
                   onClick={handleLogout}
                   disabled={loading || isProcessingSignOut}
                   aria-label="Sign out of SABTRACK"
-                  className={`group/so inline-flex items-center rounded-full px-3.5 py-2 text-sm font-bold text-slate-600 hover:text-rose-700 hover:bg-rose-50 transition-colors disabled:opacity-50 ${focusRing}`}
+                  className={`inline-flex items-center rounded-full px-4 py-2 text-sm font-bold transition-colors disabled:opacity-50 ${t.signout} ${ring}`}
                 >
-                  {isProcessingSignOut ? (
-                    <>
-                      <span className="w-4 h-4 border-2 border-rose-600 border-t-transparent rounded-full animate-spin motion-reduce:animate-none mr-1.5" aria-hidden="true" />
-                      Signing out…
-                    </>
-                  ) : (
-                    <>
-                      <LogOut className="w-4 h-4 mr-1.5 text-slate-500 group-hover/so:text-rose-600 transition-colors" aria-hidden="true" />
-                      Sign out
-                    </>
-                  )}
+                  {signOutContent}
                 </button>
               </div>
             ) : (
-              <div className="hidden md:flex items-center gap-2">
+              <div className="relative z-10 hidden items-center gap-2 md:flex">
                 {!isTimeHidden && <RealTimeClock />}
 
                 {isAuthenticated && user ? (
@@ -349,9 +374,9 @@ export const Header: React.FC = () => {
                     {user.role === 'RESIDENT' && (
                       <Link
                         href="/resident"
-                        className={`inline-flex items-center px-4 py-2.5 rounded-lg text-sm font-bold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors ${ring}`}
+                        className={`inline-flex items-center rounded-full px-4 py-2.5 text-sm font-bold transition-colors ${t.portal} ${ring}`}
                       >
-                        <User className="w-4 h-4 mr-1.5 text-emerald-600" aria-hidden="true" />
+                        <User className={`mr-1.5 h-4 w-4 ${t.portalIcon}`} aria-hidden="true" />
                         Resident Portal
                       </Link>
                     )}
@@ -360,9 +385,9 @@ export const Header: React.FC = () => {
                     {['BARANGAY_STAFF', 'BARANGAY_ADMIN'].includes(user.role) && (
                       <Link
                         href="/admin"
-                        className={`inline-flex items-center px-4 py-2.5 rounded-lg text-sm font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors ${ring}`}
+                        className={`inline-flex items-center rounded-full px-4 py-2.5 text-sm font-bold transition-colors ${t.portal} ${ring}`}
                       >
-                        <ShieldAlert className="w-4 h-4 mr-1.5 text-slate-600" aria-hidden="true" />
+                        <ShieldAlert className={`mr-1.5 h-4 w-4 ${t.portalIcon}`} aria-hidden="true" />
                         {portalLabel}
                       </Link>
                     )}
@@ -372,36 +397,26 @@ export const Header: React.FC = () => {
                       onClick={handleLogout}
                       disabled={loading || isProcessingSignOut}
                       aria-label="Sign out of SABTRACK"
-                      className={`inline-flex items-center px-4 py-2.5 rounded-lg text-sm font-bold text-rose-700 hover:text-rose-800 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors disabled:opacity-50 ${ring}`}
+                      className={`inline-flex items-center rounded-full px-4 py-2.5 text-sm font-bold transition-colors disabled:opacity-50 ${t.signout} ${ring}`}
                     >
-                      {isProcessingSignOut ? (
-                        <>
-                          <span className="w-4 h-4 border-2 border-rose-600 border-t-transparent rounded-full animate-spin motion-reduce:animate-none mr-1.5" aria-hidden="true" />
-                          Signing out…
-                        </>
-                      ) : (
-                        <>
-                          <LogOut className="w-4 h-4 mr-1.5 text-rose-600" aria-hidden="true" />
-                          Sign out
-                        </>
-                      )}
+                      {signOutContent}
                     </button>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1.5">
                     <Link
                       href="/register"
-                      className={`inline-flex items-center px-4 py-2.5 rounded-lg text-sm font-bold text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 transition-colors ${ring}`}
+                      className={`inline-flex items-center rounded-full px-4 py-2.5 text-sm font-bold transition-colors ${t.ghost} ${ring}`}
                     >
-                      <UserPlus className="w-4 h-4 mr-1.5 text-emerald-600" aria-hidden="true" />
+                      <UserPlus className={`mr-1.5 h-4 w-4 ${t.ghostIcon}`} aria-hidden="true" />
                       Register
                     </Link>
                     <Link
                       href="/login"
-                      className={`group inline-flex items-center pl-5 pr-4 py-2.5 rounded-lg text-sm font-bold text-white bg-gradient-to-br from-emerald-600 to-emerald-800 hover:from-emerald-700 hover:to-emerald-900 shadow-md shadow-emerald-700/30 transition-colors ${ring}`}
+                      className={`group inline-flex items-center rounded-full py-2.5 pl-5 pr-4 text-sm font-extrabold transition-colors ${t.primary} ${ring}`}
                     >
                       Login
-                      <ArrowRight className="w-4 h-4 ml-1.5 group-hover:translate-x-0.5 transition-transform motion-reduce:transition-none" aria-hidden="true" />
+                      <ArrowRight className="ml-1.5 h-4 w-4 text-lime-300 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
                     </Link>
                   </div>
                 )}
@@ -409,24 +424,24 @@ export const Header: React.FC = () => {
             )}
 
             {/* Mobile hamburger */}
-            <div className="flex md:hidden items-center">
+            <div className="relative z-10 flex items-center md:hidden">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen((o) => !o)}
                 aria-label="Toggle navigation menu"
                 aria-expanded={mobileMenuOpen}
                 aria-controls="mobile-menu"
-                className={`grid h-10 w-10 place-items-center rounded-lg transition-colors ${focusRing} ${isDashboard ? 'text-emerald-900 bg-emerald-50 hover:bg-emerald-100' : 'text-slate-800 bg-slate-100 hover:bg-slate-200'}`}
+                className={`grid h-10 w-10 place-items-center rounded-full transition-colors ${t.burger} ${ring}`}
               >
-                {mobileMenuOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
+                {mobileMenuOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
               </button>
             </div>
 
             {/* Reading progress */}
             {scrolled && !isDashboard && (
-              <span aria-hidden="true" className={`absolute inset-x-0 bottom-0 h-[3px] overflow-hidden ${isOverlayPage ? 'rounded-b-[11px]' : ''}`}>
+              <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] overflow-hidden">
                 <span
-                  className={`block h-full bg-gradient-to-r ${isDashboard ? 'from-emerald-500 to-lime-400' : 'from-emerald-500 to-lime-400'}`}
+                  className="block h-full bg-gradient-to-r from-emerald-500 to-lime-400"
                   style={{ width: `${progress * 100}%` }}
                 />
               </span>
@@ -438,7 +453,11 @@ export const Header: React.FC = () => {
         {mobileMenuOpen && (
           <div
             id="mobile-menu"
-            className={`sab-menu md:hidden ${isOverlayPage ? 'mt-2 max-w-6xl mx-auto rounded-xl border' : 'rounded-none border-x-0 border-b'} ${isDashboard ? 'border-emerald-100 shadow-emerald-900/15' : 'border-slate-200 shadow-emerald-900/15'} bg-white/95 backdrop-blur-xl p-4 space-y-3 shadow-2xl pointer-events-auto`}
+            className={`sab-menu pointer-events-auto space-y-3 bg-white/90 p-4 shadow-2xl shadow-emerald-900/15 backdrop-blur-2xl md:hidden ${
+              isOverlayPage
+                ? 'mx-auto mt-2 max-w-7xl rounded-[1.75rem] ring-1 ring-emerald-900/10'
+                : 'rounded-none border-b border-emerald-100'
+            }`}
           >
             {!isTimeHidden && (
               <div className="flex justify-center">
@@ -456,13 +475,18 @@ export const Header: React.FC = () => {
                       href={n.href}
                       onClick={() => setMobileMenuOpen(false)}
                       aria-current={active ? 'location' : undefined}
-                      className={`flex flex-col gap-2 p-3.5 rounded-xl border text-sm font-bold transition-colors ${ring} ${active
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                        : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
-                        }`}
+                      className={`flex flex-col gap-2 rounded-2xl p-3.5 text-sm font-bold transition-colors ${ring} ${
+                        active
+                          ? 'bg-[#064e3b] text-white'
+                          : 'bg-white/70 text-slate-800 ring-1 ring-emerald-900/10 hover:bg-emerald-50'
+                      }`}
                     >
-                      <span className={`grid h-9 w-9 place-items-center rounded-lg ${active ? 'bg-emerald-700 text-white' : 'bg-white text-emerald-700 border border-slate-200'}`}>
-                        <n.icon className="w-4 h-4" aria-hidden="true" />
+                      <span
+                        className={`grid h-9 w-9 place-items-center rounded-xl rounded-tr-md ${
+                          active ? 'bg-lime-300 text-emerald-950' : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        <n.icon className="h-4 w-4" aria-hidden="true" />
                       </span>
                       {n.label}
                     </Link>
@@ -478,9 +502,9 @@ export const Header: React.FC = () => {
                     <Link
                       href="/resident"
                       onClick={() => setMobileMenuOpen(false)}
-                      className={`flex items-center gap-2.5 px-4 py-3 rounded-xl text-sm font-bold border ${focusRing} ${isDashboard ? 'text-emerald-900 bg-emerald-50 border-emerald-200' : 'text-emerald-900 bg-emerald-50 border-emerald-200'}`}
+                      className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-sm font-bold ${t.portal} ${ring}`}
                     >
-                      <User className={`w-4 h-4 ${isDashboard ? 'text-emerald-600' : 'text-emerald-600'}`} aria-hidden="true" />
+                      <User className={`h-4 w-4 ${t.portalIcon}`} aria-hidden="true" />
                       Resident Portal
                     </Link>
                   )}
@@ -488,9 +512,9 @@ export const Header: React.FC = () => {
                     <Link
                       href="/admin"
                       onClick={() => setMobileMenuOpen(false)}
-                      className={`flex items-center gap-2.5 px-4 py-3 rounded-xl text-sm font-bold text-slate-800 bg-slate-100 border border-slate-200 ${focusRing}`}
+                      className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-sm font-bold ${t.portal} ${ring}`}
                     >
-                      <ShieldAlert className="w-4 h-4 text-slate-600" aria-hidden="true" />
+                      <ShieldAlert className={`h-4 w-4 ${t.portalIcon}`} aria-hidden="true" />
                       {portalLabel}
                     </Link>
                   )}
@@ -501,19 +525,9 @@ export const Header: React.FC = () => {
                       await handleLogout();
                     }}
                     disabled={loading || isProcessingSignOut}
-                    className={`w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-bold text-rose-700 border border-rose-200 hover:bg-rose-50 disabled:opacity-50 transition-colors ${focusRing}`}
+                    className={`flex w-full items-center justify-center rounded-2xl px-4 py-3 text-sm font-bold text-rose-700 ring-1 ring-rose-200 transition-colors hover:bg-rose-50 disabled:opacity-50 ${ring}`}
                   >
-                    {isProcessingSignOut ? (
-                      <>
-                        <span className="w-4 h-4 border-2 border-rose-600 border-t-transparent rounded-full animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                        Signing out…
-                      </>
-                    ) : (
-                      <>
-                        <LogOut className="w-4 h-4 text-rose-600" aria-hidden="true" />
-                        Sign out
-                      </>
-                    )}
+                    {signOutContent}
                   </button>
                 </>
               ) : (
@@ -521,17 +535,17 @@ export const Header: React.FC = () => {
                   <Link
                     href="/register"
                     onClick={() => setMobileMenuOpen(false)}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-3.5 rounded-xl text-sm font-bold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 transition-colors ${ring}`}
+                    className={`flex items-center justify-center gap-1.5 rounded-2xl bg-white px-3 py-3.5 text-sm font-bold text-slate-800 ring-1 ring-slate-300 transition-colors hover:bg-slate-50 ${ring}`}
                   >
-                    <UserPlus className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                    <UserPlus className="h-4 w-4 text-emerald-600" aria-hidden="true" />
                     Register
                   </Link>
                   <Link
                     href="/login"
                     onClick={() => setMobileMenuOpen(false)}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-3.5 rounded-xl text-sm font-bold text-white bg-gradient-to-br from-emerald-600 to-emerald-800 shadow-md shadow-emerald-700/30 transition-colors ${ring}`}
+                    className={`flex items-center justify-center gap-1.5 rounded-2xl px-3 py-3.5 text-sm font-extrabold transition-colors ${t.primary} ${ring}`}
                   >
-                    <LogIn className="w-4 h-4" aria-hidden="true" />
+                    <LogIn className="h-4 w-4 text-lime-300" aria-hidden="true" />
                     Login
                   </Link>
                 </div>
@@ -546,23 +560,21 @@ export const Header: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="fixed inset-0 z-[100] bg-white flex flex-col items-center justify-center p-6 select-none"
+          className="fixed inset-0 z-[100] flex select-none flex-col items-center justify-center bg-white p-6"
         >
-          <div className="flex flex-col items-center justify-center space-y-4 max-w-xs text-center animate-in fade-in duration-100">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 shadow-sm">
+          <div className="flex max-w-xs animate-in fade-in flex-col items-center justify-center space-y-4 text-center duration-100">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl rounded-tr-md bg-gradient-to-br from-lime-300 to-emerald-500 text-emerald-950 shadow-lg shadow-emerald-900/20">
               {signOutStep === 'done' ? (
-                <CheckCircle2 className="w-7 h-7 text-emerald-600 animate-in zoom-in-75 duration-100" />
+                <CheckCircle2 className="h-7 w-7 animate-in zoom-in-75 duration-100" />
               ) : (
-                <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-950 border-t-transparent" />
               )}
             </div>
             <div className="space-y-1">
-              <h3 className="text-sm font-black tracking-tight text-slate-800 uppercase">
-                {signOutStep === 'done' ? 'Signed Out' : 'Signing Out...'}
+              <h3 className={`${D} text-base font-extrabold tracking-tight text-slate-900`}>
+                {signOutStep === 'done' ? 'Signed out' : 'Signing out…'}
               </h3>
-              <p className="text-xs text-slate-400">
-                Barangay Sabang Civic Portal
-              </p>
+              <p className="text-xs text-slate-400">Barangay Sabang Civic Portal</p>
             </div>
           </div>
         </div>

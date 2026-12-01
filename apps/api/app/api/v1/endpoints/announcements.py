@@ -5,9 +5,14 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission, verify_csrf
-from app.core.security import Permission
+from app.core.security import Permission, UserRole
 from app.core.websocket import ws_manager
 from app.modules.identity.models import User
+from app.modules.notifications.user_notifications import (
+    create_notifications_for_users,
+    get_active_user_ids_by_roles,
+    resolve_entity_notifications,
+)
 from app.modules.announcements.schemas import (
     AnnouncementCreate,
     AnnouncementRead,
@@ -53,6 +58,39 @@ def create_announcement_endpoint(
 ):
     """Publish a new barangay announcement. Requires `announcements:manage` permission."""
     announcement = create_announcement(db, payload, current_user.id)
+
+    resident_ids = get_active_user_ids_by_roles(db, [UserRole.RESIDENT])
+    create_notifications_for_users(
+        db,
+        resident_ids,
+        module="announcements",
+        sub_key=announcement.category.value,
+        event_type="ANNOUNCEMENT_PUBLISHED",
+        entity_type="announcement",
+        entity_id=announcement.id,
+        dedup_key=f"announcement:{announcement.id}",
+        title=announcement.title,
+        message=announcement.content[:240],
+    )
+
+    staff_admin_ids = get_active_user_ids_by_roles(
+        db,
+        [UserRole.BARANGAY_STAFF, UserRole.BARANGAY_ADMIN],
+        exclude_user_id=current_user.id,
+    )
+    create_notifications_for_users(
+        db,
+        staff_admin_ids,
+        module="announcements",
+        sub_key=None,
+        event_type="ANNOUNCEMENT_PUBLISHED",
+        entity_type="announcement",
+        entity_id=announcement.id,
+        dedup_key=f"announcement:{announcement.id}",
+        title=announcement.title,
+        message=announcement.content[:240],
+    )
+
     ws_manager.broadcast_sync({
         "type": "ANNOUNCEMENT_PUBLISHED",
         "entity": "announcements",
@@ -79,6 +117,11 @@ def delete_announcement_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Announcement with ID {announcement_id} not found.",
         )
+    resolve_entity_notifications(
+        db,
+        entity_type="announcement",
+        entity_id=announcement_id,
+    )
     ws_manager.broadcast_sync({
         "type": "ANNOUNCEMENT_DEACTIVATED",
         "entity": "announcements",

@@ -24,6 +24,7 @@ import app.modules.identity_verification.models  # noqa: F401  (registers Identi
 import app.modules.reports.models  # noqa: F401  (registers Report, ReportStatusHistory)
 import app.modules.schedules.models  # noqa: F401  (registers Schedule, ScheduleAdvisory)
 import app.modules.announcements.models  # noqa: F401  (registers Announcement)
+import app.modules.notifications.models  # noqa: F401  (registers UserNotification)
 import app.modules.gamification.models  # noqa: F401  (registers Initiative, ParticipationClaim, PointsLedger)
 
 # Aggregates and mounts all modular endpoint routers into a unified API v1 router.

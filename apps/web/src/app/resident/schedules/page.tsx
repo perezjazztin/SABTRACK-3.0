@@ -26,7 +26,9 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { getSchedules, subscribeScheduleNotification } from '@/lib/api-client';
+import { ModuleNotificationBanner } from '@/components/dashboard/UnreadControls';
 import { ScheduleItem, DayOfWeek, WasteType } from '@/types/schedules';
+import { SkeletonSchedulesWorkspace } from '@/components/ui/SystemStates';
 
 // -------------------------------------------------------------
 // 1. DATA STRUCTURES & DEFINITIONS (unchanged values)
@@ -580,12 +582,13 @@ export default function ResidentSchedulesPage() {
   });
 
   // Shared loading / empty state for the timetable (table and mobile list)
-  const timetableStatus = loading ? (
-    <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 px-4 py-12 text-sm text-slate-500">
-      <RefreshCw className="h-4 w-4 animate-spin text-emerald-600" />
-      Loading collection timetable...
-    </div>
-  ) : filteredSchedules.length === 0 ? (
+  const timetableStatus =
+    loading && schedules.length === 0 ? (
+      <div className="space-y-2 rounded-2xl border border-slate-200 bg-white/80 p-3">
+        <span className="sr-only">Loading collection timetable...</span>
+        <SkeletonSchedulesWorkspace />
+      </div>
+    ) : filteredSchedules.length === 0 ? (
     <div className="rounded-2xl border border-dashed border-slate-300 px-4 py-12 text-center">
       <p className="text-sm font-semibold text-slate-700">No collection schedules found.</p>
       <p className="mt-1 text-xs text-slate-500">
@@ -779,6 +782,11 @@ export default function ResidentSchedulesPage() {
           </div>
         </div>
       </section>
+
+      <ModuleNotificationBanner
+        module="schedules"
+        title="Collection schedule updates & advisories"
+      />
 
       {/* ============ Errors ============ */}
       {error && (

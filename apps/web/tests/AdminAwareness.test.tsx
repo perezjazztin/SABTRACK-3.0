@@ -7,6 +7,7 @@ import * as awarenessCatalog from '@/lib/awareness-catalog';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/admin/awareness',
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({
     push: vi.fn(),
     replace: vi.fn(),

@@ -39,6 +39,10 @@ from app.modules.identity_verification.models import (
 )
 from app.modules.identity_verification.services.face_matching_service import FaceMatchingService
 from app.core.security import UserRole
+from app.modules.notifications.user_notifications import (
+    create_notifications_for_users,
+    get_active_user_ids_by_roles,
+)
 from app.modules.identity.schemas import (
     LoginRequest,
     MessageResponse,
@@ -200,6 +204,33 @@ def register(
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+
+    admin_ids = get_active_user_ids_by_roles(db, [UserRole.BARANGAY_ADMIN])
+    create_notifications_for_users(
+        db,
+        admin_ids,
+        module="users",
+        sub_key=UserRole.RESIDENT.value,
+        event_type="USER_REGISTERED",
+        entity_type="user",
+        entity_id=new_user.id,
+        dedup_key=f"user_registered:{new_user.id}",
+        title=f"New Resident Registered: {new_user.full_name}",
+        message=new_user.email,
+    )
+    staff_ids = get_active_user_ids_by_roles(db, [UserRole.BARANGAY_STAFF])
+    create_notifications_for_users(
+        db,
+        staff_ids,
+        module="users",
+        sub_key=None,
+        event_type="USER_REGISTERED",
+        entity_type="user",
+        entity_id=new_user.id,
+        dedup_key=f"user_registered:{new_user.id}",
+        title=f"New Resident Registered: {new_user.full_name}",
+        message=new_user.email,
+    )
 
     if verification_record:
         verification_record.user_id = new_user.id

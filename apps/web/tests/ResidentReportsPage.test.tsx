@@ -56,8 +56,7 @@ describe('ResidentReportsPage Mandatory Photo Upload', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Uncollected Bags on Corner')).toBeInTheDocument();
-      expect(screen.getByText('View Attached Evidence Photo')).toBeInTheDocument();
-      expect(screen.getByText('View Full Photo')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'View evidence photo for report #1' }).length).toBeGreaterThan(0);
     });
   });
 
@@ -65,11 +64,10 @@ describe('ResidentReportsPage Mandatory Photo Upload', () => {
     render(<ResidentReportsPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('View Full Photo')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'View evidence photo for report #1' }).length).toBeGreaterThan(0);
     });
 
-    // Clicking "View Full Photo" opens the PhotoZoomModal rather than downloading
-    fireEvent.click(screen.getByText('View Full Photo'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'View evidence photo for report #1' })[0]);
 
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -98,19 +96,19 @@ describe('ResidentReportsPage Mandatory Photo Upload', () => {
     render(<ResidentReportsPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('Submit New Report')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'New report' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText('Submit New Report'));
+    fireEvent.click(screen.getByRole('button', { name: 'New report' }));
 
-    expect(screen.getByText('New Waste Incident Report')).toBeInTheDocument();
-    expect(screen.getByText(/Incident Photo Evidence \*/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New waste report' })).toBeInTheDocument();
+    expect(screen.getByText(/Photo evidence \*/i)).toBeInTheDocument();
     expect(
       screen.getByText(/Kinakailangan ang larawan bilang patunay ng insidente bago ma-submit/i)
     ).toBeInTheDocument();
 
     // Submit button should be disabled when no photo has been attached
-    const submitBtn = screen.getByRole('button', { name: /Submit Report/i });
+    const submitBtn = screen.getByRole('button', { name: /Submit report/i });
     expect(submitBtn).toBeDisabled();
   });
 
@@ -145,22 +143,21 @@ describe('ResidentReportsPage Mandatory Photo Upload', () => {
     const { container } = render(<ResidentReportsPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('Submit New Report')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'New report' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText('Submit New Report'));
+    fireEvent.click(screen.getByRole('button', { name: 'New report' }));
 
     // Fill textual fields
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Sitio Sampaguita/i), {
+    fireEvent.change(screen.getByLabelText(/Location \/ sitio \/ landmark/i), {
       target: { value: 'Bridge, Purok 2' },
     });
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Uncollected garbage bags/i), {
+    fireEvent.change(screen.getByLabelText(/Report title/i), {
       target: { value: 'Dumping near creek bed' },
     });
-    fireEvent.change(screen.getByPlaceholderText(/Describe what waste is present/i), {
+    fireEvent.change(screen.getByLabelText('Details *'), {
       target: { value: 'Multiple sacks of commercial debris left overnight near the bridge.' },
     });
-
     // Upload file
     const file = new File(['dummy-image-bytes'], 'creek-dumping.jpg', { type: 'image/jpeg' });
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
@@ -173,7 +170,7 @@ describe('ResidentReportsPage Mandatory Photo Upload', () => {
     });
 
     // Submit button should now be enabled
-    const submitBtn = screen.getByRole('button', { name: /Submit Report/i });
+    const submitBtn = screen.getByRole('button', { name: /Submit report/i });
     expect(submitBtn).not.toBeDisabled();
 
     fireEvent.click(submitBtn);

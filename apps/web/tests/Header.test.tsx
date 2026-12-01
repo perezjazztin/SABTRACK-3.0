@@ -177,10 +177,17 @@ describe('Header Component Navigation & Role Isolation', () => {
     });
   });
 
-  it('does NOT render RealTimeClock on landing (/), /login, and /register but renders on portal routes', () => {
+  it('does NOT render RealTimeClock on landing (/), /login, and /register and hides Header completely on portal routes', () => {
     vi.spyOn(authContext, 'useAuth').mockReturnValue({
-      user: null,
-      isAuthenticated: false,
+      user: {
+        id: 1,
+        email: 'resident.demo@sabtrack.local',
+        full_name: 'Faith Valencia',
+        role: 'RESIDENT',
+        is_active: true,
+        created_at: new Date().toISOString(),
+      },
+      isAuthenticated: true,
       loading: false,
       login: vi.fn(),
       register: vi.fn(),
@@ -194,6 +201,7 @@ describe('Header Component Navigation & Role Isolation', () => {
     mockPathname = '/';
     const { unmount: unmountHome } = render(<Header />);
     expect(screen.queryByTestId('realtime-clock')).not.toBeInTheDocument();
+    expect(screen.getByRole('banner')).toBeInTheDocument();
     unmountHome();
 
     // 2. Login page (/login)
@@ -208,9 +216,16 @@ describe('Header Component Navigation & Role Isolation', () => {
     expect(screen.queryByTestId('realtime-clock')).not.toBeInTheDocument();
     unmountRegister();
 
-    // 4. Portal route (/resident)
+    // 4. Portal routes (/resident and /admin): global top header & clock are completely removed
     mockPathname = '/resident';
-    render(<Header />);
-    expect(screen.getByTestId('realtime-clock')).toBeInTheDocument();
+    const { container: residentContainer, unmount: unmountResident } = render(<Header />);
+    expect(residentContainer).toBeEmptyDOMElement();
+    expect(screen.queryByTestId('realtime-clock')).not.toBeInTheDocument();
+    unmountResident();
+
+    mockPathname = '/admin/reports';
+    const { container: adminContainer } = render(<Header />);
+    expect(adminContainer).toBeEmptyDOMElement();
+    expect(screen.queryByTestId('realtime-clock')).not.toBeInTheDocument();
   });
 });

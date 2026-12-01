@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import { API_BASE_URL } from './config';
 
 export interface RealtimeSyncOptions {
-  entity?: 'reports' | 'announcements' | 'schedules' | 'claims' | 'initiatives' | '*';
+  entity?: 'reports' | 'announcements' | 'schedules' | 'claims' | 'initiatives' | 'notifications' | '*';
   intervalMs?: number; // Background polling fallback interval (default: 2000ms < 3 sec refresh rate)
   enabled?: boolean;
 }

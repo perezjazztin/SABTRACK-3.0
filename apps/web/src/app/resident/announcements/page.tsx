@@ -22,7 +22,10 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { getAnnouncements } from '@/lib/api-client';
+import { useOptionalNotifications } from '@/lib/notification-context';
+import { MarkAllReadButton, UnreadDotPill } from '@/components/dashboard/UnreadControls';
 import { AnnouncementItem, AnnouncementCategory } from '@/types/announcements';
+import { PortalNavigationSkeleton, SkeletonCardList } from '@/components/ui/SystemStates';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
 const D = 'font-[family-name:var(--font-display)]';
@@ -107,8 +110,10 @@ function ResidentAnnouncementsContent() {
 
   const { user } = useAuth();
   const canManage = user?.role === 'BARANGAY_STAFF' || user?.role === 'BARANGAY_ADMIN';
+  const { isEntityUnread, markEntityRead } = useOptionalNotifications();
 
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [selectedAnnouncement, setSelectedAnnouncement] = useState<AnnouncementItem | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>(() => searchParams?.get('category') || 'ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -202,6 +207,10 @@ function ResidentAnnouncementsContent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <MarkAllReadButton
+              module="announcements"
+              className="h-11 rounded-xl border-white/25 bg-white/15 px-4 text-sm text-white hover:bg-[#b6f23a] hover:text-[#082f23]"
+            />
             <button
               onClick={loadData}
               disabled={loading}
@@ -237,9 +246,6 @@ function ResidentAnnouncementsContent() {
                   isActive
                     ? 'bg-civic-forest text-white shadow-neu-green'
                     : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/70'
-                onClick={() => setSelectedCategory(tab.key)}
-                className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${
-                  isActive ? 'bg-[#0b5d3f] text-white' : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
                 }`}
               >
                 <TabIcon className={`h-4 w-4 ${isActive ? 'text-[#b6f23a]' : ''}`} />
@@ -289,11 +295,18 @@ function ResidentAnnouncementsContent() {
             {pinnedItems.map((item) => {
               const config = CATEGORY_CONFIG[item.category] ?? CATEGORY_CONFIG.GENERAL;
               const IconComp = config.icon;
+              const unread = isEntityUnread('announcement', item.id);
+              const handleOpenNotice = () => {
+                setSelectedAnnouncement(item);
+                void markEntityRead('announcement', item.id);
+              };
 
               return (
                 <article
                   key={item.id}
-                  className="relative overflow-hidden rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-5 shadow-sm sm:p-6"
+                  className={`relative overflow-hidden rounded-3xl border bg-gradient-to-br from-emerald-50 to-white p-5 shadow-sm sm:p-6 ${
+                    unread ? 'border-[#84cc16] ring-2 ring-[#b6f23a]/60' : 'border-emerald-200'
+                  }`}
                 >
                   <span className={`absolute inset-y-0 left-0 w-1.5 ${config.accent}`} />
                   <div className="flex gap-4">
@@ -312,6 +325,7 @@ function ResidentAnnouncementsContent() {
                           <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${config.chip}`}>
                             {config.label}
                           </span>
+                          {unread && <UnreadDotPill label="New" />}
                         </div>
                         <span className="text-xs text-slate-500">{fmtDate(item.created_at)}</span>
                       </div>
@@ -321,10 +335,19 @@ function ResidentAnnouncementsContent() {
                         {item.content}
                       </p>
 
-                      <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-slate-500">
-                        <User className="h-3.5 w-3.5 text-slate-400" />
-                        Issued by {cleanName(item.author_name)}
-                      </p>
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                        <p className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                          <User className="h-3.5 w-3.5 text-slate-400" />
+                          Issued by {cleanName(item.author_name)}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleOpenNotice}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/20 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-900 transition-colors hover:bg-[#b6f23a]/35"
+                        >
+                          {unread ? 'Read notice' : 'View notice'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </article>
@@ -341,10 +364,7 @@ function ResidentAnnouncementsContent() {
         )}
 
         {loading && announcements.length === 0 ? (
-          <div className="rounded-3xl border border-slate-200/80 bg-white p-12 text-center text-sm text-slate-400 shadow-sm">
-            <RefreshCw className="mx-auto mb-3 h-6 w-6 animate-spin text-emerald-700" />
-            Loading announcements...
-          </div>
+          <SkeletonCardList count={4} columns={2} />
         ) : filtered.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-slate-300 bg-white/60 p-10 text-center">
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
@@ -362,21 +382,31 @@ function ResidentAnnouncementsContent() {
             {regularItems.map((item) => {
               const config = CATEGORY_CONFIG[item.category] ?? CATEGORY_CONFIG.GENERAL;
               const IconComp = config.icon;
+              const unread = isEntityUnread('announcement', item.id);
+              const handleOpenNotice = () => {
+                setSelectedAnnouncement(item);
+                void markEntityRead('announcement', item.id);
+              };
 
               return (
                 <article
                   key={item.id}
-                  className="group relative flex flex-col justify-between gap-3 overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm transition-shadow hover:shadow-md"
+                  className={`group relative flex flex-col justify-between gap-3 overflow-hidden rounded-3xl border bg-white p-5 shadow-sm transition-shadow hover:shadow-md ${
+                    unread ? 'border-[#84cc16] ring-2 ring-[#b6f23a]/55' : 'border-slate-200/80'
+                  }`}
                 >
                   <span className={`absolute inset-y-0 left-0 w-1 ${config.accent}`} />
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${config.chip}`}
-                      >
-                        <IconComp className="h-3 w-3" />
-                        {config.label}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${config.chip}`}
+                        >
+                          <IconComp className="h-3 w-3" />
+                          {config.label}
+                        </span>
+                        {unread && <UnreadDotPill label="New" />}
+                      </div>
                       <span className="text-xs text-slate-400">{fmtDate(item.created_at, false)}</span>
                     </div>
 
@@ -386,16 +416,70 @@ function ResidentAnnouncementsContent() {
                     </p>
                   </div>
 
-                  <p className="flex items-center gap-1.5 border-t border-slate-100 pt-3 text-xs text-slate-500">
-                    <User className="h-3.5 w-3.5 text-slate-400" />
-                    {cleanName(item.author_name)}
-                  </p>
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                    <p className="flex items-center gap-1.5 text-xs text-slate-500">
+                      <User className="h-3.5 w-3.5 text-slate-400" />
+                      {cleanName(item.author_name)}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleOpenNotice}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/20 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-900 transition-colors hover:bg-[#b6f23a]/35"
+                    >
+                      {unread ? 'Read notice' : 'View notice'}
+                    </button>
+                  </div>
                 </article>
               );
             })}
           </div>
         )}
       </section>
+
+      {selectedAnnouncement && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedAnnouncement.title}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-xl rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                  {(CATEGORY_CONFIG[selectedAnnouncement.category] ?? CATEGORY_CONFIG.GENERAL).label}
+                </span>
+                <h3 className={`${D} mt-2 text-xl font-extrabold text-[#082f23]`}>
+                  {selectedAnnouncement.title}
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  {fmtDate(selectedAnnouncement.created_at)} · Issued by {cleanName(selectedAnnouncement.author_name)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedAnnouncement(null)}
+                aria-label="Close notice"
+                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="max-h-[55vh] overflow-y-auto whitespace-pre-line text-sm leading-relaxed text-slate-700">
+              {selectedAnnouncement.content}
+            </p>
+            <div className="flex justify-end border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setSelectedAnnouncement(null)}
+                className="rounded-xl bg-[#082f23] px-4 py-2 text-xs font-bold text-white hover:bg-[#0b5d3f]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -404,14 +488,10 @@ export default function ResidentAnnouncementsPage() {
   return (
     <Suspense
       fallback={
-        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
-          <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
-          Loading announcements...
-        </div>
+        <PortalNavigationSkeleton mode="content" label="Loading Barangay Sabang notices..." />
       }
     >
       <ResidentAnnouncementsContent />
     </Suspense>
   );
-}
 }

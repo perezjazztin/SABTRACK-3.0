@@ -22,8 +22,54 @@
 body {
   color: var(--foreground);
   background: var(--background);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  font-family: var(--font-sans), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Respect reduced motion accessibility preference across all portals */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Lightweight portal page entrance & sage skeleton shimmer */
+@keyframes sabPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sab-page-enter {
+  animation: sabPageEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sabShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.sab-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(226, 237, 229, 0.72) 25%,
+    rgba(241, 248, 243, 0.96) 50%,
+    rgba(226, 237, 229, 0.72) 75%
+  );
+  background-size: 200% 100%;
+  animation: sabShimmer 1.6s ease-in-out infinite;
 }
 
 /* Accessible focus ring */

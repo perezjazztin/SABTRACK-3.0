@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import AwarenessHubPage from '@/app/resident/awareness/page';
 
@@ -7,13 +7,18 @@ const completedArticleId = 'article-sdgs-sabtrack';
 const readingStatus = {
   completed_article_ids: [] as string[],
   awards_today: 0,
-  daily_limit: 3,
+  daily_limit: 20,
   points_per_article: 5,
   minimum_read_seconds: 20,
 };
 
 let statusResponse: typeof readingStatus;
-let openSessions: Array<{ article_id: string; session_id: string | null; opened_at: string | null; already_read: boolean }>;
+let openSessions: Array<{
+  article_id: string;
+  session_id: string | null;
+  opened_at: string | null;
+  already_read: boolean;
+}>;
 let completionResponse: {
   article_id: string;
   status: 'AWARDED' | 'ALREADY_READ' | 'DAILY_LIMIT_REACHED';
@@ -31,25 +36,19 @@ function jsonResponse(data: unknown, ok = true) {
   };
 }
 
-async function flushMicrotasks() {
-  await act(async () => {
-    for (let index = 0; index < 5; index += 1) {
-      await Promise.resolve();
-    }
-  });
-}
-
 async function waitForStatusLoad() {
-  await screen.findByText(/Today's article awards: \d+ \/ \d+/);
+  await screen.findByText((_, el) => {
+    if (!el || el.tagName !== 'P') return false;
+    const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    return /^\d+\s*\/\s*20$/.test(text);
+  });
 }
 
-function scrollToEnd(element: HTMLElement) {
-  Object.defineProperties(element, {
-    scrollTop: { configurable: true, value: 100 },
-    scrollHeight: { configurable: true, value: 200 },
-    clientHeight: { configurable: true, value: 100 },
-  });
-  fireEvent.scroll(element);
+function expandAllGuidesIfCollapsed() {
+  const showAllBtn = screen.queryByRole('button', { name: /Show all \d+ guides/i });
+  if (showAllBtn) {
+    fireEvent.click(showAllBtn);
+  }
 }
 
 describe('AwarenessHubPage Component', () => {
@@ -123,7 +122,7 @@ describe('AwarenessHubPage Component', () => {
       }
       if (url.includes('/api/v1/gamification/my-points')) {
         return jsonResponse({
-          total_points: 5,
+          total_points: 6,
           tier: 'Bronze',
           verified_activities_count: 0,
           ledger_history: [],
@@ -144,32 +143,32 @@ describe('AwarenessHubPage Component', () => {
     render(<AwarenessHubPage />);
     await waitForStatusLoad();
 
-    expect(
-      screen.getByText(/Awareness\s*Hub: Waste, SDGs & Climate Action/i)
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Four Core Pillars of SABTRACK Awareness/i)
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Barangay Sabang Waste Segregation Matrix/i)
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'AwarenessHub' })).toBeInTheDocument();
+    expect(screen.getByText(/Waste, SDGs & climate action/i)).toBeInTheDocument();
+    expect(screen.getByText(/SAB-Points earned today/i)).toBeInTheDocument();
+    expect(screen.getByText(/What goes in which bin/i)).toBeInTheDocument();
 
-    // Verify all 4 bins render
-    expect(screen.getByText(/Biodegradable \(Nabubulok\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Recyclables \(Maaaring I-recycle\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Residual Waste \(Di-Nabubulok\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Special \/ Hazardous \(Mapanganib\)/i)).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /All topics/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Watch & learn/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Waste segregation/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /SDGs & RA 9003/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Home composting/i })).toBeInTheDocument();
+
+    expect(screen.getByRole('tab', { name: /Biodegradable/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Recyclables/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Residual Waste/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Special \/ Hazardous/i })).toBeInTheDocument();
   });
 
   it('renders educational resources including video guides and SDG articles', async () => {
     render(<AwarenessHubPage />);
     await waitForStatusLoad();
+    expandAllGuidesIfCollapsed();
 
     expect(
       screen.getByText(/Sustainable Development Goals \(SDGs\) & Digital Governance/i)
     ).toBeInTheDocument();
 
-    // Verified video & article titles
     expect(
       screen.getAllByText(/RA 9003: Ecological Solid Waste Management Act/i).length
     ).toBeGreaterThan(0);
@@ -181,68 +180,56 @@ describe('AwarenessHubPage Component', () => {
     ).toBeGreaterThan(0);
   });
 
-  it('renders verified video catalog with strict authorized resources', () => {
+  it('renders verified video catalog and playlist with curated resources', async () => {
     render(<AwarenessHubPage />);
+    await waitForStatusLoad();
 
-    expect(
-      screen.getByText(/Verified Video Catalog & Masterclass/i)
-    ).toBeInTheDocument();
-    expect(
-      screen.getAllByText(/Tamang Paghihiwalay ng Basura \(Segregation & 3Rs\)/i).length
-    ).toBeGreaterThan(0);
-    expect(
-      screen.getAllByText(/Batas sa Basura \(RA 9003 Guidelines\)/i).length
-    ).toBeGreaterThan(0);
-    expect(
-      screen.getAllByText(/Paano Mag-Compost sa Bahay \(Home & Container Composting\)/i).length
-    ).toBeGreaterThan(0);
+    expect(screen.getByRole('heading', { name: /Watch and learn/i })).toBeInTheDocument();
+    expect(screen.getAllByText(/Segregation & the 3Rs/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/RA 9003 guidelines/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Home composting/i).length).toBeGreaterThan(0);
   });
 
   it('filters resources when a category tab is clicked', async () => {
     render(<AwarenessHubPage />);
     await waitForStatusLoad();
 
-    // Click "Home Composting" tab
-    const compostingTab = screen.getByRole('tab', { name: /Home Composting/i });
+    const compostingTab = screen.getByRole('tab', { name: /Home composting/i });
     fireEvent.click(compostingTab);
 
-    // Composting article should be visible
     expect(
       screen.getByText(/Backyard & Apartment Composting Guide/i)
     ).toBeInTheDocument();
 
-    // Non-composting guide should be filtered out
     expect(
       screen.queryByText(/Sustainable Development Goals \(SDGs\) & Digital Governance/i)
     ).not.toBeInTheDocument();
   });
 
-  it('opens and closes reader modal when View Details is clicked', async () => {
+  it('opens and closes reader modal when Watch here or Read here is clicked', async () => {
     render(<AwarenessHubPage />);
     await waitForStatusLoad();
 
-    const viewDetailsButtons = screen.getAllByRole('button', { name: /View Details/i });
-    expect(viewDetailsButtons.length).toBeGreaterThan(0);
+    const openButtons = screen.getAllByRole('button', { name: /^(Watch|Read) here:/i });
+    expect(openButtons.length).toBeGreaterThan(0);
 
-    // Open first resource modal
-    fireEvent.click(viewDetailsButtons[0]);
+    fireEvent.click(openButtons[0]);
 
-    // Modal should be open
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText(/Key Citizen Takeaways/i)).toBeInTheDocument();
+    expect(screen.getByText(/Key takeaways/i)).toBeInTheDocument();
 
-    // Close modal
-    const closeButton = screen.getByRole('button', { name: /Close Guide/i });
+    const closeButton = screen.getAllByRole('button', { name: /Close guide/i })[0];
     fireEvent.click(closeButton);
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('renders direct "Watch Video" links on video tutorial cards pointing to video URLs', () => {
+  it('renders direct YouTube external links on video cards pointing to YouTube URLs', async () => {
     render(<AwarenessHubPage />);
+    await waitForStatusLoad();
+    expandAllGuidesIfCollapsed();
 
-    // Video resource cards should have "Watch Video" anchor links
-    const watchVideoLinks = screen.getAllByRole('link', { name: /Watch video:/i });
+    const watchVideoLinks = screen.getAllByRole('link', { name: /Watch on YouTube:/i });
     expect(watchVideoLinks.length).toBeGreaterThan(0);
 
     watchVideoLinks.forEach((link) => {
@@ -253,28 +240,29 @@ describe('AwarenessHubPage Component', () => {
     });
   });
 
-  it('provides a direct "Watch Video on YouTube" link inside the video details modal', () => {
+  it('provides a direct "Watch video on YouTube" link inside the video details modal', async () => {
     render(<AwarenessHubPage />);
+    await waitForStatusLoad();
 
-    // Find and click View Details for a video tutorial
-    const viewDetailsButtons = screen.getAllByRole('button', { name: /View Details/i });
-    fireEvent.click(viewDetailsButtons[0]);
+    const watchHereButtons = screen.getAllByRole('button', { name: /^Watch here:/i });
+    expect(watchHereButtons.length).toBeGreaterThan(0);
+    fireEvent.click(watchHereButtons[0]);
 
-    // Modal dialog opens
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toBeInTheDocument();
 
-    // Check modal video link
-    const modalVideoLink = screen.getByRole('link', { name: /Watch Video on YouTube/i });
+    const modalVideoLink = within(dialog).getByRole('link', { name: /Watch video on YouTube/i });
     expect(modalVideoLink).toBeInTheDocument();
     expect(modalVideoLink.getAttribute('href')).toMatch(/^https:\/\/(www\.)?youtube\.com/);
     expect(modalVideoLink).toHaveAttribute('target', '_blank');
   });
 
-  it('renders direct "Read Guide" links on educational article cards pointing to verified reliable sources', () => {
+  it('renders direct "Original source" links on article cards pointing to verified reliable sources', async () => {
     render(<AwarenessHubPage />);
+    await waitForStatusLoad();
+    expandAllGuidesIfCollapsed();
 
-    // Article resource cards should have "Read Guide" anchor links
-    const readGuideLinks = screen.getAllByRole('link', { name: /Read guide:/i });
+    const readGuideLinks = screen.getAllByRole('link', { name: /Read the original source:/i });
     expect(readGuideLinks.length).toBeGreaterThan(0);
 
     const authorizedDomains = [
@@ -297,12 +285,13 @@ describe('AwarenessHubPage Component', () => {
     });
   });
 
-  it('ensures that all resource links (Watch Video and Read Guide) are unique and different from each other', () => {
+  it('ensures that all external resource links are unique across videos and articles', async () => {
     render(<AwarenessHubPage />);
+    await waitForStatusLoad();
+    expandAllGuidesIfCollapsed();
 
-    // Collect all card action links
-    const watchLinks = screen.getAllByRole('link', { name: /Watch video:/i });
-    const readLinks = screen.getAllByRole('link', { name: /Read guide:/i });
+    const watchLinks = screen.getAllByRole('link', { name: /Watch on YouTube:/i });
+    const readLinks = screen.getAllByRole('link', { name: /Read the original source:/i });
 
     const allUrls = [
       ...watchLinks.map((l) => l.getAttribute('href')),
@@ -311,66 +300,68 @@ describe('AwarenessHubPage Component', () => {
 
     expect(allUrls.length).toBeGreaterThan(0);
 
-    // Verify there are no duplicate URLs
     const uniqueUrls = new Set(allUrls);
     expect(uniqueUrls.size).toBe(allUrls.length);
   });
 
-  it('displays verified reliable source information inside the article details modal', () => {
+  it('displays verified source information inside the article details modal', async () => {
     render(<AwarenessHubPage />);
+    await waitForStatusLoad();
 
-    // Click "SDGs & RA 9003" tab to select an article
     const sdgTab = screen.getByRole('tab', { name: /SDGs & RA 9003/i });
     fireEvent.click(sdgTab);
 
-    // Click View Details on first filtered article
-    const viewDetailsButtons = screen.getAllByRole('button', { name: /View Details/i });
-    fireEvent.click(viewDetailsButtons[0]);
+    const readHereButtons = screen.getAllByRole('button', { name: /^Read here:/i });
+    fireEvent.click(readHereButtons[0]);
 
-    // Modal dialog should render
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText(/Verified Reliable Internet Source/i)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText('Source')).toBeInTheDocument();
 
-    const officialSourceLink = screen.getByRole('link', { name: /Read Full Official Source/i });
+    const officialSourceLink = within(dialog).getByRole('link', {
+      name: /Read the full official source/i,
+    });
     expect(officialSourceLink).toBeInTheDocument();
     expect(officialSourceLink.getAttribute('href')).toMatch(/^https:\/\//);
     expect(officialSourceLink).toHaveAttribute('target', '_blank');
   });
 
-  it('renders the Citizen Action Checklist with practical daily household habits', () => {
+  it('renders the Citizen Action Checklist with practical daily household habits', async () => {
     render(<AwarenessHubPage />);
+    await waitForStatusLoad();
 
-    expect(screen.getByText(/Barangay Sabang Citizen Action Checklist/i)).toBeInTheDocument();
-    expect(screen.getByText(/Drain All Liquids First/i)).toBeInTheDocument();
-    expect(screen.getByText(/Banlawan at Patuyuin \(Rinse & Dry\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Flatten Cardboard & Crush Bottles/i)).toBeInTheDocument();
-    expect(screen.getByText(/Strict 30-Minute Placement Window/i)).toBeInTheDocument();
-    expect(screen.getByText(/Isolate Batteries & Busted Glass/i)).toBeInTheDocument();
-    expect(screen.getByText(/Compost Leaves Instead of Siga/i)).toBeInTheDocument();
+    expect(screen.getByText(/Your daily checklist/i)).toBeInTheDocument();
+    expect(screen.getByText(/Drain all liquids first/i)).toBeInTheDocument();
+    expect(screen.getByText(/Banlawan at patuyuin \(rinse and dry\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Flatten cardboard and crush bottles/i)).toBeInTheDocument();
+    expect(screen.getByText(/Set bins out 30 minutes before pickup/i)).toBeInTheDocument();
+    expect(screen.getByText(/Isolate batteries and broken glass/i)).toBeInTheDocument();
+    expect(screen.getByText(/Compost leaves instead of burning/i)).toBeInTheDocument();
+
+    const firstHabitCheckbox = screen.getByRole('checkbox', { name: /Drain all liquids first/i });
+    expect(firstHabitCheckbox).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(firstHabitCheckbox);
+    expect(firstHabitCheckbox).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('renders the FAQ section and toggles answers open and closed when clicked', () => {
+  it('renders the FAQ section and toggles answers open and closed when clicked', async () => {
     render(<AwarenessHubPage />);
+    await waitForStatusLoad();
 
-    expect(
-      screen.getByText(/Frequently Asked Community Waste Questions \(FAQs\)/i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Common questions/i)).toBeInTheDocument();
 
-    // First question button
     const firstFaqButton = screen.getByRole('button', {
       name: /Why does Barangay Sabang enforce the strict "No Segregation, No Collection" rule\?/i,
     });
     expect(firstFaqButton).toBeInTheDocument();
     expect(firstFaqButton).toHaveAttribute('aria-expanded', 'false');
 
-    // Click to open FAQ
     fireEvent.click(firstFaqButton);
     expect(firstFaqButton).toHaveAttribute('aria-expanded', 'true');
     expect(
       screen.getByText(/Section 21 and Section 48 of Republic Act 9003/i)
     ).toBeInTheDocument();
 
-    // Click again to close FAQ
     fireEvent.click(firstFaqButton);
     expect(firstFaqButton).toHaveAttribute('aria-expanded', 'false');
     expect(
@@ -378,8 +369,10 @@ describe('AwarenessHubPage Component', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('renders expanded guides including EPR Act, Clean Air Act, and E-Waste safety', () => {
+  it('renders expanded guides including EPR Act, Clean Air Act, and E-Waste safety', async () => {
     render(<AwarenessHubPage />);
+    await waitForStatusLoad();
+    expandAllGuidesIfCollapsed();
 
     expect(
       screen.getByText(/RA 11898: Extended Producer Responsibility \(EPR\) Act of 2022/i)
@@ -395,14 +388,13 @@ describe('AwarenessHubPage Component', () => {
     ).toBeInTheDocument();
   });
 
-  it('renders Barangay Sabang sustainability benchmarks and metrics framework', () => {
+  it('renders Barangay Sabang sustainability benchmarks and metrics framework', async () => {
     render(<AwarenessHubPage />);
+    await waitForStatusLoad();
 
-    expect(
-      screen.getByText(/Community Waste Diversion & Climate Action Framework/i)
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Landfill Diversion Target/i)).toBeInTheDocument();
-    expect(screen.getByText(/Open Burning Tolerance/i)).toBeInTheDocument();
+    expect(screen.getByText(/Sabang’s waste targets/i)).toBeInTheDocument();
+    expect(screen.getByText(/Landfill diversion target/i)).toBeInTheDocument();
+    expect(screen.getByText(/Open burning tolerance/i)).toBeInTheDocument();
   });
 
   it('triggers awareness heartbeat and displays celebratory point toast when 45s timer completes', async () => {
@@ -411,20 +403,18 @@ describe('AwarenessHubPage Component', () => {
 
     vi.useFakeTimers();
 
-    // Click View Details on first resource
-    const viewDetailsButtons = screen.getAllByRole('button', { name: /View Details/i });
-    fireEvent.click(viewDetailsButtons[0]);
+    const openButtons = screen.getAllByRole('button', { name: /^(Watch|Read) here:/i });
+    fireEvent.click(openButtons[0]);
 
-    // Modal opens, showing circle countdown and 0 / 5 pts
-    expect(screen.getByText(/Auto-Earning SAB-Points/i)).toBeInTheDocument();
-    expect(screen.getByText(/0 \/ 5 pts/i)).toBeInTheDocument();
+    expect(screen.getByText(/Earning SAB-Points/i)).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByText(/0 \/ 5 pts/i)).toBeInTheDocument();
 
-    // Fast-forward 46 seconds using advanceTimersByTimeAsync to drain promise microtasks
     await act(async () => {
       await vi.advanceTimersByTimeAsync(46000);
     });
 
-    expect(screen.getByText(/\+1 SAB-Point earned!/i)).toBeInTheDocument();
+    expect(screen.getByText(/\+1 SAB-Point earned \(1 \/ 5\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Balance: 6 SAB-Points/i)).toBeInTheDocument();
     expect(screen.getAllByText(/1 \/ 5 pts/i).length).toBeGreaterThan(0);
   });
 });

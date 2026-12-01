@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import React, { useState, useEffect, useCallback } from 'react';
 import { Bricolage_Grotesque } from 'next/font/google';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
@@ -10,9 +9,12 @@ import {
   ShieldAlert, ChevronDown, RefreshCw, ZoomIn, X,
 } from 'lucide-react';
 import { createReport, getMyReports, resolveImageUrl } from '@/lib/api-client';
+import { useOptionalNotifications } from '@/lib/notification-context';
+import { MarkAllReadButton, UnreadDotPill } from '@/components/dashboard/UnreadControls';
 import { WasteReport, ReportCategory, ReportStatus } from '@/types/reports';
 import { ImageUpload } from '@/components/ImageUpload';
 import { PhotoZoomModal } from '@/components/PhotoZoomModal';
+import { PortalNavigationSkeleton, SkeletonCardList } from '@/components/ui/SystemStates';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
 const D = 'font-[family-name:var(--font-display)]';
@@ -134,36 +136,29 @@ function ProgressTrack({ status }: { status: ReportStatus }) {
 const inputClass =
   'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20';
 
-export default function ResidentReportsPage() {
   const [reports, setReports] = useState<WasteReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [expandedReportId, setExpandedReportId] = useState<number | null>(null);
-  const [filterStatus, setFilterStatus] = useState<string>(() => searchParams?.get('status') || 'ALL');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Synchronize state with URL search param
-  const queryStatus = searchParams?.get('status');
-  useEffect(() => {
-    if (queryStatus) {
-      setFilterStatus(queryStatus);
-    }
-  }, [queryStatus]);
+  // The sidebar controls the filter through the URL (?status=...). Reading it on
+  // every render keeps the page in sync, so "All Reports" always resets to ALL.
+  const filterStatus = searchParams?.get('status') || 'ALL';
 
+  // Tabs change the URL only; the page and sidebar both react to it.
   const handleFilterChange = (newStatus: string) => {
-    setFilterStatus(newStatus);
-    if (router && typeof router.replace === 'function') {
-      const url = newStatus === 'ALL' ? '/resident/reports' : `/resident/reports?status=${newStatus}`;
-      router.replace(url, { scroll: false });
-    }
+    if (!router) return;
+    const url = newStatus === 'ALL' ? '/resident/reports' : `/resident/reports?status=${newStatus}`;
+    router.replace(url, { scroll: false });
   };
+
   const [zoomedPhoto, setZoomedPhoto] = useState<{
     url: string;
     title: string;
     reportId: number | string;
   } | null>(null);
-  const [zoomedPhoto, setZoomedPhoto] = useState<{ url: string; title: string; reportId: number | string } | null>(null);
 
   const [category, setCategory] = useState<ReportCategory>('UNCOLLECTED_GARBAGE');
   const [title, setTitle] = useState('');
@@ -222,6 +217,7 @@ export default function ResidentReportsPage() {
     }
   };
 
+  const { isEntityUnread, markEntityRead } = useOptionalNotifications();
   const filteredReports = reports.filter((r) => filterStatus === 'ALL' || r.status === filterStatus);
   const openCount = reports.filter((r) => ['SUBMITTED', 'UNDER_REVIEW', 'IN_PROGRESS'].includes(r.status)).length;
   const resolvedCount = reports.filter((r) => r.status === 'RESOLVED').length;
@@ -271,6 +267,10 @@ export default function ResidentReportsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <MarkAllReadButton
+              module="reports"
+              className="h-11 rounded-full border-white/25 bg-white/15 px-4 text-sm text-white hover:bg-[#b6f23a] hover:text-emerald-950"
+            />
             <button
               type="button"
               onClick={() => fetchReports()}
@@ -321,34 +321,34 @@ export default function ResidentReportsPage() {
 
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">Waste category *</label>
-              <select value={category} onChange={(e) => setCategory(e.target.value as ReportCategory)} className={inputClass} required>
+              <label htmlFor="report-category" className="block text-xs font-bold text-slate-700">Waste category *</label>
+              <select id="report-category" value={category} onChange={(e) => setCategory(e.target.value as ReportCategory)} className={inputClass} required>
                 {Object.entries(CATEGORY_LABELS).map(([catKey, label]) => (
                   <option key={catKey} value={catKey}>{label}</option>
                 ))}
               </select>
             </div>
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">Location / sitio / landmark *</label>
+              <label htmlFor="report-location" className="block text-xs font-bold text-slate-700">Location / sitio / landmark *</label>
               <input
-                type="text" value={locationText} onChange={(e) => setLocationText(e.target.value)}
+                id="report-location" type="text" value={locationText} onChange={(e) => setLocationText(e.target.value)}
                 placeholder="e.g. Sitio Sampaguita, corner of Main Street" className={inputClass} required minLength={3}
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">Report title *</label>
+            <label htmlFor="report-title" className="block text-xs font-bold text-slate-700">Report title *</label>
             <input
-              type="text" value={title} onChange={(e) => setTitle(e.target.value)}
+              id="report-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Uncollected garbage bags piled on sidewalk" className={inputClass} required minLength={5}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">Details *</label>
+            <label htmlFor="report-details" className="block text-xs font-bold text-slate-700">Details *</label>
             <textarea
-              value={description} onChange={(e) => setDescription(e.target.value)}
+              id="report-details" value={description} onChange={(e) => setDescription(e.target.value)}
               placeholder="Describe what waste is there, how long it has been there, and any hazards..."
               rows={3} className={`${inputClass} resize-none`} required minLength={10}
             />
@@ -386,26 +386,24 @@ export default function ResidentReportsPage() {
       )}
 
       {/* Filter tabs */}
-      <div className={`${CARD} flex items-center gap-1.5 overflow-x-auto p-1.5`}>
+      <div className={`${CARD} flex items-center gap-1 overflow-x-auto p-1`}>
         {FILTERS.map(({ key, label }) => {
           const count = key === 'ALL' ? reports.length : reports.filter((r) => r.status === key).length;
           const isActive = filterStatus === key;
           return (
             <button
-              key={sKey}
-              onClick={() => handleFilterChange(sKey)}
-              className={`px-3.5 py-2 rounded-xl font-bold transition-all flex items-center space-x-2 ${
+              key={key}
+              type="button"
+              onClick={() => handleFilterChange(key)}
+              aria-pressed={isActive}
+              className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-semibold transition-all ${
                 isActive
                   ? 'bg-civic-forest text-white shadow-neu-green'
-                  : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/70'
-              key={key}
-              onClick={() => setFilterStatus(key)}
-              className={`flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${
-                isActive ? 'bg-[#0b5d3f] text-white' : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
+                  : 'text-slate-600 hover:bg-emerald-50/70 hover:text-civic-forest'
               }`}
             >
               {label}
-              <span className={`min-w-[1.25rem] rounded-full px-1.5 py-0.5 text-center text-[11px] font-bold ${isActive ? 'bg-[#b6f23a] text-[#082f23]' : 'bg-slate-100 text-slate-500'}`}>
+              <span className={`min-w-[1.1rem] rounded-full px-1 py-px text-center text-[10px] font-bold ${isActive ? 'bg-[#b6f23a] text-[#082f23]' : 'bg-slate-100 text-slate-500'}`}>
                 {count}
               </span>
             </button>
@@ -414,11 +412,8 @@ export default function ResidentReportsPage() {
       </div>
 
       {/* Reports list */}
-      {loading ? (
-        <div className={`${CARD} p-14 text-center text-sm text-slate-400`}>
-          <RefreshCw className="mx-auto mb-3 h-7 w-7 animate-spin text-emerald-700" />
-          Loading your reports...
-        </div>
+      {loading && reports.length === 0 ? (
+        <SkeletonCardList count={3} />
       ) : filteredReports.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-emerald-900/20 bg-white/70 p-10 text-center">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
@@ -441,14 +436,26 @@ export default function ResidentReportsPage() {
           {filteredReports.map((report) => {
             const isExpanded = expandedReportId === report.id;
             const photo = report.photo_url ? resolveImageUrl(report.photo_url) : null;
-            const openPhoto = () => photo && setZoomedPhoto({ url: photo, title: report.title, reportId: report.id });
+            const unread = isEntityUnread('report', report.id);
+            const openPhoto = () => {
+              if (photo) {
+                setZoomedPhoto({ url: photo, title: report.title, reportId: report.id });
+                void markEntityRead('report', report.id);
+              }
+            };
 
             return (
-              <article key={report.id} className={`${CARD} overflow-hidden transition-shadow hover:shadow-[0_16px_40px_-14px_rgba(6,78,59,0.4)]`}>
+              <article
+                key={report.id}
+                className={`${CARD} overflow-hidden transition-shadow hover:shadow-[0_16px_40px_-14px_rgba(6,78,59,0.4)] ${
+                  unread ? 'ring-2 ring-[#b6f23a]/70' : ''
+                }`}
+              >
                 <div className="flex gap-4 p-4 sm:p-5">
                   {photo && (
                     <button
                       type="button" onClick={openPhoto} title="Zoom in on evidence photo"
+                      aria-label={`View evidence photo for report #${report.id}`}
                       className="group relative hidden h-28 w-28 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-emerald-100/60 sm:block"
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -471,6 +478,7 @@ export default function ResidentReportsPage() {
                             {CATEGORY_LABELS[report.category] || report.category}
                           </span>
                           <span className="text-xs text-slate-400">#{report.id} · {fmtDate(report.created_at)}</span>
+                          {unread && <UnreadDotPill label="Updated" />}
                         </div>
                         <h3 className={`${D} mt-1.5 text-lg font-bold leading-snug text-[#082f23]`}>{report.title}</h3>
                         <StatusBadge status={report.status} className="mt-2 sm:hidden" />
@@ -486,7 +494,12 @@ export default function ResidentReportsPage() {
                         {report.location_text}
                       </span>
                       {photo && (
-                        <button type="button" onClick={openPhoto} className="inline-flex w-fit items-center font-semibold text-emerald-800 hover:underline sm:hidden">
+                        <button
+                          type="button"
+                          onClick={openPhoto}
+                          aria-label={`View evidence photo for report #${report.id}`}
+                          className="inline-flex w-fit items-center font-semibold text-emerald-800 hover:underline sm:hidden"
+                        >
                           <ZoomIn className="mr-1 h-3.5 w-3.5" /> View photo
                         </button>
                       )}
@@ -502,14 +515,31 @@ export default function ResidentReportsPage() {
 
                 <div className="flex flex-col gap-3 border-t border-slate-100 bg-[#f6faf7] px-4 py-3 sm:flex-row sm:items-center sm:gap-6 sm:px-5">
                   <div className="min-w-0 flex-1"><ProgressTrack status={report.status} /></div>
-                  <button
-                    onClick={() => setExpandedReportId(isExpanded ? null : report.id)}
-                    aria-expanded={isExpanded}
-                    className="inline-flex shrink-0 items-center text-xs font-bold text-emerald-800 transition-colors hover:text-emerald-950"
-                  >
-                    {isExpanded ? 'Hide history' : `History (${report.status_history?.length || 1})`}
-                    <ChevronDown className={`ml-1 h-3.5 w-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    {unread && (
+                      <button
+                        type="button"
+                        onClick={() => void markEntityRead('report', report.id)}
+                        className="inline-flex items-center rounded-full border border-emerald-700/20 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-900 hover:bg-[#b6f23a]/35"
+                      >
+                        Mark as read
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        const nextExpanded = isExpanded ? null : report.id;
+                        setExpandedReportId(nextExpanded);
+                        if (nextExpanded !== null) {
+                          void markEntityRead('report', report.id);
+                        }
+                      }}
+                      aria-expanded={isExpanded}
+                      className="inline-flex shrink-0 items-center text-xs font-bold text-emerald-800 transition-colors hover:text-emerald-950"
+                    >
+                      {isExpanded ? 'Hide history' : `History (${report.status_history?.length || 1})`}
+                      <ChevronDown className={`ml-1 h-3.5 w-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                    </button>
+                  </div>
                 </div>
 
                 {isExpanded && (
@@ -555,14 +585,10 @@ export default function ResidentReportsPage() {
   return (
     <Suspense
       fallback={
-        <div className="neu-card p-14 text-center text-sm text-slate-400 rounded-3xl border border-slate-200/70 shadow-neu-raised">
-          <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-3 text-civic-forest" />
-          Loading reports...
-        </div>
+        <PortalNavigationSkeleton mode="content" label="Loading your waste reports..." />
       }
     >
       <ResidentReportsContent />
     </Suspense>
   );
-}
 }

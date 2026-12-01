@@ -147,7 +147,15 @@ describe('AdminAnnouncementsPage Component', () => {
     const deleteBtn = screen.getByTitle(/Deactivate/i);
     fireEvent.click(deleteBtn);
 
-    expect(deleteSpy).toHaveBeenCalledWith(1);
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Deactivate Notice' }));
+
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith(1);
+    });
   });
 });
 

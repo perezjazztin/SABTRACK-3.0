@@ -108,7 +108,9 @@ describe('ResidentSchedulesPage', () => {
     // Check table rows inside table
     expect(within(table).getByText('Monday')).toBeInTheDocument();
     expect(within(table).getByText('6:00 AM – 9:00 AM')).toBeInTheDocument();
-    expect(within(table).getByText(/Biodegradable \(Nabubulok\)/i)).toBeInTheDocument();
+    const bioChip = within(table).getByText('Biodegradable');
+    expect(bioChip).toBeInTheDocument();
+    expect(bioChip).toHaveAttribute('title', 'Biodegradable (Nabubulok)');
     expect(within(table).getByText('Sector 1')).toBeInTheDocument();
     expect(within(table).getByText('Sector 2')).toBeInTheDocument();
     expect(within(table).getByText('Sector 3')).toBeInTheDocument();
@@ -116,7 +118,11 @@ describe('ResidentSchedulesPage', () => {
     expect(within(table).getByText('Tuesday')).toBeInTheDocument();
     expect(within(table).getByText('Saturday')).toBeInTheDocument();
     expect(within(table).getAllByText('8:00 AM – 11:00 AM')).toHaveLength(2);
-    expect(within(table).getAllByText(/Recyclable \(Mareresiklo\)/i)).toHaveLength(2);
+    const recyclableChips = within(table).getAllByText('Recyclable');
+    expect(recyclableChips).toHaveLength(2);
+    recyclableChips.forEach((chip) => {
+      expect(chip).toHaveAttribute('title', 'Recyclable (Mareresiklo)');
+    });
 
     // Check Notify Me buttons
     const notifyButtons = screen.getAllByRole('button', { name: /Notify Me/i });

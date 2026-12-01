@@ -1,90 +1,317 @@
-import math
+import json
 import statistics
-from datetime import datetime, timezone, timedelta
-from typing import List, Optional, Dict
-from sqlalchemy.orm import Session
-from sqlalchemy import func
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from app.modules.reports.models import Report, ReportStatus, ReportCategory
-from app.modules.areas.models import Area
-from app.modules.gamification.models import ParticipationClaim, ClaimStatus, PointsLedger, Initiative
-from app.modules.analytics.schemas import (
-    CategoryBreakdownItem,
-    StatusBreakdownItem,
-    AreaHotspotItem,
-    ResolutionMetrics,
-    EngagementMetrics,
-    DecisionSupportInsight,
-    TrendDataPoint,
-    DescriptiveAnalytics,
-    AreaRiskForecastItem,
-    PredictiveAnalytics,
-    FleetAllocationRoute,
-    PrescriptiveActionItem,
-    ResourceOptimizationPlan,
-    InterventionSimulation,
-    PrescriptiveAnalytics,
-    AnalyticsOverviewResponse,
-    NarrativeSummaryResponse,
-)
+import httpx
+from sqlalchemy.orm import Session
+
 from app.core.config import settings
 from app.core.logging import logger
-import httpx
-import json
+from app.modules.analytics.modeling import (
+    build_area_forecasts,
+    build_contiguous_count_series,
+    build_model_validation,
+    build_predictive_bundle,
+)
+from app.modules.analytics.schemas import (
+    AnalyticsFilterState,
+    AnalyticsOverviewResponse,
+    AreaHotspotItem,
+    BacklogAgingBucket,
+    CategoryBreakdownItem,
+    DatasetProfile,
+    DayOfWeekCount,
+    DecisionSupportInsight,
+    DescriptiveAnalytics,
+    EngagementMetrics,
+    GeographicClusterPoint,
+    GeographicSummary,
+    HeatmapCell,
+    LocationFrequencyItem,
+    NarrativeSummaryResponse,
+    ParticipationTrendPoint,
+    PointsLedgerBreakdownItem,
+    PrescriptiveAnalytics,
+    PrescriptiveRecommendationItem,
+    ResolutionMetrics,
+    StatusBreakdownItem,
+    TrendDataPoint,
+    WhatIfScenarioRequest,
+    WhatIfScenarioResult,
+)
+from app.modules.areas.models import Area
+from app.modules.gamification.models import (
+    ClaimStatus,
+    Initiative,
+    ParticipationClaim,
+    PointsLedger,
+)
+from app.modules.reports.models import Report, ReportStatus
+
+DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+OPEN_STATUS_VALUES = {
+    ReportStatus.SUBMITTED.value,
+    ReportStatus.UNDER_REVIEW.value,
+    ReportStatus.IN_PROGRESS.value,
+}
 
 
-# Analytics engine computing descriptive historical totals and 7-day predictive risk forecasts.
+def _to_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _status_str(status: Any) -> str:
+    return status.value if hasattr(status, "value") else str(status)
+
+
+def _category_str(cat: Any) -> str:
+    return cat.value if hasattr(cat, "value") else str(cat)
+
+
+def _extract_resolved_at(report: Report) -> Optional[datetime]:
+    """Finds the earliest RESOLVED transition timestamp chronologically; falls back to updated_at."""
+    resolved_entries = [
+        _to_utc(h.created_at)
+        for h in getattr(report, "status_history", [])
+        if _status_str(h.new_status) == ReportStatus.RESOLVED.value
+    ]
+    if resolved_entries:
+        return min(resolved_entries)
+    if _status_str(report.status) == ReportStatus.RESOLVED.value:
+        return _to_utc(report.updated_at)
+    return None
+
+
 class AnalyticsService:
-    """Formal Business Analytics Engine implementing the mandated 6-step analytics procedure
-    with rigorous Descriptive (Historical Aggregates) and Predictive (Operational Forecasting) results.
-
-    Pipeline:
-      1. Collect: Query database operational records
-      2. Sanitize: Strip all PII; strictly work with numerical and categorical aggregates (RA 10173)
-      3. Aggregate: SQL group-by counts, durations, and financial/points distribution
-      4. Pattern Detection: Classify area hotspots by severity, detect report backlogs
-      5. Visual Indicators: Generate clean distribution objects for charts and dashboards
-      6. Decision Support: Synthesize policy and operational recommendations for Barangay Officials
+    """Business Analytics Service implementing Descriptive, Predictive (OLS Regression),
+    Chronological Model Validation, Rule-Based Prescriptive Recommendations, and Grounded Narrative Summaries.
+    All endpoints operate exclusively on aggregated numerical/categorical metrics with zero PII (RA 10173).
     """
 
-    # Compiles comprehensive analytics overview combining descriptive metrics and predictive risk models.
     @classmethod
-    def get_overview_analytics(cls, db: Session) -> AnalyticsOverviewResponse:
-        now = datetime.now(timezone.utc)
+    def _filter_reports(
+        cls,
+        all_reports: List[Report],
+        filters: AnalyticsFilterState,
+        now: datetime,
+    ) -> Tuple[List[Report], Optional[date], Optional[date]]:
+        now_date = now.date()
+        start_bound: Optional[date] = None
+        end_bound: Optional[date] = None
 
-        # -------------------------------------------------------------
-        # STEP 1 & 2: Collect & Sanitize (Pure numerical/categorical extraction)
-        # -------------------------------------------------------------
-        reports = db.query(Report).all()
+        if filters.start_date:
+            try:
+                start_bound = date.fromisoformat(filters.start_date)
+            except ValueError:
+                start_bound = None
+        elif filters.days is not None and filters.days > 0:
+            start_bound = now_date - timedelta(days=filters.days - 1)
+
+        if filters.end_date:
+            try:
+                end_bound = date.fromisoformat(filters.end_date)
+            except ValueError:
+                end_bound = None
+        elif start_bound is not None:
+            end_bound = now_date
+
+        filtered: List[Report] = []
+        for r in all_reports:
+            if filters.dataset_mode == "production" and r.is_demo_data:
+                continue
+            if filters.dataset_mode == "demo" and not r.is_demo_data:
+                continue
+            if filters.area_id is not None and r.area_id != filters.area_id:
+                continue
+            if filters.category and filters.category != "ALL":
+                if _category_str(r.category) != filters.category:
+                    continue
+            if filters.status and filters.status != "ALL":
+                if _status_str(r.status) != filters.status:
+                    continue
+
+            c_date = _to_utc(r.created_at).date()
+            if start_bound is not None and c_date < start_bound:
+                continue
+            if end_bound is not None and c_date > end_bound:
+                continue
+            filtered.append(r)
+
+        return filtered, start_bound, end_bound
+
+    @classmethod
+    def get_overview_analytics(
+        cls,
+        db: Session,
+        days: Optional[int] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        area_id: Optional[int] = None,
+        category: Optional[str] = None,
+        status: Optional[str] = None,
+        granularity: Literal["daily", "weekly"] = "daily",
+        horizon_days: int = 7,
+        dataset_mode: Literal["all", "production", "demo"] = "all",
+    ) -> AnalyticsOverviewResponse:
+        now = datetime.now(timezone.utc)
+        now_date = now.date()
+        safe_horizon = max(3, min(30, horizon_days))
+        safe_granularity: Literal["daily", "weekly"] = (
+            "weekly" if granularity == "weekly" else "daily"
+        )
+        safe_dataset_mode: Literal["all", "production", "demo"] = (
+            dataset_mode if dataset_mode in ("all", "production", "demo") else "all"
+        )
+
+        filters = AnalyticsFilterState(
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            area_id=area_id,
+            category=category,
+            status=status,
+            granularity=safe_granularity,
+            horizon_days=safe_horizon,
+            dataset_mode=safe_dataset_mode,
+        )
+
+        all_reports = db.query(Report).all()
+        reports, start_bound, end_bound = cls._filter_reports(all_reports, filters, now)
         total_reports = len(reports)
 
-        # -------------------------------------------------------------
-        # STEP 3: SQL Aggregation (Descriptive Foundations)
-        # -------------------------------------------------------------
-        # Status distribution
-        status_counts: Dict[str, int] = {}
-        for r in reports:
-            st = r.status.value if hasattr(r.status, "value") else str(r.status)
-            status_counts[st] = status_counts.get(st, 0) + 1
+        # Dataset Provenance & Synthetic/Demo Data Identification
+        demo_count = sum(1 for r in reports if r.is_demo_data)
+        prod_count = total_reports - demo_count
+        contains_demo = demo_count > 0
+        is_demo_only = contains_demo and prod_count == 0
 
-        status_distribution = [
-            StatusBreakdownItem(status=st, count=cnt)
-            for st, cnt in sorted(status_counts.items(), key=lambda x: x[0])
-        ]
+        report_dates = [_to_utc(r.created_at).date() for r in reports]
+        min_rep_date = min(report_dates) if report_dates else None
+        max_rep_date = max(report_dates) if report_dates else None
+
+        series_start = start_bound or min_rep_date or (now_date - timedelta(days=6))
+        series_end = end_bound or max(max_rep_date or now_date, now_date)
+        if series_end < series_start:
+            series_end = series_start
+
+        active_observation_days = len(set(report_dates))
+        span_days = ((max_rep_date - min_rep_date).days + 1) if (min_rep_date and max_rep_date) else 0
+        geocoded_reports = [r for r in reports if r.latitude is not None and r.longitude is not None]
+
+        if total_reports == 0:
+            scope_notice = "No waste reports match the currently selected filters."
+        elif is_demo_only:
+            scope_notice = (
+                f"DEMONSTRATION DATASET ONLY: All {demo_count} analyzed records are marked is_demo_data=True. "
+                "Metrics and model validations reflect seeded demonstration data, not real barangay operations."
+            )
+        elif contains_demo:
+            scope_notice = (
+                f"MIXED SCOPE NOTICE: Includes {prod_count} production record(s) and {demo_count} synthetic demo record(s). "
+                "Switch Dataset Scope to 'Production Only' to isolate real operations."
+            )
+        else:
+            scope_notice = f"Operational production records only ({prod_count} verified barangay report(s))."
+
+        dataset_profile = DatasetProfile(
+            dataset_mode=safe_dataset_mode,
+            total_reports_in_scope=total_reports,
+            production_reports_count=prod_count,
+            demo_reports_count=demo_count,
+            contains_demo_data=contains_demo,
+            is_demonstration_only=is_demo_only,
+            data_start_date=min_rep_date.isoformat() if min_rep_date else None,
+            data_end_date=max_rep_date.isoformat() if max_rep_date else None,
+            span_days=span_days,
+            active_observation_days=active_observation_days,
+            geocoded_reports_count=len(geocoded_reports),
+            scope_notice=scope_notice,
+        )
+
+        # -------------------------------------------------------------
+        # Descriptive Analytics Aggregations
+        # -------------------------------------------------------------
+        status_counts: Dict[str, int] = {}
+        category_counts: Dict[str, int] = {}
+        area_counts: Dict[Optional[int], int] = {}
+        area_open_counts: Dict[Optional[int], int] = {}
+        area_resolved_counts: Dict[Optional[int], int] = {}
+        area_rejected_counts: Dict[Optional[int], int] = {}
+        area_categories: Dict[Optional[int], Dict[str, int]] = {}
+        area_dates_map: Dict[Optional[int], List[date]] = {}
+        location_counts: Dict[Tuple[str, Optional[int]], int] = {}
+        dow_counts: Dict[int, int] = {d: 0 for d in range(7)}
+        area_dow_counts: Dict[Optional[int], Dict[int, int]] = {}
+        aging_counts = {"0-2 days": 0, "3-7 days": 0, "8-14 days": 0, "15+ days": 0}
+        resolution_durations: List[float] = []
+        resolved_dates_list: List[date] = []
+
+        areas = db.query(Area).all()
+        area_map = {a.id: a.name for a in areas}
+
+        for r in reports:
+            st = _status_str(r.status)
+            cat = _category_str(r.category)
+            c_dt = _to_utc(r.created_at)
+            c_date = c_dt.date()
+
+            status_counts[st] = status_counts.get(st, 0) + 1
+            category_counts[cat] = category_counts.get(cat, 0) + 1
+            area_counts[r.area_id] = area_counts.get(r.area_id, 0) + 1
+            area_dates_map.setdefault(r.area_id, []).append(c_date)
+
+            if st in OPEN_STATUS_VALUES:
+                area_open_counts[r.area_id] = area_open_counts.get(r.area_id, 0) + 1
+                age_days = max(0.0, (now - c_dt).total_seconds() / 86400.0)
+                if age_days <= 2.0:
+                    aging_counts["0-2 days"] += 1
+                elif age_days <= 7.0:
+                    aging_counts["3-7 days"] += 1
+                elif age_days <= 14.0:
+                    aging_counts["8-14 days"] += 1
+                else:
+                    aging_counts["15+ days"] += 1
+            elif st == ReportStatus.RESOLVED.value:
+                area_resolved_counts[r.area_id] = area_resolved_counts.get(r.area_id, 0) + 1
+                res_dt = _extract_resolved_at(r)
+                if res_dt is not None:
+                    resolved_dates_list.append(res_dt.date())
+                    duration_days = max(0.0, (res_dt - c_dt).total_seconds() / 86400.0)
+                    resolution_durations.append(duration_days)
+            elif st == ReportStatus.REJECTED.value:
+                area_rejected_counts[r.area_id] = area_rejected_counts.get(r.area_id, 0) + 1
+
+            area_categories.setdefault(r.area_id, {})
+            area_categories[r.area_id][cat] = area_categories[r.area_id].get(cat, 0) + 1
+
+            dow = c_date.weekday()
+            dow_counts[dow] += 1
+            area_dow_counts.setdefault(r.area_id, {d: 0 for d in range(7)})
+            area_dow_counts[r.area_id][dow] += 1
+
+            loc_clean = (r.location_text or "").strip()
+            if loc_clean:
+                loc_key = (loc_clean, r.area_id)
+                location_counts[loc_key] = location_counts.get(loc_key, 0) + 1
 
         resolved_count = status_counts.get(ReportStatus.RESOLVED.value, 0)
-        open_count = (
-            status_counts.get(ReportStatus.SUBMITTED.value, 0)
-            + status_counts.get(ReportStatus.UNDER_REVIEW.value, 0)
-            + status_counts.get(ReportStatus.IN_PROGRESS.value, 0)
+        rejected_count = status_counts.get(ReportStatus.REJECTED.value, 0)
+        open_count = sum(status_counts.get(st, 0) for st in OPEN_STATUS_VALUES)
+        resolution_rate = (
+            round((resolved_count / total_reports * 100.0), 1) if total_reports > 0 else None
         )
-        resolution_rate = round((resolved_count / total_reports * 100.0), 1) if total_reports > 0 else 0.0
 
-        # Category distribution
-        category_counts: Dict[str, int] = {}
-        for r in reports:
-            cat = r.category.value if hasattr(r.category, "value") else str(r.category)
-            category_counts[cat] = category_counts.get(cat, 0) + 1
+        status_distribution = [
+            StatusBreakdownItem(
+                status=st,
+                count=cnt,
+                percentage=round((cnt / total_reports * 100.0), 1) if total_reports > 0 else 0.0,
+            )
+            for st, cnt in sorted(status_counts.items(), key=lambda x: x[0])
+        ]
 
         category_distribution = [
             CategoryBreakdownItem(
@@ -95,27 +322,12 @@ class AnalyticsService:
             for cat, cnt in sorted(category_counts.items(), key=lambda x: x[1], reverse=True)
         ]
 
-        # Area distribution & Hotspots
-        areas = db.query(Area).all()
-        area_map = {a.id: a.name for a in areas}
-        area_counts: Dict[Optional[int], int] = {}
-        area_categories: Dict[Optional[int], Dict[str, int]] = {}
-
-        for r in reports:
-            area_counts[r.area_id] = area_counts.get(r.area_id, 0) + 1
-            cat_str = r.category.value if hasattr(r.category, "value") else str(r.category)
-            if r.area_id not in area_categories:
-                area_categories[r.area_id] = {}
-            area_categories[r.area_id][cat_str] = area_categories[r.area_id].get(cat_str, 0) + 1
-
         area_hotspots: List[AreaHotspotItem] = []
         for a_id, cnt in sorted(area_counts.items(), key=lambda x: x[1], reverse=True):
-            area_name = area_map.get(a_id, "Unspecified Purok" if a_id is None else f"Area #{a_id}")
+            area_name = area_map.get(
+                a_id, "Unspecified Purok" if a_id is None else f"Area #{a_id}"
+            )
             pct = round((cnt / total_reports * 100.0), 1) if total_reports > 0 else 0.0
-
-            # ---------------------------------------------------------
-            # STEP 4: Pattern Detection (Hotspot Severity Grading)
-            # ---------------------------------------------------------
             if pct >= 35.0 or cnt >= 5:
                 severity = "CRITICAL"
             elif pct >= 15.0 or cnt >= 2:
@@ -128,83 +340,279 @@ class AnalyticsService:
                     area_id=a_id,
                     area_name=area_name,
                     report_count=cnt,
+                    open_count=area_open_counts.get(a_id, 0),
+                    resolved_count=area_resolved_counts.get(a_id, 0),
+                    rejected_count=area_rejected_counts.get(a_id, 0),
                     percentage=pct,
                     severity_level=severity,
                 )
             )
 
-        # Resolution time duration (days)
-        resolution_durations: List[float] = []
-        resolved_reports = [r for r in reports if r.status in (ReportStatus.RESOLVED, "RESOLVED")]
-        for r in resolved_reports:
-            resolved_history = [
-                h for h in getattr(r, "status_history", [])
-                if h.new_status in (ReportStatus.RESOLVED.value, ReportStatus.RESOLVED, "RESOLVED")
-            ]
-            if resolved_history:
-                resolved_time = resolved_history[0].created_at
-                duration_days = max(0.0, (resolved_time - r.created_at).total_seconds() / 86400.0)
-                resolution_durations.append(duration_days)
-            else:
-                duration_days = max(0.0, (r.updated_at - r.created_at).total_seconds() / 86400.0)
-                resolution_durations.append(duration_days)
+        top_locations = [
+            LocationFrequencyItem(
+                location_text=loc,
+                area_name=area_map.get(
+                    a_id, "Unspecified Sector" if a_id is None else f"Area #{a_id}"
+                ),
+                count=cnt,
+                percentage=round((cnt / total_reports * 100.0), 1) if total_reports > 0 else 0.0,
+            )
+            for (loc, a_id), cnt in sorted(
+                location_counts.items(), key=lambda x: x[1], reverse=True
+            )[:10]
+        ]
 
-        avg_res_days = round(statistics.mean(resolution_durations), 2) if resolution_durations else 0.0
-        median_res_days = round(statistics.median(resolution_durations), 2) if resolution_durations else 0.0
+        backlog_aging = [
+            BacklogAgingBucket(
+                bucket=bucket,
+                count=cnt,
+                percentage=round((cnt / open_count * 100.0), 1) if open_count > 0 else 0.0,
+            )
+            for bucket, cnt in aging_counts.items()
+        ]
 
+        day_of_week_distribution = [
+            DayOfWeekCount(
+                day_index=d,
+                day_name=DAY_NAMES[d],
+                count=dow_counts[d],
+                percentage=round((dow_counts[d] / total_reports * 100.0), 1)
+                if total_reports > 0
+                else 0.0,
+            )
+            for d in range(7)
+        ]
+
+        # Top 8 areas by report volume for temporal Day-of-Week Heatmap
+        temporal_heatmap: List[HeatmapCell] = []
+        for hotspot in area_hotspots[:8]:
+            dmap = area_dow_counts.get(hotspot.area_id, {d: 0 for d in range(7)})
+            for d in range(7):
+                temporal_heatmap.append(
+                    HeatmapCell(
+                        area_name=hotspot.area_name,
+                        day_index=d,
+                        day_name=DAY_NAMES[d],
+                        count=dmap.get(d, 0),
+                    )
+                )
+
+        # Geographic spatial summary (aggregated rounded coordinates, zero PII)
+        geo_clusters: Dict[Tuple[Optional[int], float, float], List[int]] = {}
+        for r in geocoded_reports:
+            lat_r = round(float(r.latitude), 4)
+            lng_r = round(float(r.longitude), 4)
+            key = (r.area_id, lat_r, lng_r)
+            if key not in geo_clusters:
+                geo_clusters[key] = [0, 0]
+            geo_clusters[key][0] += 1
+            if _status_str(r.status) in OPEN_STATUS_VALUES:
+                geo_clusters[key][1] += 1
+
+        geo_points = [
+            GeographicClusterPoint(
+                area_id=a_id,
+                area_name=area_map.get(
+                    a_id, "Unspecified Sector" if a_id is None else f"Area #{a_id}"
+                ),
+                latitude=lat_v,
+                longitude=lng_v,
+                report_count=counts_pair[0],
+                open_count=counts_pair[1],
+            )
+            for (a_id, lat_v, lng_v), counts_pair in sorted(
+                geo_clusters.items(), key=lambda x: x[1][0], reverse=True
+            )
+        ]
+        geo_cov = round((len(geocoded_reports) / total_reports * 100.0), 1) if total_reports > 0 else 0.0
+        geo_note = (
+            f"{len(geocoded_reports)} of {total_reports} reports ({geo_cov}%) carry GPS coordinates."
+            if geocoded_reports
+            else "No GPS coordinates attached to reports in the current filter scope; map uses area-level counts instead."
+        )
+        geographic_summary = GeographicSummary(
+            geocoded_reports_count=len(geocoded_reports),
+            total_reports=total_reports,
+            coverage_pct=geo_cov,
+            points=geo_points,
+            note=geo_note,
+        )
+
+        avg_res_days = (
+            round(statistics.mean(resolution_durations), 2) if resolution_durations else None
+        )
+        median_res_days = (
+            round(statistics.median(resolution_durations), 2) if resolution_durations else None
+        )
         resolution_performance = ResolutionMetrics(
             total_resolved=resolved_count,
             avg_resolution_days=avg_res_days,
             median_resolution_days=median_res_days,
         )
 
-        # Engagement Metrics
-        total_claims_awarded = db.query(ParticipationClaim).filter(
-            ParticipationClaim.status == ClaimStatus.APPROVED
-        ).count()
-
-        points_sum = db.query(func.coalesce(func.sum(PointsLedger.points), 0)).scalar() or 0
-        active_initiatives = db.query(Initiative).filter(Initiative.is_active == True).count()
-
-        community_engagement = EngagementMetrics(
-            total_claims_awarded=total_claims_awarded,
-            total_points_distributed=int(points_sum),
-            active_initiatives_count=active_initiatives,
+        # Community Engagement & Points Ledger Summary
+        claims_query = db.query(ParticipationClaim).all()
+        claims_filtered = [
+            c
+            for c in claims_query
+            if (safe_dataset_mode != "production" or not c.is_demo_data)
+            and (safe_dataset_mode != "demo" or c.is_demo_data)
+            and (start_bound is None or _to_utc(c.created_at).date() >= start_bound)
+            and (end_bound is None or _to_utc(c.created_at).date() <= end_bound)
+        ]
+        total_claims_submitted = len(claims_filtered)
+        total_claims_awarded = sum(1 for c in claims_filtered if c.status == ClaimStatus.APPROVED)
+        total_claims_rejected = sum(1 for c in claims_filtered if c.status == ClaimStatus.REJECTED)
+        total_claims_pending = sum(1 for c in claims_filtered if c.status == ClaimStatus.PENDING)
+        decided_claims = total_claims_awarded + total_claims_rejected
+        claim_approval_rate = (
+            round((total_claims_awarded / decided_claims * 100.0), 1)
+            if decided_claims > 0
+            else None
+        )
+        claim_rejection_rate = (
+            round((total_claims_rejected / decided_claims * 100.0), 1)
+            if decided_claims > 0
+            else None
         )
 
-        # -------------------------------------------------------------
-        # STEP 5: Daily Operational Trend (Last 7 Days Time-Series)
-        # -------------------------------------------------------------
-        now_date = now.date()
-        daily_submitted: Dict[str, int] = {}
-        daily_resolved: Dict[str, int] = {}
-        for i in range(6, -1, -1):
-            d_str = (now_date - timedelta(days=i)).isoformat()
-            daily_submitted[d_str] = 0
-            daily_resolved[d_str] = 0
-
-        for r in reports:
-            r_cdate = r.created_at.date().isoformat() if hasattr(r.created_at, "date") else str(r.created_at)[:10]
-            if r_cdate in daily_submitted:
-                daily_submitted[r_cdate] += 1
-            if r.status in (ReportStatus.RESOLVED, "RESOLVED"):
-                r_rdate = r.updated_at.date().isoformat() if hasattr(r.updated_at, "date") else str(r.updated_at)[:10]
-                if r_rdate in daily_resolved:
-                    daily_resolved[r_rdate] += 1
-
-        daily_operational_trend = [
-            TrendDataPoint(
-                date=d,
-                submitted_count=daily_submitted[d],
-                resolved_count=daily_resolved[d],
-            )
-            for d in sorted(daily_submitted.keys())
+        ledger_rows = db.query(PointsLedger).all()
+        ledger_filtered = [
+            l
+            for l in ledger_rows
+            if (start_bound is None or _to_utc(l.created_at).date() >= start_bound)
+            and (end_bound is None or _to_utc(l.created_at).date() <= end_bound)
         ]
+        points_sum = sum(l.points for l in ledger_filtered)
+        ledger_by_type: Dict[str, List[int]] = {}
+        for l in ledger_filtered:
+            t_name = l.transaction_type.value if hasattr(l.transaction_type, "value") else str(l.transaction_type)
+            if t_name not in ledger_by_type:
+                ledger_by_type[t_name] = [0, 0]
+            ledger_by_type[t_name][0] += 1
+            ledger_by_type[t_name][1] += int(l.points)
+
+        ledger_breakdown = [
+            PointsLedgerBreakdownItem(
+                transaction_type=t_name,
+                entry_count=pair[0],
+                total_points=pair[1],
+            )
+            for t_name, pair in sorted(ledger_by_type.items(), key=lambda x: x[0])
+        ]
+
+        initiatives_all = db.query(Initiative).all()
+        active_initiatives = sum(
+            1
+            for init in initiatives_all
+            if init.is_active
+            and (safe_dataset_mode != "production" or not init.is_demo_data)
+            and (safe_dataset_mode != "demo" or init.is_demo_data)
+        )
+
+        # Participation trend series across historical buckets
+        part_dates, _ = build_contiguous_count_series(
+            [], series_start, series_end, safe_granularity
+        )
+        claims_sub_by_bucket: Dict[str, int] = {d: 0 for d in part_dates}
+        claims_app_by_bucket: Dict[str, int] = {d: 0 for d in part_dates}
+        claims_rej_by_bucket: Dict[str, int] = {d: 0 for d in part_dates}
+        points_by_bucket: Dict[str, int] = {d: 0 for d in part_dates}
+
+        def _bucket_key(d_val: date) -> str:
+            if safe_granularity == "weekly":
+                return (d_val - timedelta(days=d_val.weekday())).isoformat()
+            return d_val.isoformat()
+
+        for c in claims_filtered:
+            bk = _bucket_key(_to_utc(c.created_at).date())
+            if bk in claims_sub_by_bucket:
+                claims_sub_by_bucket[bk] += 1
+                if c.status == ClaimStatus.APPROVED:
+                    claims_app_by_bucket[bk] += 1
+                elif c.status == ClaimStatus.REJECTED:
+                    claims_rej_by_bucket[bk] += 1
+
+        for l in ledger_filtered:
+            bk = _bucket_key(_to_utc(l.created_at).date())
+            if bk in points_by_bucket:
+                points_by_bucket[bk] += int(l.points)
+
+        participation_trend = [
+            ParticipationTrendPoint(
+                date=d,
+                claims_submitted=claims_sub_by_bucket[d],
+                claims_approved=claims_app_by_bucket[d],
+                claims_rejected=claims_rej_by_bucket[d],
+                points_net=points_by_bucket[d],
+            )
+            for d in part_dates
+        ]
+
+        community_engagement = EngagementMetrics(
+            total_claims_submitted=total_claims_submitted,
+            total_claims_awarded=total_claims_awarded,
+            total_claims_rejected=total_claims_rejected,
+            total_claims_pending=total_claims_pending,
+            claim_approval_rate_pct=claim_approval_rate,
+            claim_rejection_rate_pct=claim_rejection_rate,
+            total_points_distributed=int(points_sum),
+            active_initiatives_count=active_initiatives,
+            ledger_breakdown=ledger_breakdown,
+            participation_trend=participation_trend,
+        )
+
+        # Daily 7-day trend (trailing 7 calendar days for compact operational view)
+        daily_7_end = end_bound or now_date
+        daily_7_start = daily_7_end - timedelta(days=6)
+        d7_dates, d7_sub = build_contiguous_count_series(
+            report_dates, daily_7_start, daily_7_end, "daily"
+        )
+        _, d7_res = build_contiguous_count_series(
+            resolved_dates_list, daily_7_start, daily_7_end, "daily"
+        )
+        cum_sub_7, cum_res_7 = 0, 0
+        daily_operational_trend: List[TrendDataPoint] = []
+        for idx, d in enumerate(d7_dates):
+            cum_sub_7 += d7_sub[idx]
+            cum_res_7 += d7_res[idx]
+            daily_operational_trend.append(
+                TrendDataPoint(
+                    date=d,
+                    submitted_count=d7_sub[idx],
+                    resolved_count=d7_res[idx],
+                    cumulative_submitted=cum_sub_7,
+                    cumulative_resolved=cum_res_7,
+                )
+            )
+
+        # Full historical trend series at selected granularity
+        hist_dates, hist_sub = build_contiguous_count_series(
+            report_dates, series_start, series_end, safe_granularity
+        )
+        _, hist_res = build_contiguous_count_series(
+            resolved_dates_list, series_start, series_end, safe_granularity
+        )
+        cum_sub, cum_res = 0, 0
+        historical_trend_series: List[TrendDataPoint] = []
+        for idx, d in enumerate(hist_dates):
+            cum_sub += hist_sub[idx]
+            cum_res += hist_res[idx]
+            historical_trend_series.append(
+                TrendDataPoint(
+                    date=d,
+                    submitted_count=hist_sub[idx],
+                    resolved_count=hist_res[idx],
+                    cumulative_submitted=cum_sub,
+                    cumulative_resolved=cum_res,
+                )
+            )
 
         descriptive = DescriptiveAnalytics(
             total_reports=total_reports,
             open_reports=open_count,
             resolved_reports=resolved_count,
+            rejected_reports=rejected_count,
             resolution_rate_pct=resolution_rate,
             avg_resolution_days=avg_res_days,
             median_resolution_days=median_res_days,
@@ -214,243 +622,103 @@ class AnalyticsService:
             category_distribution=category_distribution,
             status_distribution=status_distribution,
             area_hotspots=area_hotspots,
+            top_locations=top_locations,
+            backlog_aging=backlog_aging,
+            day_of_week_distribution=day_of_week_distribution,
+            temporal_heatmap=temporal_heatmap,
+            geographic_summary=geographic_summary,
             daily_operational_trend=daily_operational_trend,
+            historical_trend_series=historical_trend_series,
         )
 
         # -------------------------------------------------------------
-        # PREDICTIVE ANALYTICS ENGINE: Linear Regression & Bayesian Risk
+        # Predictive Analytics (Genuine OLS Regression) & Validation
         # -------------------------------------------------------------
-        # 1. Volume & Trend Regression across 7-day window
-        y_values = [daily_submitted[d] for d in sorted(daily_submitted.keys())]
-        x_values = list(range(len(y_values)))
-        n_points = len(x_values)
+        predictive = build_predictive_bundle(
+            dates=hist_dates,
+            counts=hist_sub,
+            granularity=safe_granularity,
+            horizon_days=safe_horizon,
+            now=now,
+        )
 
-        if n_points > 1:
-            mean_x = statistics.mean(x_values)
-            mean_y = statistics.mean(y_values)
-            denom = sum((x - mean_x) ** 2 for x in x_values)
-            numer = sum((x_values[i] - mean_x) * (y_values[i] - mean_y) for i in range(n_points))
-            slope = (numer / denom) if denom != 0 else 0.0
-        else:
-            slope = 0.0
+        # Per-area contiguous series (filtered to areas present in scope or active DB areas)
+        area_keys = list(area_counts.keys())
+        if filters.area_id is None:
+            for a in areas:
+                if a.id not in area_keys:
+                    area_keys.append(a.id)
+        if not area_keys:
+            area_keys = [None]
 
-        if slope > 0.15:
-            trend_direction = "UPWARD"
-        elif slope < -0.15:
-            trend_direction = "DOWNWARD"
-        else:
-            trend_direction = "STABLE"
-
-        recent_7day_total = sum(y_values)
-        if recent_7day_total > 0:
-            avg_daily = recent_7day_total / 7.0
-            # Project next 7 days incorporating slope momentum
-            projected_weekly = round(max(1.0, (avg_daily + (slope * 3.5)) * 7.0), 1)
-            projected_change_pct = round(((projected_weekly - recent_7day_total) / recent_7day_total) * 100.0, 1)
-        elif total_reports > 0:
-            projected_weekly = round(max(1.0, (total_reports / 14.0) * 7.0), 1)
-            projected_change_pct = 0.0
-        else:
-            projected_weekly = 0.0
-            projected_change_pct = 0.0
-
-        # Backlog clearance ETA
-        recent_7day_resolved = sum(daily_resolved.values())
-        if recent_7day_resolved > 0:
-            daily_res_rate = recent_7day_resolved / 7.0
-            backlog_clearance_eta = round(open_count / max(0.1, daily_res_rate), 1)
-        elif open_count == 0:
-            backlog_clearance_eta = 0.0
-        else:
-            fallback_res_rate = max(0.2, (resolved_count / 14.0 if resolved_count > 0 else 0.2))
-            backlog_clearance_eta = round(open_count / fallback_res_rate, 1)
-
-        # Projected truck runs needed (5 complaints capacity per run)
-        projected_truck_runs = max(1, math.ceil(projected_weekly / 5.0)) if projected_weekly > 0 else 1
-
-        # 2. Area Risk & Overflow Probability Forecasts
-        area_risk_forecasts: List[AreaRiskForecastItem] = []
-        num_areas = max(1, len(areas))
-
-        # Include all known areas + any unspecified
-        all_area_keys = list(area_map.keys())
-        if None in area_counts and None not in all_area_keys:
-            all_area_keys.append(None)
-        if not all_area_keys:
-            all_area_keys = [None]
-
-        for a_id in all_area_keys:
-            cnt = area_counts.get(a_id, 0)
-            area_name = area_map.get(a_id, "Barangay Sabang (General Sector)" if a_id is None else f"Area #{a_id}")
-
-            # Bayesian Laplace-smoothed probability of waste overflow / violation in next cycle
-            if total_reports > 0:
-                prob = min(95.0, max(5.0, round(((cnt + 1.0) / (total_reports + num_areas * 1.5)) * 100.0 * 2.2, 1)))
-                pred_incidents = round(max(0.1, (cnt / max(1, total_reports)) * projected_weekly), 1)
-            else:
-                prob = 10.0
-                pred_incidents = 0.0
-
-            # Determine dominant category in this specific area
+        area_series_map: Dict[Optional[int], Tuple[str, List[int], int, str]] = {}
+        for a_id in area_keys:
+            a_name = area_map.get(
+                a_id, "Unspecified Purok" if a_id is None else f"Area #{a_id}"
+            )
+            _, a_counts = build_contiguous_count_series(
+                area_dates_map.get(a_id, []),
+                series_start,
+                series_end,
+                safe_granularity,
+            )
             cats_in_area = area_categories.get(a_id, {})
-            if cats_in_area:
-                dominant_cat = sorted(cats_in_area.items(), key=lambda x: x[1], reverse=True)[0][0]
-            else:
-                dominant_cat = "UNCOLLECTED_GARBAGE"
-
-            if prob >= 50.0 or cnt >= 4:
-                risk_lvl = "HIGH_RISK"
-                action = "Pre-deploy secondary waste collection vehicle and schedule daily eco-patrol inspection."
-            elif prob >= 25.0 or cnt >= 2:
-                risk_lvl = "MODERATE_RISK"
-                action = "Adjust mid-week collection timetable and inspect local commercial waste generators."
-            else:
-                risk_lvl = "LOW_RISK"
-                action = "Maintain standard scheduled collection frequency with routine monitoring."
-
-            area_risk_forecasts.append(
-                AreaRiskForecastItem(
-                    area_id=a_id,
-                    area_name=area_name,
-                    historical_count=cnt,
-                    predicted_weekly_incidents=pred_incidents,
-                    overflow_probability_pct=prob,
-                    risk_level=risk_lvl,
-                    predicted_dominant_category=dominant_cat,
-                    proactive_dispatch_action=action,
-                )
+            dom_cat = (
+                sorted(cats_in_area.items(), key=lambda x: x[1], reverse=True)[0][0]
+                if cats_in_area
+                else "NONE_RECORDED"
+            )
+            area_series_map[a_id] = (
+                a_name,
+                a_counts,
+                area_open_counts.get(a_id, 0),
+                dom_cat,
             )
 
-        # Sort area forecasts by risk probability descending
-        area_risk_forecasts.sort(key=lambda x: x.overflow_probability_pct, reverse=True)
+        predictive.area_forecasts = build_area_forecasts(
+            area_series_map=area_series_map,
+            total_reports=total_reports,
+            dates=hist_dates,
+            granularity=safe_granularity,
+            horizon_days=safe_horizon,
+        )
 
-        predictive = PredictiveAnalytics(
-            forecast_horizon_days=7,
-            trend_direction=trend_direction,
-            projected_weekly_reports=projected_weekly,
-            projected_change_pct=projected_change_pct,
-            backlog_clearance_eta_days=backlog_clearance_eta,
-            projected_truck_runs_needed=projected_truck_runs,
-            area_risk_forecasts=area_risk_forecasts,
-            model_methodology="Linear Trend Regression with 7-Day Moving Window & Bayesian Prior",
+        model_validation = build_model_validation(
+            dates=hist_dates,
+            counts=hist_sub,
+            granularity=safe_granularity,
+            is_synthetic_demo_data=contains_demo,
         )
 
         # -------------------------------------------------------------
-        # STEP 6: Visual Indicators & Synthesized Decision Support
+        # Prescriptive Recommendations & Default What-If Scenario
         # -------------------------------------------------------------
-        decision_insights: List[DecisionSupportInsight] = []
-
-        # 1. Predictive Trend & Volume Insight
-        if trend_direction == "UPWARD" and projected_change_pct > 10.0:
-            decision_insights.append(
-                DecisionSupportInsight(
-                    title=f"Predictive Outlook: +{projected_change_pct}% Upward Volume Trend",
-                    level="CRITICAL",
-                    observation=f"Statistical linear regression forecasts {projected_weekly} incoming complaints in the next 7 days (vs {recent_7day_total} past week).",
-                    recommendation=f"Prepare {projected_truck_runs} waste truck collection runs next week and pre-assign personnel to high-risk zones.",
-                )
-            )
-        elif trend_direction == "DOWNWARD":
-            decision_insights.append(
-                DecisionSupportInsight(
-                    title=f"Predictive Outlook: {projected_change_pct}% Reduction Trend",
-                    level="POSITIVE",
-                    observation=f"Recent collection enforcement has decreased incoming complaint velocity. Projected incoming load: {projected_weekly} reports.",
-                    recommendation="Maintain current route timings and focus personnel on unresolved backlog tickets.",
-                )
-            )
-
-        # 2. Check for Hotspots
-        critical_hotspots = [h for h in area_hotspots if h.severity_level == "CRITICAL"]
-        elevated_hotspots = [h for h in area_hotspots if h.severity_level == "ELEVATED"]
-
-        if critical_hotspots:
-            top_spot = critical_hotspots[0]
-            decision_insights.append(
-                DecisionSupportInsight(
-                    title=f"Critical Waste Hotspot: {top_spot.area_name}",
-                    level="CRITICAL",
-                    observation=f"{top_spot.area_name} accounts for {top_spot.percentage}% of all community reports ({top_spot.report_count} complaints).",
-                    recommendation="Deploy an immediate supplementary waste collection truck and inspect for unpermitted roadside dumping.",
-                )
-            )
-        elif elevated_hotspots:
-            top_elev = elevated_hotspots[0]
-            decision_insights.append(
-                DecisionSupportInsight(
-                    title=f"Elevated Complaint Concentration: {top_elev.area_name}",
-                    level="WARNING",
-                    observation=f"{top_elev.area_name} generates {top_elev.percentage}% of reports ({top_elev.report_count} items).",
-                    recommendation="Review the scheduled pickup timetable for this purok with the contractor or barangay eco-patrol.",
-                )
-            )
-
-        # 3. Check Dominant Waste Category
-        if category_distribution:
-            top_cat = category_distribution[0]
-            if top_cat.percentage >= 40.0:
-                cat_readable = top_cat.category.replace("_", " ").title()
-                decision_insights.append(
-                    DecisionSupportInsight(
-                        title=f"Dominant Complaint Category: {cat_readable}",
-                        level="WARNING",
-                        observation=f"{cat_readable} represents {top_cat.percentage}% of all citizen reports ({top_cat.count} reports).",
-                        recommendation="Post targeted advisory bulletins and increase monitoring along primary collection routes.",
-                    )
-                )
-
-        # 4. Check Open Queue Backlog
-        if open_count >= 5:
-            decision_insights.append(
-                DecisionSupportInsight(
-                    title="Active Operational Triage Backlog",
-                    level="WARNING",
-                    observation=f"There are currently {open_count} open reports awaiting field resolution (Estimated clearance time: {backlog_clearance_eta} days).",
-                    recommendation="Assign administrative staff to review submitted reports and coordinate dispatch with barangay cleaners.",
-                )
-            )
-        elif total_reports > 0 and resolution_rate >= 75.0:
-            decision_insights.append(
-                DecisionSupportInsight(
-                    title="High Operational Resolution Efficiency",
-                    level="POSITIVE",
-                    observation=f"Barangay resolution rate is currently at {resolution_rate}%, with {resolved_count} resolved cases.",
-                    recommendation="Maintain current staff response SLAs and prioritize remaining open triage items.",
-                )
-            )
-
-        # 5. Check Gamification Engagement
-        if total_claims_awarded >= 1:
-            decision_insights.append(
-                DecisionSupportInsight(
-                    title="Civic Segregation & Engagement Impact",
-                    level="POSITIVE",
-                    observation=f"{total_claims_awarded} verified participation claims have awarded {int(points_sum)} SAB-Points across {active_initiatives} active initiatives.",
-                    recommendation="Expand community clean-up initiatives into identified elevated hotspot areas.",
-                )
-            )
-        else:
-            decision_insights.append(
-                DecisionSupportInsight(
-                    title="Community Participation Onboarding",
-                    level="NEUTRAL",
-                    observation="No resident participation claims have been verified yet in the current cycle.",
-                    recommendation="Broadcast official announcements encouraging residents to participate in upcoming barangay clean-ups.",
-                )
-            )
-
-        # -------------------------------------------------------------
-        # STEP 6: Prescriptive Analytics Engine (Resource Optimization & Simulation)
-        # -------------------------------------------------------------
-        prescriptive = cls._compute_prescriptive_analytics(
+        prescriptive = cls._build_prescriptive_analytics(
             descriptive=descriptive,
+            community_engagement=community_engagement,
             predictive=predictive,
+            model_validation=model_validation,
+            dataset_profile=dataset_profile,
             open_count=open_count,
             total_reports=total_reports,
-            areas=areas,
+            span_days=max(len(hist_dates) * (7 if safe_granularity == "weekly" else 1), 1),
+        )
+
+        decision_insights = cls._build_decision_insights(
+            descriptive=descriptive,
+            predictive=predictive,
+            area_hotspots=area_hotspots,
+            category_distribution=category_distribution,
+            open_count=open_count,
+            resolved_count=resolved_count,
+            total_reports=total_reports,
+            resolution_rate=resolution_rate,
+            community_engagement=community_engagement,
         )
 
         return AnalyticsOverviewResponse(
+            filters=filters,
+            dataset_profile=dataset_profile,
             total_reports=total_reports,
             open_reports=open_count,
             resolved_reports=resolved_count,
@@ -461,186 +729,471 @@ class AnalyticsService:
             resolution_performance=resolution_performance,
             community_engagement=community_engagement,
             decision_insights=decision_insights,
-            procedure_step="Step 6: Prescriptive Optimization & Decision Support",
             generated_at=now,
             descriptive=descriptive,
             predictive=predictive,
+            model_validation=model_validation,
             prescriptive=prescriptive,
         )
 
-    # Computes heuristic resource allocation, optimal fleet schedules, and quantitative impact simulations.
     @classmethod
-    def _compute_prescriptive_analytics(
+    def _build_decision_insights(
         cls,
         descriptive: DescriptiveAnalytics,
-        predictive: PredictiveAnalytics,
+        predictive: Any,
+        area_hotspots: List[AreaHotspotItem],
+        category_distribution: List[CategoryBreakdownItem],
+        open_count: int,
+        resolved_count: int,
+        total_reports: int,
+        resolution_rate: Optional[float],
+        community_engagement: EngagementMetrics,
+    ) -> List[DecisionSupportInsight]:
+        insights: List[DecisionSupportInsight] = []
+
+        if predictive.status == "SUFFICIENT":
+            if predictive.trend_direction == "UPWARD":
+                insights.append(
+                    DecisionSupportInsight(
+                        title=f"OLS Forecast Trend: Upward ({predictive.projected_horizon_reports} projected reports / {predictive.forecast_horizon_days}d)",
+                        level="WARNING",
+                        observation=(
+                            f"OLS linear regression fitted on {predictive.dataset_size_periods} {predictive.granularity} periods "
+                            f"indicates a positive slope ({predictive.coefficients.slope_per_period:+.3f}/period)."
+                        ),
+                        recommendation="Review upcoming collection schedule adherence and prioritize pending triage items in top hotspots.",
+                    )
+                )
+            elif predictive.trend_direction == "DOWNWARD":
+                insights.append(
+                    DecisionSupportInsight(
+                        title=f"OLS Forecast Trend: Downward ({predictive.projected_horizon_reports} projected reports / {predictive.forecast_horizon_days}d)",
+                        level="POSITIVE",
+                        observation=(
+                            f"OLS linear regression indicates declining report inflow (slope {predictive.coefficients.slope_per_period:+.3f}/period)."
+                        ),
+                        recommendation="Continue current route coverage and redirect staff effort toward aging backlog tickets.",
+                    )
+                )
+        else:
+            insights.append(
+                DecisionSupportInsight(
+                    title="Forecasting Waiting for Sufficient History",
+                    level="NEUTRAL",
+                    observation=predictive.sufficiency_message,
+                    recommendation="Continue logging verified community reports across multiple weeks before enabling trend forecasts.",
+                )
+            )
+
+        critical_hotspots = [h for h in area_hotspots if h.severity_level == "CRITICAL"]
+        elevated_hotspots = [h for h in area_hotspots if h.severity_level == "ELEVATED"]
+        if critical_hotspots:
+            top_spot = critical_hotspots[0]
+            insights.append(
+                DecisionSupportInsight(
+                    title=f"Critical Waste Hotspot: {top_spot.area_name}",
+                    level="CRITICAL",
+                    observation=(
+                        f"{top_spot.area_name} accounts for {top_spot.percentage}% of all reports in scope "
+                        f"({top_spot.report_count} total, {top_spot.open_count} currently unresolved)."
+                    ),
+                    recommendation="Coordinate focused barangay inspection and verify collection timetable compliance in this area.",
+                )
+            )
+        elif elevated_hotspots:
+            top_elev = elevated_hotspots[0]
+            insights.append(
+                DecisionSupportInsight(
+                    title=f"Elevated Complaint Concentration: {top_elev.area_name}",
+                    level="WARNING",
+                    observation=f"{top_elev.area_name} accounts for {top_elev.percentage}% of reports ({top_elev.report_count} total).",
+                    recommendation="Review scheduled pickup slots and local drop-off receptivity in this sector.",
+                )
+            )
+
+        if category_distribution and category_distribution[0].percentage >= 35.0:
+            top_cat = category_distribution[0]
+            cat_readable = top_cat.category.replace("_", " ").title()
+            insights.append(
+                DecisionSupportInsight(
+                    title=f"Dominant Complaint Category: {cat_readable}",
+                    level="WARNING",
+                    observation=f"{cat_readable} represents {top_cat.percentage}% of logged reports ({top_cat.count} cases).",
+                    recommendation="Tailor barangay information bulletins and field monitoring checklists to this complaint category.",
+                )
+            )
+
+        if open_count >= 5:
+            insights.append(
+                DecisionSupportInsight(
+                    title=f"Unresolved Triage Backlog ({open_count} Open Reports)",
+                    level="WARNING",
+                    observation=f"{open_count} complaints remain unresolved across SUBMITTED, UNDER_REVIEW, and IN_PROGRESS queues.",
+                    recommendation="Use the What-If Capacity Simulator under Prescriptive Analytics to estimate required daily resolution throughput.",
+                )
+            )
+        elif total_reports > 0 and resolution_rate is not None and resolution_rate >= 75.0:
+            insights.append(
+                DecisionSupportInsight(
+                    title=f"High Historical Resolution Rate ({resolution_rate}%)",
+                    level="POSITIVE",
+                    observation=f"{resolved_count} of {total_reports} reports have reached RESOLVED status.",
+                    recommendation="Maintain current review SLAs and clear any remaining open tickets.",
+                )
+            )
+
+        if community_engagement.total_claims_submitted > 0:
+            insights.append(
+                DecisionSupportInsight(
+                    title="Community Participation & SAB-Points Activity",
+                    level="POSITIVE",
+                    observation=(
+                        f"{community_engagement.total_claims_awarded} approved claims out of {community_engagement.total_claims_submitted} submitted "
+                        f"({community_engagement.total_points_distributed} net ledger SAB-Points)."
+                    ),
+                    recommendation="Align clean-up initiatives with high-reporting sectors to reinforce source segregation.",
+                )
+            )
+
+        return insights
+
+    @classmethod
+    def _build_prescriptive_analytics(
+        cls,
+        descriptive: DescriptiveAnalytics,
+        community_engagement: EngagementMetrics,
+        predictive: Any,
+        model_validation: Any,
+        dataset_profile: DatasetProfile,
         open_count: int,
         total_reports: int,
-        areas: List[Area],
+        span_days: int,
     ) -> PrescriptiveAnalytics:
-        prescribed_actions: List[PrescriptiveActionItem] = []
+        recommendations: List[PrescriptiveRecommendationItem] = []
 
-        # 1. Action based on Highest Risk / Hotspot Area
-        top_risk_area = predictive.area_risk_forecasts[0] if predictive.area_risk_forecasts else None
-        target_name = top_risk_area.area_name if top_risk_area else "Barangay Sabang"
-        target_id = top_risk_area.area_id if top_risk_area else None
-
-        # Action 1: Dynamic Fleet Route Reallocation
-        if top_risk_area and (top_risk_area.risk_level in ("HIGH_RISK", "MODERATE_RISK") or top_risk_area.historical_count >= 2):
-            prescribed_actions.append(
-                PrescriptiveActionItem(
-                    action_id="ACT-01",
-                    title=f"Dynamic Fleet Route Reallocation: {target_name}",
-                    category="ROUTING_AND_DISPATCH",
-                    target_area_id=target_id,
-                    target_area_name=target_name,
-                    urgency="IMMEDIATE" if top_risk_area.risk_level == "HIGH_RISK" else "HIGH",
-                    rationale=f"{target_name} exhibits {top_risk_area.overflow_probability_pct}% waste overflow probability with {top_risk_area.predicted_weekly_incidents} predicted incidents.",
-                    prescribed_action=f"Re-route primary compactor truck to prioritize morning collection in {target_name} (Mon/Wed/Fri, 06:00-09:00 AM) and divert spillover to Sabang MRF.",
-                    required_resources="1 4-Ton Compactor Truck, 2 Sanitation Personnel, 35L Diesel Allocation",
-                    expected_impact=f"Reduces {target_name} overflow probability from {top_risk_area.overflow_probability_pct}% to < 18.0% and shortens pickup turnaround by 1.8 days.",
-                    impact_score=round(min(55.0, max(25.0, top_risk_area.overflow_probability_pct * 0.6)), 1),
-                )
-            )
-        else:
-            prescribed_actions.append(
-                PrescriptiveActionItem(
-                    action_id="ACT-01",
-                    title="Preventive Sector Collection Routing",
-                    category="ROUTING_AND_DISPATCH",
-                    target_area_id=target_id,
-                    target_area_name=target_name,
-                    urgency="MEDIUM",
-                    rationale="Sector incident distribution is currently stabilized within normal operational tolerances.",
-                    prescribed_action="Maintain scheduled route rotations and schedule mid-week preventive sweeps along primary thoroughfares.",
-                    required_resources="1 Standard Collection Truck, 2 Sanitation Personnel",
-                    expected_impact="Maintains zero overflow across standard collection routes.",
-                    impact_score=20.0,
-                )
-            )
-
-        # Action 2: Civic Segregation & SAB-Points Boost
-        dominant_cat = descriptive.category_distribution[0].category if descriptive.category_distribution else "UNCOLLECTED_GARBAGE"
-        dominant_cat_clean = dominant_cat.replace("_", " ").title()
-        prescribed_actions.append(
-            PrescriptiveActionItem(
-                action_id="ACT-02",
-                title=f"Targeted Civic Incentive Boost for {dominant_cat_clean}",
-                category="CIVIC_INCENTIVES",
-                target_area_id=target_id,
-                target_area_name=target_name,
-                urgency="HIGH" if open_count >= 3 else "MEDIUM",
-                rationale=f"{dominant_cat_clean} represents the largest volume of community reports. Segregation-at-source directly alleviates curbside backlog.",
-                prescribed_action=f"Activate a 1.5x SAB-Points multiplier for verified segregation claims in {target_name} for 14 days and broadcast educational advisories.",
-                required_resources="Barangay Information Officer, 500 SAB-Points Incentive Ledger Reserve",
-                expected_impact="+35% increase in verified household segregation claims; estimated 25% reduction in curbside waste volume.",
-                impact_score=35.0,
-            )
+        # Rule 1: Unresolved Backlog & Aging
+        aged_over_7 = sum(
+            b.count for b in descriptive.backlog_aging if b.bucket in ("8-14 days", "15+ days")
         )
-
-        # Action 3: Enforcement & Eco-Patrol Checkpoints
-        prescribed_actions.append(
-            PrescriptiveActionItem(
-                action_id="ACT-03",
-                title="Anti-Dumping Surveillance & Eco-Patrol Checkpoints",
-                category="ENFORCEMENT_AND_MONITORING",
-                target_area_id=target_id,
-                target_area_name=target_name,
-                urgency="HIGH" if top_risk_area and top_risk_area.risk_level == "HIGH_RISK" else "MEDIUM",
-                rationale="Proactive enforcement eliminates recurring roadside dumping before complaints materialize.",
-                prescribed_action=f"Station 2 Barangay Tanods for dawn (05:00-07:00 AM) and dusk (06:00-08:00 PM) monitoring at high-dumping corridors in {target_name}; issue formal citation notices per Barangay Solid Waste Ordinance.",
-                required_resources="2 Barangay Tanods (2-hour rotation), Digital Camera/Body-cam, Citation Docket",
-                expected_impact="-60% reduction in unpermitted roadside dumping incidents within 14 days.",
-                impact_score=40.0,
-            )
-        )
-
-        # Action 4: Triage Sprint (if open reports exist)
         if open_count > 0:
-            prescribed_actions.append(
-                PrescriptiveActionItem(
-                    action_id="ACT-04",
-                    title="Operational Triage Sweep Sprint",
-                    category="ROUTING_AND_DISPATCH",
-                    target_area_id=None,
-                    target_area_name="Barangay Sabang (All Open Tickets)",
-                    urgency="IMMEDIATE" if open_count >= 4 else "HIGH",
-                    rationale=f"There are currently {open_count} open reports in the triage queue with a projected {predictive.backlog_clearance_eta_days}-day clearance timeline.",
-                    prescribed_action=f"Mobilize a designated rapid-response utility vehicle for an expedited 48-hour sweep to resolve all {open_count} pending triage items.",
-                    required_resources="1 Barangay Utility Mini-Dump, 2 Barangay Maintenance Crew",
-                    expected_impact=f"Compresses clearance SLA from {predictive.backlog_clearance_eta_days} days to under 2.0 days.",
-                    impact_score=50.0,
+            backlog_ratio = (open_count / max(1, total_reports)) * 100.0
+            score = round(min(100.0, 20.0 + min(40.0, open_count * 1.5) + min(40.0, aged_over_7 * 3.0)), 1)
+            prio: Literal["CRITICAL", "HIGH", "MODERATE", "LOW"] = (
+                "CRITICAL" if (score >= 70 or aged_over_7 >= 5) else ("HIGH" if score >= 45 else "MODERATE")
+            )
+            recommendations.append(
+                PrescriptiveRecommendationItem(
+                    action_id="REC-01",
+                    title="Triage Open Backlog & Aging Cases",
+                    category="TRIAGE_BACKLOG",
+                    target_area_name="All Pending Queues",
+                    priority_level=prio,
+                    priority_score=score,
+                    identified_concern=(
+                        f"{open_count} report(s) remain unresolved ({backlog_ratio:.1f}% of scope), including {aged_over_7} aged > 7 days."
+                    ),
+                    supporting_evidence=(
+                        f"Status breakdown shows {open_count} open items; historical median resolution turnaround is "
+                        f"{descriptive.median_resolution_days if descriptive.median_resolution_days is not None else 'N/A'} days."
+                    ),
+                    recommended_action=(
+                        "Prioritize reviewing the oldest unresolved reports first ('8-14 days' and '15+ days' buckets) and update statuses with verified field remarks."
+                    ),
+                    rule_or_calculation="Score = min(100, 20 + min(40, open_count * 1.5) + min(40, aged_gt_7d * 3.0)); CRITICAL if >= 70 or aged > 7d >= 5.",
+                    assumptions_and_limitations="Assumes staff capacity can be allocated to backlog triage; does not model crew size or travel distances.",
                 )
             )
 
-        # 2. Optimal Fleet Distribution
-        optimal_routes = [
-            FleetAllocationRoute(
-                vehicle_id="TRUCK-01 (4-Ton Compactor)",
-                assigned_purok=target_name,
-                collection_window="06:00 AM - 09:30 AM (Mon/Wed/Fri)",
-                target_capacity_kg=4000,
-                priority_level="CRITICAL" if top_risk_area and top_risk_area.risk_level == "HIGH_RISK" else "HIGH",
+        # Rule 2: Area Concentration Hotspot & Forecast Check
+        if descriptive.area_hotspots:
+            top_spot = descriptive.area_hotspots[0]
+            matching_area_forecast = next(
+                (af for af in predictive.area_forecasts if af.area_id == top_spot.area_id),
+                None,
+            )
+            area_score = round(
+                min(100.0, top_spot.percentage * 1.1 + min(30.0, top_spot.open_count * 2.0)),
+                1,
+            )
+            area_prio: Literal["CRITICAL", "HIGH", "MODERATE", "LOW"] = (
+                "CRITICAL"
+                if top_spot.severity_level == "CRITICAL"
+                else ("HIGH" if top_spot.severity_level == "ELEVATED" else "LOW")
+            )
+            forecast_snippet = (
+                f"Area OLS forecasts {matching_area_forecast.predicted_horizon_reports} reports over next {predictive.forecast_horizon_days} days ({matching_area_forecast.trend_direction})."
+                if matching_area_forecast and matching_area_forecast.status == "SUFFICIENT"
+                else "Area-level time-series forecast is suppressed due to insufficient area observations."
+            )
+            recommendations.append(
+                PrescriptiveRecommendationItem(
+                    action_id="REC-02",
+                    title=f"Focused Field Monitoring: {top_spot.area_name}",
+                    category="HOTSPOT_MONITORING",
+                    target_area_id=top_spot.area_id,
+                    target_area_name=top_spot.area_name,
+                    priority_level=area_prio,
+                    priority_score=area_score,
+                    identified_concern=(
+                        f"{top_spot.area_name} concentrates {top_spot.percentage}% of reports ({top_spot.report_count} total, {top_spot.open_count} unresolved)."
+                    ),
+                    supporting_evidence=f"Hotspot severity graded {top_spot.severity_level}. {forecast_snippet}",
+                    recommended_action=(
+                        f"Schedule targeted inspection in {top_spot.area_name}, verify adherence to published collection timetables, and follow up on its {top_spot.open_count} unresolved report(s)."
+                    ),
+                    rule_or_calculation="Severity CRITICAL when area_share >= 35% or count >= 5; Score = min(100, area_share_pct * 1.1 + min(30, open_in_area * 2.0)).",
+                    assumptions_and_limitations="Report concentration reflects citizen reporting engagement as well as waste accumulation; no fleet dispatch optimization is performed without truck inventory data.",
+                )
+            )
+
+        # Rule 3: Dominant Category Guidance
+        if descriptive.category_distribution and total_reports > 0:
+            top_cat = descriptive.category_distribution[0]
+            if top_cat.percentage >= 25.0:
+                cat_clean = top_cat.category.replace("_", " ").title()
+                cat_actions = {
+                    "UNCOLLECTED_GARBAGE": "Audit missed collection stops and coordinate schedule reminders via Announcements.",
+                    "OVERFLOWING_BIN": "Inspect high-frequency public bin points and review empty frequency where complaints cluster.",
+                    "ILLEGAL_DUMPING": "Increase barangay eco-patrol checks at frequently reported locations and issue ordinance advisories.",
+                    "IMPROPER_SEGREGATION": "Publish targeted RA 9003 waste sorting guides in the Awareness Hub and incentivize compliance via SAB-Points.",
+                    "HAZARDOUS_WASTE": "Publish safe special/hazardous handling instructions and verify isolated disposal protocols.",
+                    "OTHER": "Review 'Other' complaint descriptions manually to determine whether a recurring sub-issue needs operational attention.",
+                }
+                cat_score = round(min(95.0, top_cat.percentage * 1.3), 1)
+                recommendations.append(
+                    PrescriptiveRecommendationItem(
+                        action_id="REC-03",
+                        title=f"Address Dominant Complaint Type: {cat_clean}",
+                        category="CATEGORY_INTERVENTION",
+                        target_area_name="Barangay-Wide",
+                        priority_level="HIGH" if top_cat.percentage >= 40.0 else "MODERATE",
+                        priority_score=cat_score,
+                        identified_concern=f"{cat_clean} represents {top_cat.percentage}% ({top_cat.count}/{total_reports}) of all reports in scope.",
+                        supporting_evidence=f"Category breakdown places {cat_clean} #1 among reported complaint classifications.",
+                        recommended_action=cat_actions.get(top_cat.category, cat_actions["OTHER"]),
+                        rule_or_calculation="Triggered when top category share >= 25%; HIGH if share >= 40%; Score = min(95, category_share_pct * 1.3).",
+                        assumptions_and_limitations="Impact magnitude cannot be quantified as an exact percentage reduction without controlled pre/post intervention trials.",
+                    )
+                )
+
+        # Rule 4: Peak Reporting Day-of-Week Alignment
+        if total_reports >= 7 and descriptive.day_of_week_distribution:
+            peak_day = max(descriptive.day_of_week_distribution, key=lambda d: d.count)
+            if peak_day.count > 0 and peak_day.percentage >= 20.0:
+                recommendations.append(
+                    PrescriptiveRecommendationItem(
+                        action_id="REC-04",
+                        title=f"Peak Reporting Day Alignment ({peak_day.day_name})",
+                        category="SCHEDULE_ALIGNMENT",
+                        target_area_name="Collection Timetable",
+                        priority_level="MODERATE",
+                        priority_score=round(min(85.0, peak_day.percentage * 1.8), 1),
+                        identified_concern=f"{peak_day.day_name} generates {peak_day.percentage}% of weekly complaint submissions ({peak_day.count} reports).",
+                        supporting_evidence=f"Day-of-week frequency peaks on {peak_day.day_name} compared to uniform 14.3% baseline.",
+                        recommended_action=f"Cross-check published pickup windows on {peak_day.day_name} and preceding days in Collection Schedules for potential service lag.",
+                        rule_or_calculation="Triggered when any weekday exceeds 20% share (vs 14.3% uniform expectation) with >= 7 total reports.",
+                        assumptions_and_limitations="Submission timestamp reflects when residents report an issue, which may lag behind when waste accumulated.",
+                    )
+                )
+
+        # Rule 5: Community Participation & Verification Review
+        eng = community_engagement
+        if eng.total_claims_pending > 0 or (total_reports >= 10 and eng.total_claims_awarded == 0):
+            score_eng = round(min(90.0, 35.0 + eng.total_claims_pending * 4.0), 1)
+            recommendations.append(
+                PrescriptiveRecommendationItem(
+                    action_id="REC-05",
+                    title="Review Participation Claims & Engagement Linkage",
+                    category="CIVIC_ENGAGEMENT",
+                    target_area_name="SAB-Points Program",
+                    priority_level="HIGH" if eng.total_claims_pending >= 5 else "MODERATE",
+                    priority_score=score_eng,
+                    identified_concern=(
+                        f"{eng.total_claims_pending} participation claim(s) await verification."
+                        if eng.total_claims_pending > 0
+                        else "Zero approved participation claims recorded alongside active waste complaints."
+                    ),
+                    supporting_evidence=(
+                        f"Claims submitted: {eng.total_claims_submitted}, approved: {eng.total_claims_awarded}, rejected: {eng.total_claims_rejected}."
+                    ),
+                    recommended_action=(
+                        "Verify pending resident claims promptly in Community Participation or launch targeted clean-up initiatives in hotspot sectors."
+                    ),
+                    rule_or_calculation="Triggered when pending_claims > 0 or (total_reports >= 10 and approved_claims == 0).",
+                    assumptions_and_limitations="Participation claims measure logged civic activities and do not directly quantify physical diversion weight.",
+                )
+            )
+
+        # Rule 6: Data Sufficiency & Geotag Quality Advisory
+        if (
+            predictive.status == "INSUFFICIENT_DATA"
+            or model_validation.status == "INSUFFICIENT_DATA"
+            or (total_reports > 0 and dataset_profile.geocoded_reports_count == 0)
+        ):
+            recommendations.append(
+                PrescriptiveRecommendationItem(
+                    action_id="REC-06",
+                    title="Strengthen Historical & Geospatial Telemetry Coverage",
+                    category="DATA_COLLECTION",
+                    target_area_name="Data Pipeline Governance",
+                    priority_level="HIGH" if predictive.status == "INSUFFICIENT_DATA" else "LOW",
+                    priority_score=65.0 if predictive.status == "INSUFFICIENT_DATA" else 30.0,
+                    identified_concern=(
+                        "Forecasting or out-of-sample validation lacks sufficient time-series depth, or location coordinates are missing."
+                    ),
+                    supporting_evidence=(
+                        f"Observed {predictive.available_periods} periods / {predictive.available_reports} reports; "
+                        f"geocoded reports: {dataset_profile.geocoded_reports_count}/{total_reports}."
+                    ),
+                    recommended_action=(
+                        "Maintain consistent daily incident logging over >= 21 calendar days and encourage optional location pin attachment for spatial hotspot precision."
+                    ),
+                    rule_or_calculation="Triggered when predictive/validation thresholds are unmet (< 21d / < 15 reports) or geocoded coverage is 0%.",
+                    assumptions_and_limitations="Improves future statistical power; synthetic demo records must remain segregated via is_demo_data=True.",
+                )
+            )
+
+        recommendations.sort(key=lambda r: r.priority_score, reverse=True)
+
+        # Default What-If Simulation Scenario anchored on historical resolution throughput
+        resolved_in_span = descriptive.resolved_reports
+        hist_daily_influx = round(total_reports / max(1, span_days), 2)
+        hist_daily_res = round(resolved_in_span / max(1, span_days), 2)
+        default_capacity = max(1.0, round(hist_daily_res if hist_daily_res >= 0.5 else max(1.0, hist_daily_influx), 1))
+
+        default_scenario = cls.compute_what_if_scenario(
+            open_backlog=open_count,
+            hist_daily_influx=hist_daily_influx,
+            hist_daily_resolution=hist_daily_res,
+            predictive=predictive,
+            req=WhatIfScenarioRequest(
+                assumed_daily_resolution_capacity=default_capacity,
+                influx_adjustment_pct=0.0,
+                backlog_focus_share_pct=50.0,
             ),
-            FleetAllocationRoute(
-                vehicle_id="TRUCK-02 (2-Ton Mini-Dump)",
-                assigned_purok="Purok 2 to Purok 7 (Peripheral Secondary Routes)",
-                collection_window="08:30 AM - 12:00 PM (Tue/Thu/Sat)",
-                target_capacity_kg=2000,
-                priority_level="HIGH" if open_count > 2 else "ROUTINE",
-            ),
-            FleetAllocationRoute(
-                vehicle_id="ECO-TRIKE (Rapid Response Unit)",
-                assigned_purok="Barangay Sabang Narrow Alleys & Emergency Triage",
-                collection_window="01:00 PM - 04:00 PM (Daily On-Demand)",
-                target_capacity_kg=600,
-                priority_level="ROUTINE",
-            ),
-        ]
-
-        personnel_count = max(4, 2 + (predictive.projected_truck_runs_needed * 2))
-        est_cost_php = round(float(predictive.projected_truck_runs_needed * 1450.0 + open_count * 220.0 + 1200.0), 2)
-
-        resource_allocation = ResourceOptimizationPlan(
-            recommended_truck_runs=predictive.projected_truck_runs_needed,
-            optimal_fleet_distribution=optimal_routes,
-            personnel_deployment_count=personnel_count,
-            patrol_frequency_recommendation="Twice Daily (Dawn/Dusk) in Critical Sectors; Routine Daily for Secondary Routes",
-            estimated_operational_cost_php=est_cost_php,
-        )
-
-        # 3. Quantitative Impact Simulation
-        baseline_proj = predictive.projected_weekly_reports
-        risk_red_pct = round(min(55.0, max(25.0, sum(a.impact_score for a in prescribed_actions) / len(prescribed_actions))), 1)
-        mitigated_proj = round(max(0.0, baseline_proj * (1.0 - (risk_red_pct / 100.0))), 1)
-        base_clearance = predictive.backlog_clearance_eta_days
-        mitigated_clearance = round(base_clearance * 0.40, 1) if base_clearance > 0 else 0.0
-        est_savings_php = round(float(max(500.0, (baseline_proj - mitigated_proj) * 850.0 + (base_clearance - mitigated_clearance) * 450.0)), 2)
-
-        impact_simulation = InterventionSimulation(
-            baseline_projected_reports=baseline_proj,
-            mitigated_projected_reports=mitigated_proj,
-            projected_risk_reduction_pct=risk_red_pct,
-            baseline_backlog_clearance_days=base_clearance,
-            mitigated_backlog_clearance_days=mitigated_clearance,
-            estimated_cost_savings_php=est_savings_php,
         )
 
         return PrescriptiveAnalytics(
-            optimization_strategy="Constrained Heuristic Resource Allocation & Risk Minimization",
-            prescribed_actions=prescribed_actions,
-            resource_allocation=resource_allocation,
-            impact_simulation=impact_simulation,
-            enacted_kpi_target="Target < 48h Resolution SLA & Zero Purok Overflow",
+            recommendations=recommendations,
+            default_scenario=default_scenario,
         )
 
-
-    # Generates executive summary memorandum using statistical synthesis or Gemini AI without processing PII.
     @classmethod
-    def generate_narrative_summary(cls, db: Session) -> NarrativeSummaryResponse:
-        """Generates AI-assisted executive decision-support narrative summary from aggregated telemetry.
-        Strictly zero resident PII is processed or transmitted."""
-        overview = cls.get_overview_analytics(db)
+    def compute_what_if_scenario(
+        cls,
+        open_backlog: int,
+        hist_daily_influx: float,
+        hist_daily_resolution: float,
+        predictive: Any,
+        req: WhatIfScenarioRequest,
+    ) -> WhatIfScenarioResult:
+        """Deterministic advisory queueing scenario comparing influx assumptions against assumed resolution capacity."""
+        if (
+            predictive is not None
+            and predictive.status == "SUFFICIENT"
+            and predictive.projected_horizon_reports is not None
+            and predictive.forecast_horizon_days > 0
+        ):
+            baseline_daily = round(
+                predictive.projected_horizon_reports / predictive.forecast_horizon_days, 2
+            )
+            source = "OLS_REGRESSION"
+        else:
+            baseline_daily = hist_daily_influx
+            source = "HISTORICAL_AVERAGE_FALLBACK"
+
+        scenario_daily_influx = round(
+            max(0.0, baseline_daily * (1.0 + req.influx_adjustment_pct / 100.0)), 2
+        )
+        capacity = round(req.assumed_daily_resolution_capacity, 2)
+        backlog_dedicated = round(capacity * (req.backlog_focus_share_pct / 100.0), 2)
+
+        # Unified queue balance: Backlog(t+1) = max(0, Backlog(t) + influx - resolution_capacity)
+        net_change = round(scenario_daily_influx - capacity, 2)
+        proj_7 = round(max(0.0, open_backlog + net_change * 7.0), 1)
+        proj_14 = round(max(0.0, open_backlog + net_change * 14.0), 1)
+
+        if open_backlog == 0 and net_change <= 0:
+            traj: Literal["CLEARING", "GROWING", "STALLED", "ALREADY_CLEAR"] = "ALREADY_CLEAR"
+            eta: Optional[float] = 0.0
+        elif net_change < 0:
+            traj = "CLEARING"
+            eta = round(open_backlog / abs(net_change), 1) if open_backlog > 0 else 0.0
+        elif net_change > 0:
+            traj = "GROWING"
+            eta = None
+        else:
+            traj = "STALLED"
+            eta = None
+
+        formula = (
+            f"Net daily backlog change = Scenario Influx ({scenario_daily_influx}/day) - Assumed Resolution Capacity ({capacity}/day) = {net_change:+.2f}/day; "
+            f"Projected Backlog(t) = max(0, {open_backlog} + {net_change:+.2f} * t)."
+        )
+
+        advisory = (
+            f"Scenario simulation based on {'OLS daily forecast average' if source == 'OLS_REGRESSION' else 'historical average (OLS insufficient)'}. "
+            f"Allocating {req.backlog_focus_share_pct:.0f}% ({backlog_dedicated}/day) specifically to aging queue items is advisory and assumes uniform daily staffing availability."
+        )
+
+        return WhatIfScenarioResult(
+            actual_open_backlog=open_backlog,
+            actual_historical_daily_influx=hist_daily_influx,
+            actual_historical_daily_resolution=hist_daily_resolution,
+            forecast_source=source,
+            baseline_projected_daily_influx=baseline_daily,
+            assumed_daily_resolution_capacity=capacity,
+            influx_adjustment_pct=req.influx_adjustment_pct,
+            backlog_focus_share_pct=req.backlog_focus_share_pct,
+            scenario_daily_influx=scenario_daily_influx,
+            effective_backlog_clearance_per_day=backlog_dedicated,
+            net_daily_backlog_change=net_change,
+            projected_backlog_after_7_days=proj_7,
+            projected_backlog_after_14_days=proj_14,
+            estimated_days_to_clear_backlog=eta,
+            backlog_trajectory_status=traj,
+            formula_explanation=formula,
+            advisory_note=advisory,
+        )
+
+    @classmethod
+    def run_what_if_scenario(
+        cls,
+        db: Session,
+        req: WhatIfScenarioRequest,
+        days: Optional[int] = None,
+        area_id: Optional[int] = None,
+        category: Optional[str] = None,
+        dataset_mode: Literal["all", "production", "demo"] = "all",
+    ) -> WhatIfScenarioResult:
+        overview = cls.get_overview_analytics(
+            db=db,
+            days=days,
+            area_id=area_id,
+            category=category,
+            dataset_mode=dataset_mode,
+        )
+        span_days = max(overview.dataset_profile.span_days, 1)
+        hist_daily_influx = round(overview.total_reports / span_days, 2)
+        hist_daily_res = round(overview.resolved_reports / span_days, 2)
+        return cls.compute_what_if_scenario(
+            open_backlog=overview.open_reports,
+            hist_daily_influx=hist_daily_influx,
+            hist_daily_resolution=hist_daily_res,
+            predictive=overview.predictive,
+            req=req,
+        )
+
+    @classmethod
+    def generate_narrative_summary(
+        cls,
+        db: Session,
+        dataset_mode: Literal["all", "production", "demo"] = "all",
+    ) -> NarrativeSummaryResponse:
+        """Generates AI-assisted executive narrative grounded strictly in verified metrics and validation outputs.
+        Zero resident PII is transmitted. Never fabricates savings, truck capacities, or performance scores.
+        """
+        overview = cls.get_overview_analytics(db, dataset_mode=dataset_mode)
         now = datetime.now(timezone.utc)
 
         total_reports = overview.total_reports
@@ -648,46 +1201,40 @@ class AnalyticsService:
         resolved_count = overview.resolved_reports
         resolution_rate = overview.resolution_rate_pct
         avg_res_days = overview.resolution_performance.avg_resolution_days
-        
-        top_hotspots = [f"{h.area_name} ({h.report_count} reports, {h.percentage}%)" for h in overview.area_hotspots[:3]]
-        primary_hotspot = overview.area_hotspots[0].area_name if overview.area_hotspots else "All Puroks"
 
-        if overview.category_distribution:
-            top_cat = overview.category_distribution[0].category.replace("_", " ").title()
-            top_cat_pct = overview.category_distribution[0].percentage
-        else:
-            top_cat = "General Waste"
-            top_cat_pct = 0.0
+        primary_hotspot = (
+            overview.area_hotspots[0].area_name if overview.area_hotspots else "All Sectors"
+        )
+        top_cat = (
+            overview.category_distribution[0].category.replace("_", " ").title()
+            if overview.category_distribution
+            else "None Recorded"
+        )
+        top_cat_pct = (
+            overview.category_distribution[0].percentage
+            if overview.category_distribution
+            else 0.0
+        )
 
-        trend_dir = overview.predictive.trend_direction if overview.predictive else "STABLE"
-        projected_weekly = overview.predictive.projected_weekly_reports if overview.predictive else 0.0
-        backlog_clearance_eta = overview.predictive.backlog_clearance_eta_days if overview.predictive else 0.0
+        pred = overview.predictive
+        val = overview.model_validation
+        presc = overview.prescriptive
 
-        total_claims = overview.community_engagement.total_claims_awarded
-        total_points = overview.community_engagement.total_points_distributed
+        val_summary = (
+            {
+                "status": val.status,
+                "out_of_sample_mae": val.out_of_sample_metrics.mae if val.out_of_sample_metrics else None,
+                "out_of_sample_rmse": val.out_of_sample_metrics.rmse if val.out_of_sample_metrics else None,
+                "out_of_sample_r2": val.out_of_sample_metrics.r2 if val.out_of_sample_metrics else None,
+                "is_synthetic_demo_data": val.is_synthetic_demo_data,
+            }
+            if val
+            else {}
+        )
 
-        prescriptive = overview.prescriptive
-        prescribed_actions_count = len(prescriptive.prescribed_actions) if prescriptive else 0
-        est_savings = prescriptive.impact_simulation.estimated_cost_savings_php if prescriptive else 0.0
-        risk_red = prescriptive.impact_simulation.projected_risk_reduction_pct if prescriptive else 0.0
-        mitigated_reports = prescriptive.impact_simulation.mitigated_projected_reports if prescriptive else 0.0
-        mitigated_clearance = prescriptive.impact_simulation.mitigated_backlog_clearance_days if prescriptive else 0.0
-        prescribed_top_action = prescriptive.prescribed_actions[0].title if (prescriptive and prescriptive.prescribed_actions) else "Fleet Reallocation"
-
-        prescribed_actions_summary = []
-        if prescriptive and prescriptive.prescribed_actions:
-            for act in prescriptive.prescribed_actions:
-                prescribed_actions_summary.append({
-                    "id": act.action_id,
-                    "title": act.title,
-                    "urgency": act.urgency,
-                    "target_area": act.target_area_name,
-                    "directive": act.prescribed_action,
-                    "resources": act.required_resources,
-                    "expected_impact": act.expected_impact,
-                })
-
-        metrics_snapshot = {
+        metrics_snapshot: Dict[str, Any] = {
+            "dataset_mode": overview.dataset_profile.dataset_mode,
+            "contains_demo_data": overview.dataset_profile.contains_demo_data,
             "total_reports": total_reports,
             "open_reports": open_count,
             "resolved_reports": resolved_count,
@@ -695,104 +1242,124 @@ class AnalyticsService:
             "avg_resolution_days": avg_res_days,
             "primary_hotspot": primary_hotspot,
             "dominant_category": top_cat,
-            "trend_direction": trend_dir,
-            "projected_weekly_reports": projected_weekly,
-            "backlog_clearance_eta_days": backlog_clearance_eta,
-            "total_claims_awarded": total_claims,
-            "total_points_distributed": total_points,
-            "prescribed_actions_count": prescribed_actions_count,
-            "prescribed_top_action": prescribed_top_action,
-            "prescribed_actions": prescribed_actions_summary,
-            "projected_risk_reduction_pct": risk_red,
-            "mitigated_projected_reports": mitigated_reports,
-            "mitigated_backlog_clearance_days": mitigated_clearance,
-            "estimated_cost_savings_php": est_savings,
+            "dominant_category_pct": top_cat_pct,
+            "predictive_status": pred.status,
+            "trend_direction": pred.trend_direction,
+            "projected_weekly_reports": pred.projected_weekly_reports,
+            "validation": val_summary,
+            "total_claims_awarded": overview.community_engagement.total_claims_awarded,
+            "total_points_distributed": overview.community_engagement.total_points_distributed,
+            "recommendations": [
+                {
+                    "id": rec.action_id,
+                    "title": rec.title,
+                    "priority": rec.priority_level,
+                    "action": rec.recommended_action,
+                }
+                for rec in presc.recommendations
+            ],
         }
 
-        # Deterministic Municipal Synthesis Engine (Default / Fallback)
-        hotspot_narrative = (
-            f"Geographic concentration analysis indicates that {primary_hotspot} is the primary operational hotspot, "
-            f"contributing the highest density of community feedback. "
-            if overview.area_hotspots else
-            "Geographic report distribution remains balanced across all monitored Purok routes. "
+        rate_text = f"{resolution_rate}%" if resolution_rate is not None else "N/A (no reports)"
+        turnaround_text = f"{avg_res_days:.2f} days" if avg_res_days is not None else "N/A"
+        demo_banner = (
+            " NOTE: This briefing reflects synthetic demonstration data (is_demo_data=True) and must not be interpreted as real-world operational accuracy."
+            if overview.dataset_profile.contains_demo_data
+            else ""
         )
 
+        if pred.status == "SUFFICIENT":
+            pred_para = (
+                f"Time-series Ordinary Least Squares (OLS) regression fitted on {pred.dataset_size_periods} {pred.granularity} periods "
+                f"indicates a {pred.trend_direction.lower()} trajectory ({pred.coefficients.equation}), projecting {pred.projected_weekly_reports} waste report(s) "
+                f"for the next 7-day cycle (vs {pred.recent_equivalent_reports} in the prior equivalent window)."
+            )
+        else:
+            pred_para = f"Forecasting Status: {pred.sufficiency_message}"
+
+        if val.status == "SUFFICIENT" and val.out_of_sample_metrics:
+            r2_str = f"{val.out_of_sample_metrics.r2:.3f}" if val.out_of_sample_metrics.r2 is not None else "N/A"
+            val_para = (
+                f" Chronological holdout evaluation ({val.train_size} train / {val.test_size} test periods) measured "
+                f"out-of-sample MAE={val.out_of_sample_metrics.mae:.2f} reports and RMSE={val.out_of_sample_metrics.rmse:.2f} (R-squared={r2_str})."
+            )
+        else:
+            val_para = f" Model validation is currently suppressed: {val.sufficiency_message}"
+
+        top_rec = presc.recommendations[0] if presc.recommendations else None
         exec_summary = (
-            f"During the current operational assessment cycle, Barangay Sabang recorded a total of {total_reports} citizen "
-            f"solid waste reports, with {resolved_count} incidents successfully resolved, establishing an operational resolution "
-            f"efficiency rate of {resolution_rate}%. The sanitation and enforcement teams maintain an average incident "
-            f"turnaround time of {avg_res_days:.1f} days. Currently, {open_count} active reports remain in the operational triage queue, "
-            f"with an estimated backlog clearance timeline of {backlog_clearance_eta:.1f} days.\n\n"
-            f"{hotspot_narrative}"
-            f"The dominant complaint classification is {top_cat}, comprising {top_cat_pct}% of verified incidents. "
-            f"The 7-day predictive linear model projects a {trend_dir.lower()} operational trajectory, forecasting approximately "
-            f"{projected_weekly} incoming reports in the subsequent cycle. Civic engagement initiatives continue to record positive "
-            f"participation, with {total_claims} verified resident claims awarding a cumulative {total_points} SAB-Points to encourage "
-            f"segregation at source.\n\n"
-            f"Prescriptive optimization models recommend immediate execution of '{prescribed_top_action}' alongside "
-            f"targeted civic incentives. Quantitative simulation indicates that enacting these prescribed interventions will "
-            f"yield a {risk_red}% risk mitigation, reducing projected weekly complaints to {mitigated_reports:.1f} and compressing "
-            f"backlog clearance to {mitigated_clearance:.1f} days, yielding estimated municipal operational savings of PHP {est_savings:,.2f}."
+            f"In the selected scope, Barangay Sabang logged {total_reports} citizen waste reports with {resolved_count} resolved "
+            f"(resolution rate: {rate_text}; average turnaround: {turnaround_text}). Currently, {open_count} report(s) remain unresolved. "
+            f"Primary hotspot concentration is in {primary_hotspot}, and the top category is {top_cat} ({top_cat_pct}%).\n\n"
+            f"{pred_para}{val_para}\n\n"
+            + (
+                f"Top rule-based advisory priority is [{top_rec.action_id}] {top_rec.title} ({top_rec.priority_level}): {top_rec.recommended_action}"
+                if top_rec
+                else "No urgent prescriptive interventions triggered for the current dataset."
+            )
+            + demo_banner
         )
 
         key_findings = [
-            f"Operational Resolution Rate stands at {resolution_rate}% ({resolved_count} resolved out of {total_reports} total incidents).",
-            f"Primary Activity Hotspot: {primary_hotspot} accounts for the highest volume of community reports.",
-            f"Dominant Complaint Category: {top_cat} ({top_cat_pct}% of total community submissions).",
-            f"Operational Outlook: 7-day forecasting indicates a {trend_dir.lower()} incident volume ({projected_weekly} projected reports).",
-            f"Civic Ledger Impact: {total_claims} participation claims verified, distributing {total_points} SAB-Points to residents.",
-            f"Prescriptive Simulation: {risk_red}% risk reduction achievable through prioritized route reallocation, saving an estimated PHP {est_savings:,.2f}.",
+            f"Descriptive Telemetry: {total_reports} total reports, {open_count} unresolved backlog, resolution rate {rate_text}.",
+            f"Geographic & Category Focus: Top area is {primary_hotspot}; leading category is {top_cat} ({top_cat_pct}%).",
+            pred_para,
+            val_para.strip(),
+            f"Civic Participation: {overview.community_engagement.total_claims_awarded} verified claims and {overview.community_engagement.total_points_distributed} net SAB-Points.",
         ]
 
         prescribed_directives = [
-            f"[{act.urgency}] {act.action_id} ({act.title}): {act.prescribed_action}"
-            for act in (prescriptive.prescribed_actions if prescriptive else [])
+            f"[{rec.priority_level}] {rec.action_id} ({rec.title}): {rec.recommended_action}"
+            for rec in presc.recommendations
+        ]
+        recommended_actions = prescribed_directives or [
+            "Maintain standard barangay schedule monitoring and log field updates consistently."
         ]
 
-        recommended_actions = prescribed_directives + [
-            f"Dispatch focused sanitation and eco-patrol inspections to {primary_hotspot} to address local recurring complaints.",
-            f"Publish public advisory bulletins regarding proper {top_cat} handling and disposal timetables.",
-            f"Maintain administrative follow-through on the {open_count} open triage cases to sustain the {backlog_clearance_eta:.1f}-day clearance SLA.",
-            f"Schedule community engagement drives in elevated sectors to expand SAB-Points segregation incentive uptake.",
-        ]
+        model_used = "deterministic-grounded-analytics-engine"
 
-        model_used = "deterministic-municipal-synthesis-engine"
-
-        # Optional Gemini API synthesis if key is present
         if settings.GEMINI_API_KEY:
             try:
                 prompt_text = (
-                    "You are an executive municipal administrative analyst for Barangay Sabang, Lipa City. "
-                    "Analyze these pre-computed, privacy-safe solid waste management aggregates and produce an official executive briefing:\n"
-                    f"Aggregates: {metrics_snapshot}\n"
-                    "Requirements:\n"
-                    "- In 'executive_summary', synthesize the descriptive resolution rate, primary hotspot, predictive volume trajectory, and explicitly detail the prescriptive optimization plan (risk reduction %, mitigated volume, and estimated operational savings in PHP).\n"
-                    "- In 'key_findings', include descriptive metrics, predictive trajectory, and prescriptive simulation impact.\n"
-                    "- In 'recommended_actions', include the prioritized prescriptive directives (referencing action IDs like ACT-01, ACT-02, ACT-03, ACT-04) alongside operational steps.\n"
-                    "Respond with JSON formatted strictly as: "
-                    '{"executive_summary": "...", "key_findings": ["...", ...], "recommended_actions": ["...", ...]}'
+                    "You are an objective administrative analyst for Barangay Sabang, Lipa City. "
+                    "Summarize ONLY the supplied verified, privacy-safe analytics metrics below.\n"
+                    f"Verified Analytics JSON: {json.dumps(metrics_snapshot)}\n"
+                    "STRICT GUARDRAILS:\n"
+                    "- Do NOT invent operational costs, PHP savings, fuel consumption, truck capacities, or risk reduction percentages not present in the JSON.\n"
+                    "- If predictive_status or validation.status is 'INSUFFICIENT_DATA', explicitly state that forecasting/validation is suppressed due to insufficient history rather than inventing predictions or accuracy scores.\n"
+                    "- Never treat R-squared as percentage prediction accuracy.\n"
+                    "- If contains_demo_data is true, explicitly note that synthetic demonstration records are included.\n"
+                    'Respond strictly as JSON: {"executive_summary": "...", "key_findings": ["..."], "recommended_actions": ["..."]}'
                 )
                 endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={settings.GEMINI_API_KEY}"
                 resp = httpx.post(
                     endpoint,
                     json={
                         "contents": [{"parts": [{"text": prompt_text}]}],
-                        "generationConfig": {"temperature": 0.2, "response_mime_type": "application/json"}
+                        "generationConfig": {
+                            "temperature": 0.1,
+                            "response_mime_type": "application/json",
+                        },
                     },
                     timeout=8.0,
                 )
                 if resp.status_code == 200:
                     data = resp.json()
-                    raw_content = data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                    raw_content = (
+                        data.get("candidates", [{}])[0]
+                        .get("content", {})
+                        .get("parts", [{}])[0]
+                        .get("text", "")
+                    )
                     parsed = json.loads(raw_content)
                     if "executive_summary" in parsed and "key_findings" in parsed:
                         exec_summary = parsed["executive_summary"]
                         key_findings = parsed["key_findings"]
                         gemini_actions = parsed.get("recommended_actions", [])
-                        # Ensure prescriptive action directives are prominently present in recommended actions
                         recommended_actions = prescribed_directives + [
-                            a for a in gemini_actions
-                            if not any(act.action_id in a for act in (prescriptive.prescribed_actions if prescriptive else []))
+                            a
+                            for a in gemini_actions
+                            if not any(rec.action_id in a for rec in presc.recommendations)
                         ]
                         model_used = "gemini-flash-lite-latest"
             except Exception as exc:
@@ -805,7 +1372,7 @@ class AnalyticsService:
             recommended_actions=recommended_actions,
             model_used=model_used,
             generated_at=now,
-            governance_disclaimer="Draft Decision-Support Aid • Prepared for Barangay Sabang Solid Waste Management Committee • Generated exclusively from aggregated statistical telemetry without PII pursuant to RA 10173.",
+            governance_disclaimer="Draft Decision-Support Aid • Prepared for Barangay Sabang Solid Waste Management Committee • Strictly grounded in computed aggregates with zero resident PII (RA 10173).",
             metrics_snapshot=metrics_snapshot,
-            prescriptive=prescriptive,
+            prescriptive=presc,
         )

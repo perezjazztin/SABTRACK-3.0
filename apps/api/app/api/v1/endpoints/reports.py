@@ -6,9 +6,15 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
 
 from app.core.database import get_db
-from app.core.security import Permission, has_permission
+from app.core.security import Permission, UserRole, has_permission
 from app.core.deps import get_current_user, require_permission, verify_csrf
 from app.modules.identity.models import User
+from app.modules.gamification.models import PointsLedger
+from app.modules.notifications.user_notifications import (
+    create_notifications_for_users,
+    get_active_user_ids_by_roles,
+    resolve_entity_notifications,
+)
 from app.modules.reports.models import Report, ReportStatusHistory, ReportCategory, ReportStatus
 from app.modules.reports.schemas import (
     ReportCreate,
@@ -105,6 +111,24 @@ def create_report(
     db.add(initial_history)
     db.commit()
     db.refresh(new_report)
+
+    personnel_ids = get_active_user_ids_by_roles(
+        db,
+        [UserRole.BARANGAY_STAFF, UserRole.BARANGAY_ADMIN],
+        exclude_user_id=current_user.id,
+    )
+    create_notifications_for_users(
+        db,
+        personnel_ids,
+        module="reports",
+        sub_key=ReportStatus.SUBMITTED.value,
+        event_type="REPORT_CREATED",
+        entity_type="report",
+        entity_id=new_report.id,
+        dedup_key=f"report_created:{new_report.id}",
+        title=f"New Waste Report #{new_report.id}: {new_report.title}",
+        message=new_report.location_text,
+    )
 
     ws_manager.broadcast_sync({
         "type": "REPORT_CREATED",
@@ -220,6 +244,12 @@ def update_report_status(
         )
 
     previous_status = report.status.value
+    existing_ledger_ids = set(
+        db.scalars(
+            select(PointsLedger.id).where(PointsLedger.resident_id == report.resident_id)
+        ).all()
+    )
+
     report.status = payload.status
 
     if payload.admin_notes is not None:
@@ -242,6 +272,56 @@ def update_report_status(
     db.add(history_entry)
     db.commit()
     db.refresh(report)
+
+    # Notify owning resident of status change (superseding any older unread status badge for this report)
+    if report.resident_id != current_user.id:
+        create_notifications_for_users(
+            db,
+            [report.resident_id],
+            module="reports",
+            sub_key=report.status.value,
+            event_type="REPORT_STATUS_CHANGED",
+            entity_type="report",
+            entity_id=report.id,
+            dedup_key=f"report_status:{report.id}:{history_entry.id}",
+            title=f"Report #{report.id} Status: {report.status.value.replace('_', ' ').title()}",
+            message=payload.remarks or payload.admin_notes or report.title,
+            supersede_existing_unread=True,
+        )
+
+    # Notify resident if resolving this report triggered any new SAB-Points bonus ledger entries
+    stmt_ledger = select(PointsLedger).where(PointsLedger.resident_id == report.resident_id)
+    if existing_ledger_ids:
+        stmt_ledger = stmt_ledger.where(~PointsLedger.id.in_(existing_ledger_ids))
+    new_ledger_entries = db.scalars(stmt_ledger).all()
+    for entry in new_ledger_entries:
+        create_notifications_for_users(
+            db,
+            [report.resident_id],
+            module="points",
+            sub_key="history",
+            event_type="POINTS_AWARDED",
+            entity_type="points_ledger",
+            entity_id=entry.id,
+            dedup_key=f"ledger:{entry.id}",
+            title=f"+{entry.points} SAB-Points Awarded",
+            message=entry.description,
+        )
+
+    # Clear acting reviewer's notification and any stale SUBMITTED triage badge when status moves on
+    resolve_entity_notifications(
+        db,
+        entity_type="report",
+        entity_id=report.id,
+        recipient_ids=[current_user.id],
+    )
+    if report.status != ReportStatus.SUBMITTED:
+        resolve_entity_notifications(
+            db,
+            entity_type="report",
+            entity_id=report.id,
+            sub_key=ReportStatus.SUBMITTED.value,
+        )
 
     ws_manager.broadcast_sync({
         "type": "REPORT_STATUS_CHANGED",

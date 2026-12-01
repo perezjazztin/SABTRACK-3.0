@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { Suspense, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
@@ -11,8 +11,6 @@ import {
   User,
   LayoutDashboard,
   BookOpen,
-  PhoneCall,
-  ChevronDown,
   Clock,
   AlertCircle,
   RefreshCw,
@@ -31,8 +29,8 @@ import {
   Leaf,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { getMyReports, getAnnouncements } from '@/lib/api-client';
-import { useRealtimeSync } from '@/lib/use-realtime-sync';
+import { useOptionalNotifications } from '@/lib/notification-context';
+import { SidebarNav, SidebarNavItem, SidebarSubNavItem } from '@/components/dashboard/SidebarNav';
 
 export interface ResidentSubNavItem {
   id: string;
@@ -66,6 +64,7 @@ export const RESIDENT_NAV: ResidentNavItem[] = [
     label: 'Collection Schedules',
     href: '/resident/schedules',
     icon: Calendar,
+    badgeKey: 'schedules_total',
   },
   {
     id: 'reports',
@@ -135,6 +134,7 @@ export const RESIDENT_NAV: ResidentNavItem[] = [
     label: 'SAB-Points',
     href: '/resident/points',
     icon: Award,
+    badgeKey: 'points_total',
     children: [
       {
         id: 'points-leaderboard',
@@ -143,6 +143,7 @@ export const RESIDENT_NAV: ResidentNavItem[] = [
         icon: Trophy,
         paramName: 'tab',
         paramValue: 'leaderboard',
+        badgeKey: 'points_leaderboard',
       },
       {
         id: 'points-quests',
@@ -151,6 +152,7 @@ export const RESIDENT_NAV: ResidentNavItem[] = [
         icon: Target,
         paramName: 'tab',
         paramValue: 'tasks',
+        badgeKey: 'points_tasks',
       },
       {
         id: 'points-rewards',
@@ -159,6 +161,7 @@ export const RESIDENT_NAV: ResidentNavItem[] = [
         icon: Gift,
         paramName: 'tab',
         paramValue: 'redeem',
+        badgeKey: 'points_redeem',
       },
       {
         id: 'points-history',
@@ -167,6 +170,7 @@ export const RESIDENT_NAV: ResidentNavItem[] = [
         icon: Ticket,
         paramName: 'tab',
         paramValue: 'history',
+        badgeKey: 'points_history',
       },
     ],
   },
@@ -238,6 +242,7 @@ export const RESIDENT_NAV: ResidentNavItem[] = [
     label: 'Awareness Hub',
     href: '/resident/awareness',
     icon: BookOpen,
+    badgeKey: 'awareness_total',
     children: [
       {
         id: 'awareness-all',
@@ -297,7 +302,7 @@ interface NavCounts {
  * Helper to determine whether a given submodule is active based on pathname and searchParams
  */
 function isSubItemActive(
-  sub: ResidentSubNavItem,
+  sub: SidebarSubNavItem,
   pathname: string,
   searchParams: URLSearchParams | null
 ): boolean {
@@ -349,64 +354,20 @@ export function DecorativeRings({ className = '' }: { className?: string }) {
 }
 
 /**
- * Barangay Desk hotline card with dark emerald gradient, ambient glow, concentric rings, and lime accents
- */
-export function BarangayDeskCard({ className = '' }: { className?: string }) {
-  return (
-    <div className={cn('pt-4 border-t border-slate-200/60 mt-4 space-y-3', className)}>
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#064e3b] via-[#065f46] to-[#043327] p-4 text-white shadow-neu-sm border border-emerald-500/25">
-        {/* Concentric rings decoration */}
-        <DecorativeRings className="-right-6 -top-6 h-28 w-28" />
-
-        {/* Ambient glow accent */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-6 -right-6 h-24 w-24 rounded-full bg-[#b6f23a]/15 blur-2xl"
-        />
-
-        <div className="relative z-10 space-y-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <div className="w-7 h-7 rounded-xl bg-white/10 backdrop-blur-sm border border-white/15 flex items-center justify-center text-[#b6f23a] shadow-sm">
-                <PhoneCall className="w-3.5 h-3.5" />
-              </div>
-              <span className="text-[11px] font-bold text-white uppercase tracking-wider">
-                Barangay Desk
-              </span>
-            </div>
-            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#b6f23a] bg-white/10 px-2 py-0.5 rounded-full border border-[#b6f23a]/30">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#b6f23a] animate-pulse" />
-              Assistance
-            </span>
-          </div>
-
-          <div className="pt-1">
-            <div className="text-xs font-black tracking-wide text-white">
-              Hotline: (043) 756-1234
-            </div>
-            <p className="text-[10px] text-emerald-100/75 leading-tight mt-1 font-medium">
-              Brgy. Sabang Solid Waste Management Office &bull; Lipa City
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/**
  * Inner navigation component that reads searchParams and renders hierarchical menu
  */
 function ResidentNavMenuInner({
   onNavigate,
   className = '',
+  collapsed = false,
   ariaLabel = 'Resident Portal Navigation',
 }: {
   onNavigate?: () => void;
   className?: string;
+  collapsed?: boolean;
   ariaLabel?: string;
 }) {
-  const pathname = usePathname();
+  const pathname = usePathname() || '';
   let searchParams: URLSearchParams | null = null;
   try {
     // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -415,240 +376,63 @@ function ResidentNavMenuInner({
     searchParams = null;
   }
 
-  // Accordion state: map of parent ID -> expanded boolean
-  const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
-  // Dynamic count badges for reports and announcements
-  const [counts, setCounts] = useState<NavCounts>({});
+  const { getModuleUnread, getSubUnread } = useOptionalNotifications();
 
-  // Auto-expand active parent menu on route change (accordion behavior)
-  useEffect(() => {
-    const matchingParent = RESIDENT_NAV.find((item) => {
-      if (pathname === item.href) return true;
-      if (item.href !== '/resident' && pathname.startsWith(item.href)) return true;
-      return false;
-    });
+  const counts = useMemo<NavCounts>(
+    () => ({
+      schedules_total: getModuleUnread('schedules'),
+      reports_total: getModuleUnread('reports'),
+      reports_submitted: getSubUnread('reports', 'SUBMITTED'),
+      reports_under_review: getSubUnread('reports', 'UNDER_REVIEW'),
+      reports_in_progress: getSubUnread('reports', 'IN_PROGRESS'),
+      reports_resolved: getSubUnread('reports', 'RESOLVED'),
+      reports_rejected: getSubUnread('reports', 'REJECTED'),
+      points_total: getModuleUnread('points'),
+      points_leaderboard: getSubUnread('points', 'leaderboard'),
+      points_tasks: getSubUnread('points', 'tasks'),
+      points_redeem: getSubUnread('points', 'redeem'),
+      points_history: getSubUnread('points', 'history'),
+      announcements_total: getModuleUnread('announcements'),
+      announcements_cleanup: getSubUnread('announcements', 'CLEANUP_DRIVE'),
+      announcements_holiday: getSubUnread('announcements', 'HOLIDAY_SCHEDULE'),
+      announcements_emergency: getSubUnread('announcements', 'EMERGENCY'),
+      announcements_policy: getSubUnread('announcements', 'POLICY_UPDATE'),
+      announcements_general: getSubUnread('announcements', 'GENERAL'),
+      awareness_total: getModuleUnread('awareness'),
+    }),
+    [getModuleUnread, getSubUnread]
+  );
 
-    if (matchingParent && matchingParent.children?.length) {
-      setExpandedParents({ [matchingParent.id]: true });
-    }
-  }, [pathname]);
+  const navItems: SidebarNavItem[] = RESIDENT_NAV.map((item) => ({
+    id: item.id,
+    label: item.label,
+    href: item.href,
+    icon: item.icon,
+    badgeKey: item.badgeKey,
+    toggleAriaLabel: `Toggle ${item.label} submenu`,
+    submenuRegionLabel: `${item.label} submodules`,
+    children: item.children,
+  }));
 
-  // Fetch dynamic badge counts (real-time sync)
-  const fetchCounts = useCallback(async () => {
-    try {
-      const [reportsData, announcementsData] = await Promise.allSettled([
-        getMyReports(),
-        getAnnouncements(),
-      ]);
+  const isParentActive = (item: SidebarNavItem) =>
+    pathname === item.href || (item.href !== '/resident' && pathname.startsWith(item.href));
 
-      const newCounts: NavCounts = {};
-
-      if (reportsData.status === 'fulfilled' && reportsData.value?.items) {
-        const reps = reportsData.value.items;
-        newCounts.reports_total = reps.length;
-        newCounts.reports_submitted = reps.filter((r) => r.status === 'SUBMITTED').length;
-        newCounts.reports_under_review = reps.filter((r) => r.status === 'UNDER_REVIEW').length;
-        newCounts.reports_in_progress = reps.filter((r) => r.status === 'IN_PROGRESS').length;
-        newCounts.reports_resolved = reps.filter((r) => r.status === 'RESOLVED').length;
-        newCounts.reports_rejected = reps.filter((r) => r.status === 'REJECTED').length;
-      }
-
-      if (announcementsData.status === 'fulfilled' && announcementsData.value?.items) {
-        const anns = announcementsData.value.items;
-        newCounts.announcements_total = anns.length;
-        newCounts.announcements_cleanup = anns.filter((a) => a.category === 'CLEANUP_DRIVE').length;
-        newCounts.announcements_holiday = anns.filter((a) => a.category === 'HOLIDAY_SCHEDULE').length;
-        newCounts.announcements_emergency = anns.filter((a) => a.category === 'EMERGENCY').length;
-        newCounts.announcements_policy = anns.filter((a) => a.category === 'POLICY_UPDATE').length;
-        newCounts.announcements_general = anns.filter((a) => a.category === 'GENERAL').length;
-      }
-
-      setCounts(newCounts);
-    } catch {
-      // Graceful fallback if offline
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchCounts();
-  }, [fetchCounts]);
-
-  useRealtimeSync(fetchCounts, { entity: '*' });
-
-  const toggleParent = (parentId: string, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setExpandedParents((prev) => {
-      const willOpen = !prev[parentId];
-      if (willOpen) {
-        // Accordion behavior: close other parent menus
-        return { [parentId]: true };
-      }
-      return { ...prev, [parentId]: false };
-    });
-  };
+  const activeParent = navItems.find(
+    (item) => item.children && item.children.length > 0 && isParentActive(item)
+  );
 
   return (
-    <nav className={cn('space-y-1.5', className)} aria-label={ariaLabel}>
-      {RESIDENT_NAV.map((item) => {
-        const hasChildren = Boolean(item.children && item.children.length > 0);
-        const isParentActive =
-          pathname === item.href ||
-          (item.href !== '/resident' && pathname.startsWith(item.href));
-        const isExpanded = Boolean(expandedParents[item.id]);
-        const Icon = item.icon;
-
-        // Parent badge count
-        const parentBadgeCount = item.badgeKey ? counts[item.badgeKey] : 0;
-
-        // Check if any child of this parent is active
-        const hasActiveChild =
-          hasChildren &&
-          item.children?.some((sub) => isSubItemActive(sub, pathname, searchParams));
-
-        return (
-          <div key={item.id} className="space-y-1">
-            {/* Parent Item Row */}
-            <div
-              className={cn(
-                'group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs transition-all duration-150',
-                isParentActive && !hasActiveChild
-                  ? 'bg-civic-forest text-white font-bold shadow-neu-xs'
-                  : isParentActive && hasActiveChild
-                  ? 'bg-emerald-50/80 text-civic-forest font-bold border border-emerald-200/70 shadow-neu-xs'
-                  : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/60 font-medium'
-              )}
-            >
-              <Link
-                href={item.href}
-                onClick={onNavigate}
-                className="flex items-center space-x-3 flex-1 min-w-0"
-              >
-                <Icon
-                  className={cn(
-                    'w-4 h-4 flex-shrink-0 transition-colors',
-                    isParentActive && !hasActiveChild
-                      ? 'text-white'
-                      : isParentActive && hasActiveChild
-                      ? 'text-civic-forest'
-                      : 'text-slate-500 group-hover:text-emerald-700'
-                  )}
-                />
-                <span className="truncate">{item.label}</span>
-              </Link>
-
-              <div className="flex items-center space-x-1.5 flex-shrink-0">
-                {/* Dynamic Count Badge on Parent (when > 0) */}
-                {parentBadgeCount > 0 && (
-                  <span
-                    className={cn(
-                      'text-[10px] font-bold px-2 py-0.5 rounded-full font-mono transition-colors',
-                      isParentActive && !hasActiveChild
-                        ? 'bg-emerald-800 text-white'
-                        : 'bg-emerald-100 text-civic-forest border border-emerald-200/60'
-                    )}
-                  >
-                    {parentBadgeCount}
-                  </span>
-                )}
-
-                {/* Collapsible Chevron Toggle Indicator */}
-                {hasChildren && (
-                  <button
-                    type="button"
-                    onClick={(e) => toggleParent(item.id, e)}
-                    aria-label={`Toggle ${item.label} submenu`}
-                    aria-expanded={isExpanded}
-                    aria-controls={`submenu-${item.id}`}
-                    className={cn(
-                      'p-1 rounded-lg transition-transform duration-200 hover:bg-black/5 active:scale-95',
-                      isExpanded ? 'rotate-180' : 'rotate-0'
-                    )}
-                  >
-                    <ChevronDown
-                      className={cn(
-                        'w-3.5 h-3.5 transition-colors',
-                        isParentActive && !hasActiveChild
-                          ? 'text-white/80'
-                          : 'text-slate-400 group-hover:text-civic-forest'
-                      )}
-                    />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Collapsible Submenu with subtle vertical connector line */}
-            {hasChildren && isExpanded && (
-              <div
-                id={`submenu-${item.id}`}
-                role="region"
-                aria-label={`${item.label} submodules`}
-                className="relative ml-4 pl-3.5 my-1 space-y-0.5 border-l-2 border-emerald-200/70 animate-fadeIn"
-              >
-                {item.children?.map((sub) => {
-                  const isSubActive = isSubItemActive(sub, pathname, searchParams);
-                  const SubIcon = sub.icon;
-                  const subBadgeCount = sub.badgeKey ? counts[sub.badgeKey] : 0;
-
-                  return (
-                    <Link
-                      key={sub.id}
-                      href={sub.href}
-                      onClick={onNavigate}
-                      className={cn(
-                        'group flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-all duration-150',
-                        isSubActive
-                          ? 'bg-civic-forest text-white font-bold shadow-neu-xs'
-                          : 'text-slate-600 hover:text-civic-forest hover:bg-emerald-50/70 font-medium'
-                      )}
-                    >
-                      <div className="flex items-center space-x-2 min-w-0">
-                        {SubIcon && (
-                          <SubIcon
-                            className={cn(
-                              'w-3.5 h-3.5 flex-shrink-0 transition-colors',
-                              isSubActive
-                                ? 'text-[#b6f23a]'
-                                : 'text-slate-400 group-hover:text-civic-forest'
-                            )}
-                          />
-                        )}
-                        <span className="truncate">{sub.label}</span>
-                      </div>
-
-                      <div className="flex items-center space-x-1.5 flex-shrink-0">
-                        {/* Submodule count badge if count > 0 */}
-                        {subBadgeCount > 0 && (
-                          <span
-                            className={cn(
-                              'text-[10px] font-bold px-1.5 py-0.2 rounded-full font-mono',
-                              isSubActive
-                                ? 'bg-emerald-800 text-white'
-                                : 'bg-slate-100 text-slate-700'
-                            )}
-                          >
-                            {subBadgeCount}
-                          </span>
-                        )}
-
-                        {/* Active indicator dot */}
-                        {isSubActive && (
-                          <span
-                            aria-hidden="true"
-                            className="w-1.5 h-1.5 rounded-full bg-[#b6f23a] shadow-sm flex-shrink-0"
-                          />
-                        )}
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </nav>
+    <SidebarNav
+      items={navItems}
+      counts={counts}
+      collapsed={collapsed}
+      onNavigate={onNavigate}
+      ariaLabel={ariaLabel}
+      isParentActive={isParentActive}
+      isSubActive={(sub) => isSubItemActive(sub, pathname, searchParams)}
+      activeParentHref={activeParent?.href ?? null}
+      className={className}
+    />
   );
 }
 
@@ -658,10 +442,12 @@ function ResidentNavMenuInner({
 export function ResidentNavMenu({
   onNavigate,
   className = '',
+  collapsed = false,
   ariaLabel = 'Resident Portal Navigation',
 }: {
   onNavigate?: () => void;
   className?: string;
+  collapsed?: boolean;
   ariaLabel?: string;
 }) {
   return (
@@ -669,18 +455,27 @@ export function ResidentNavMenu({
       fallback={
         <nav className={cn('space-y-1.5', className)} aria-label={ariaLabel}>
           {RESIDENT_NAV.map((item) => (
-            <div
+            <Link
               key={item.id}
-              className="flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-xs font-medium text-slate-400 bg-slate-50/50"
+              href={item.href}
+              className={cn(
+                'flex items-center rounded-xl text-sm font-medium text-white/60',
+                collapsed ? 'justify-center h-11 w-11 mx-auto' : 'space-x-3 px-3.5 py-2.5'
+              )}
             >
-              <item.icon className="w-4 h-4 flex-shrink-0" />
-              <span>{item.label}</span>
-            </div>
+              <item.icon className="w-[18px] h-[18px] flex-shrink-0" aria-hidden="true" />
+              {!collapsed && <span>{item.label}</span>}
+            </Link>
           ))}
         </nav>
       }
     >
-      <ResidentNavMenuInner onNavigate={onNavigate} className={className} ariaLabel={ariaLabel} />
+      <ResidentNavMenuInner
+        onNavigate={onNavigate}
+        className={className}
+        collapsed={collapsed}
+        ariaLabel={ariaLabel}
+      />
     </Suspense>
   );
 }

@@ -30,6 +30,7 @@ import {
 import { getMyPointsSummary, getMyReports } from '@/lib/api-client';
 import { ResidentPointsSummary } from '@/types/gamification';
 import { ReportListResponse } from '@/types/reports';
+import { SkeletonBlock } from '@/components/ui/SystemStates';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
 const D = 'font-[family-name:var(--font-display)]';
@@ -392,10 +393,16 @@ export default function ResidentProfilePage() {
               <Award className="h-4 w-4" />
             </span>
           </div>
-          <p className={`${D} mt-2 text-3xl font-extrabold leading-none text-[#082f23] tabular-nums`}>
-            {pointsBalance}
-            <span className="ml-1 text-sm font-semibold text-slate-400">pts</span>
-          </p>
+          <div className={`${D} mt-2 text-3xl font-extrabold leading-none text-[#082f23] tabular-nums`}>
+            {loadingStats && !pointsSummary ? (
+              <SkeletonBlock className="inline-block h-8 w-20 rounded-xl align-middle" />
+            ) : (
+              <>
+                {pointsBalance}
+                <span className="ml-1 text-sm font-semibold text-slate-400">pts</span>
+              </>
+            )}
+          </div>
           <p className="mt-3 inline-flex items-center gap-1 rounded-full bg-[#b6f23a]/30 px-2.5 py-1 text-sm font-bold text-[#082f23]">
             <Sparkles className="h-3.5 w-3.5" />
             {ecoTier}
@@ -409,9 +416,13 @@ export default function ResidentProfilePage() {
               <FileText className="h-4 w-4" />
             </span>
           </div>
-          <p className={`${D} mt-2 text-3xl font-extrabold leading-none text-[#082f23] tabular-nums`}>
-            {totalReportsCount}
-          </p>
+          <div className={`${D} mt-2 text-3xl font-extrabold leading-none text-[#082f23] tabular-nums`}>
+            {loadingStats && !reportsData ? (
+              <SkeletonBlock className="inline-block h-8 w-12 rounded-xl align-middle" />
+            ) : (
+              totalReportsCount
+            )}
+          </div>
           <div
             className="mt-3 flex h-2 overflow-hidden rounded-full bg-slate-100"
             role="img"

@@ -1,10 +1,27 @@
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
 from app.core.config import settings
-from app.core.deps import get_current_user
+from app.core.database import get_db
+from app.core.deps import get_current_user, verify_csrf
 from app.modules.identity.models import User, UserRole
+from app.modules.notifications.schemas import (
+    MarkAllReadRequest,
+    MarkReadRequest,
+    MarkReadResponse,
+    NotificationListResponse,
+    NotificationSummaryResponse,
+)
 from app.modules.notifications.service import email_service
+from app.modules.notifications.user_notifications import (
+    get_notification_summary,
+    list_user_notifications,
+    mark_all_notifications_read,
+    mark_notification_read_by_id,
+    mark_notifications_read,
+)
 
 router = APIRouter()
 
@@ -29,6 +46,94 @@ def require_staff_or_admin(user: User = Depends(get_current_user)) -> User:
             detail="Access forbidden: Staff or Admin role required.",
         )
     return user
+
+
+@router.get(
+    "",
+    response_model=NotificationListResponse,
+    summary="List notifications for the authenticated user",
+)
+def list_my_notifications_endpoint(
+    module: Optional[str] = Query(None, description="Filter by sidebar module"),
+    sub_key: Optional[str] = Query(None, description="Filter by submenu bucket key"),
+    unread_only: bool = Query(False, description="Only return unread notifications"),
+    limit: int = Query(100, ge=1, le=250),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return list_user_notifications(
+        db,
+        current_user.id,
+        module=module,
+        sub_key=sub_key,
+        unread_only=unread_only,
+        limit=limit,
+    )
+
+
+@router.get(
+    "/summary",
+    response_model=NotificationSummaryResponse,
+    summary="Get unread notification counts by module, submenu, and entity",
+)
+def get_notification_summary_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return get_notification_summary(db, current_user.id)
+
+
+@router.post(
+    "/{notification_id}/read",
+    response_model=MarkReadResponse,
+    summary="Mark a specific notification as read",
+    dependencies=[Depends(verify_csrf)],
+)
+def mark_single_notification_read_endpoint(
+    notification_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = mark_notification_read_by_id(db, current_user.id, notification_id)
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Notification not found.",
+        )
+    return result
+
+
+@router.post(
+    "/mark-read",
+    response_model=MarkReadResponse,
+    summary="Mark matching notifications for the current user as read",
+    dependencies=[Depends(verify_csrf)],
+)
+def mark_notifications_read_endpoint(
+    payload: MarkReadRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return mark_notifications_read(db, current_user.id, payload)
+
+
+@router.post(
+    "/mark-all-read",
+    response_model=MarkReadResponse,
+    summary="Mark all unread notifications (optionally per module) as read",
+    dependencies=[Depends(verify_csrf)],
+)
+def mark_all_notifications_read_endpoint(
+    payload: Optional[MarkAllReadRequest] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return mark_all_notifications_read(
+        db,
+        current_user.id,
+        module=payload.module if payload else None,
+        sub_key=payload.sub_key if payload else None,
+    )
 
 
 # POST endpoint testing email dispatch diagnostics across live SMTP or offline preview simulator.

@@ -130,47 +130,55 @@ STATUS_ALLOCATION_TARGETS = {
 
 def compute_daily_counts(trend: str, target_total: int = 500) -> Dict[int, int]:
     """Computes daily report distribution across 90 days (days_ago = 89 down to 0).
-    
-    The latest 7 days (days_ago in 6..0) are shaped specifically to guarantee the requested
-    linear regression trend (UPWARD, DOWNWARD, or STABLE) with a healthy sample size (~78 reports).
-    The remaining 422 reports are realistically distributed across the preceding 83 days (days 89..7).
+
+    Produces a consistent 90-day trajectory for genuine OLS linear regression while ensuring
+    every day in the latest 7-day window contains >= 1 record. Exact sum == target_total.
     """
-    daily_counts: Dict[int, int] = {d: 0 for d in range(89, -1, -1)}
-    
-    if trend == "upward":
-        # Clear positive slope in recent 7 days: Day -6 to Day 0 (slope = +2.0)
-        recent_7 = [5, 7, 9, 11, 13, 15, 17]  # Sum = 77
-    elif trend == "downward":
-        # Clear negative slope in recent 7 days: Day -6 to Day 0 (slope = -2.0)
-        recent_7 = [17, 15, 13, 11, 9, 7, 5]  # Sum = 77
-    else:  # stable
-        # Exactly flat slope across recent 7 days: Day -6 to Day 0 (slope = 0.0)
-        recent_7 = [11, 11, 11, 11, 11, 11, 11]  # Sum = 77
-
-    recent_sum = sum(recent_7)
-    for idx, count in enumerate(recent_7):
-        days_ago = 6 - idx
-        daily_counts[days_ago] = count
-
-    # Distribute the remaining (500 - 77 = 423) reports across the prior 83 days (days 89 down to 7)
-    prior_days = list(range(89, 6, -1))
-    remaining = target_total - recent_sum  # 423
-    
-    # Base count of ~4-6 reports per day with natural slight weekday/weekend variation
     rng = random.Random(42)
-    base_allocations = [4 + (d % 3) for d in prior_days]
-    diff = remaining - sum(base_allocations)
-    
-    # Adjust to sum exactly to remaining
-    while diff != 0:
-        step = 1 if diff > 0 else -1
-        chosen_day_idx = rng.randint(0, len(prior_days) - 1)
-        base_allocations[chosen_day_idx] += step
-        diff -= step
+    ordered_days_ago = list(range(89, -1, -1))  # oldest (89d ago) -> newest (0d ago)
+    n = len(ordered_days_ago)
 
-    for d, count in zip(prior_days, base_allocations):
-        daily_counts[d] = count
+    if trend == "upward":
+        # Linear ramp from ~2/day up to ~9/day across 90 days
+        weights = [2.0 + (7.0 * i / (n - 1)) for i in range(n)]
+    elif trend == "downward":
+        # Linear decline from ~9/day down to ~2/day across 90 days
+        weights = [9.0 - (7.0 * i / (n - 1)) for i in range(n)]
+    else:
+        # Flat stationary ~5.5/day across 90 days
+        weights = [5.5 for _ in range(n)]
 
+    total_w = sum(weights)
+    raw = [max(1, int(round(w * target_total / total_w))) for w in weights]
+    diff = target_total - sum(raw)
+
+    if trend == "stable":
+        # Adjust pairs symmetrically around midpoint to keep slope near 0
+        left, right = 1, n - 2
+        while diff != 0:
+            step = 1 if diff > 0 else -1
+            if diff > 0 or raw[left] > 1:
+                raw[left] += step
+                diff -= step
+            if diff != 0 and (diff > 0 or raw[right] > 1):
+                raw[right] += step
+                diff -= step
+            left = (left + 3) % (n // 2)
+            right = n - 1 - left
+    else:
+        # Bias adjustments consistently with chosen direction
+        indices = list(range(n - 20, n)) if (trend == "upward" and diff > 0) or (trend == "downward" and diff < 0) else list(range(0, 20))
+        while diff != 0:
+            step = 1 if diff > 0 else -1
+            idx = rng.choice(indices)
+            if step < 0 and raw[idx] <= 1:
+                idx = rng.randint(0, n - 1)
+                if raw[idx] <= 1:
+                    continue
+            raw[idx] += step
+            diff -= step
+
+    daily_counts = {days_ago: cnt for days_ago, cnt in zip(ordered_days_ago, raw)}
     assert sum(daily_counts.values()) == target_total, "Daily counts must sum exactly to 500"
     return daily_counts
 

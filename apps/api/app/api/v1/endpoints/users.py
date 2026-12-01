@@ -1,3 +1,4 @@
+import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -7,6 +8,10 @@ from app.core.database import get_db
 from app.core.security import Permission, UserRole, hash_password
 from app.core.deps import require_permission, verify_csrf
 from app.modules.identity.models import User, Session as UserSession
+from app.modules.notifications.user_notifications import (
+    create_notifications_for_users,
+    get_active_user_ids_by_roles,
+)
 from app.modules.identity.schemas import (
     UserRead,
     UserCreate,
@@ -78,6 +83,37 @@ def create_user(
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+
+    admin_ids = get_active_user_ids_by_roles(
+        db, [UserRole.BARANGAY_ADMIN], exclude_user_id=current_user.id
+    )
+    create_notifications_for_users(
+        db,
+        admin_ids,
+        module="users",
+        sub_key=new_user.role.value,
+        event_type="USER_CREATED",
+        entity_type="user",
+        entity_id=new_user.id,
+        dedup_key=f"user_created:{new_user.id}",
+        title=f"New Account Created: {new_user.full_name}",
+        message=f"Role: {new_user.role.value}",
+    )
+    staff_ids = get_active_user_ids_by_roles(
+        db, [UserRole.BARANGAY_STAFF], exclude_user_id=current_user.id
+    )
+    create_notifications_for_users(
+        db,
+        staff_ids,
+        module="users",
+        sub_key=None,
+        event_type="USER_CREATED",
+        entity_type="user",
+        entity_id=new_user.id,
+        dedup_key=f"user_created:{new_user.id}",
+        title=f"New Account Created: {new_user.full_name}",
+        message=f"Role: {new_user.role.value}",
+    )
     return new_user
 
 
@@ -112,6 +148,22 @@ def update_user_status(
 
     db.commit()
     db.refresh(user)
+
+    admin_ids = get_active_user_ids_by_roles(
+        db, [UserRole.BARANGAY_ADMIN], exclude_user_id=current_user.id
+    )
+    create_notifications_for_users(
+        db,
+        admin_ids,
+        module="users",
+        sub_key=user.role.value,
+        event_type="USER_STATUS_UPDATED",
+        entity_type="user",
+        entity_id=user.id,
+        dedup_key=f"user_status:{user.id}:{uuid.uuid4().hex[:8]}",
+        title=f"Account {'Activated' if user.is_active else 'Deactivated'}: {user.full_name}",
+        message=user.email,
+    )
     return user
 
 
@@ -141,4 +193,20 @@ def update_user_role(
     user.role = payload.role
     db.commit()
     db.refresh(user)
+
+    admin_ids = get_active_user_ids_by_roles(
+        db, [UserRole.BARANGAY_ADMIN], exclude_user_id=current_user.id
+    )
+    create_notifications_for_users(
+        db,
+        admin_ids,
+        module="users",
+        sub_key=user.role.value,
+        event_type="USER_ROLE_UPDATED",
+        entity_type="user",
+        entity_id=user.id,
+        dedup_key=f"user_role:{user.id}:{uuid.uuid4().hex[:8]}",
+        title=f"Role Updated ({user.role.value}): {user.full_name}",
+        message=user.email,
+    )
     return user
