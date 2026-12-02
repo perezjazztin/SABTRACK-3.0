@@ -29,6 +29,10 @@ class Settings(BaseSettings):
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     ]
+    FRONTEND_URL: str = Field(
+        default="http://localhost:3000",
+        description="Base frontend URL used in password reset and email links",
+    )
 
     LOG_LEVEL: str = "INFO"
 

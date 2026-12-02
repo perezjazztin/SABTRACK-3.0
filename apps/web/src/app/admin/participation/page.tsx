@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { getPersonnelBasePath } from '@/lib/portal-routes';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
   Award,
@@ -51,7 +52,9 @@ import {
 
 function AdminParticipationContent() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
+  const basePath = getPersonnelBasePath(pathname);
   const { isEntityUnread, markEntityRead } = useOptionalNotifications();
 
   const [claims, setClaims] = useState<ClaimItem[]>([]);
@@ -79,7 +82,7 @@ function AdminParticipationContent() {
 
   const handleStatusFilterChange = (status: string) => {
     setStatusFilter(status);
-    router.replace(`/admin/participation?status=${status}`, { scroll: false });
+    router.replace(`${basePath}/participation?status=${status}`, { scroll: false });
   };
 
   // Review modal

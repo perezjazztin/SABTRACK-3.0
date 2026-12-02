@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { getPersonnelBasePath } from '@/lib/portal-routes';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { PortalNavigationSkeleton, SkeletonAnalyticsWorkspace } from '@/components/ui/SystemStates';
 import {
@@ -36,6 +37,7 @@ import {
   TemporalHeatmap,
 } from '@/components/analytics/AnalyticsCharts';
 import { NarrativeBriefingPanel } from '@/components/analytics/NarrativeBriefingPanel';
+import { PrintableAnalyticsReport } from '@/components/analytics/PrintableAnalyticsReport';
 import {
   Activity,
   AlertTriangle,
@@ -51,6 +53,7 @@ import {
   Info,
   Layers,
   MapPin,
+  Printer,
   RefreshCw,
   ShieldCheck,
   Sliders,
@@ -161,6 +164,7 @@ function AdminAnalyticsContent() {
   });
   const [scenarioResult, setScenarioResult] = useState<WhatIfScenarioResult | null>(null);
   const [scenarioBusy, setScenarioBusy] = useState(false);
+  const [scenarioError, setScenarioError] = useState<string | null>(null);
 
   // Narrative Brief State
   const [narrative, setNarrative] = useState<NarrativeSummaryResponse | null>(null);
@@ -180,7 +184,8 @@ function AdminAnalyticsContent() {
 
   const handleTabChange = (tab: AnalyticsTab) => {
     setActiveTab(tab);
-    router.replace(`/admin/analytics?tab=${tab}`, { scroll: false });
+    const basePath = getPersonnelBasePath(typeof window !== 'undefined' ? window.location.pathname : undefined, user?.role);
+    router.replace(`${basePath}/analytics?tab=${tab}`, { scroll: false });
   };
 
   useEffect(() => {
@@ -205,12 +210,16 @@ function AdminAnalyticsContent() {
 
   const fetchAnalytics = useCallback(
     async (silent = false) => {
-      if (!silent) setLoading(true);
-      if (!silent) setError(null);
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+        setNarrative(null);
+      }
       try {
         const res = await getAnalyticsOverview(currentFilters());
         setData(res);
         setScenarioResult(res.prescriptive.default_scenario);
+        setScenarioError(null);
         setScenarioInput({
           assumed_daily_resolution_capacity:
             res.prescriptive.default_scenario.assumed_daily_resolution_capacity,
@@ -237,9 +246,12 @@ function AdminAnalyticsContent() {
   const handleRunScenario = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setScenarioBusy(true);
+    setScenarioError(null);
     try {
       const res = await simulatePrescriptiveScenario(scenarioInput, currentFilters());
       setScenarioResult(res);
+    } catch (err: unknown) {
+      setScenarioError(err instanceof Error ? err.message : 'Failed to run capacity scenario');
     } finally {
       setScenarioBusy(false);
     }
@@ -249,7 +261,7 @@ function AdminAnalyticsContent() {
     setNarrativeLoading(true);
     setNarrativeError(null);
     try {
-      const res = await getReportNarrativeSummary(datasetMode);
+      const res = await getReportNarrativeSummary(currentFilters());
       setNarrative(res);
     } catch (err: unknown) {
       setNarrativeError(
@@ -304,13 +316,18 @@ function AdminAnalyticsContent() {
     { key: 'prescriptive', label: 'Prescriptive Analytics', icon: Sliders },
   ];
 
+  const selectedAreaLabel =
+    areaFilter === 'ALL'
+      ? 'All Service Areas'
+      : areas.find((a) => String(a.id) === areaFilter)?.name || `Area #${areaFilter}`;
+
   return (
     <ProtectedRoute
       requiredRole={['BARANGAY_STAFF', 'BARANGAY_ADMIN']}
       requiredPermission="analytics:read"
       moduleName="Business Analytics & Predictive Insights"
     >
-      <div className="space-y-6">
+      <div className="space-y-6 print:hidden">
         {/* Staff Read-Only Banner */}
         {!isAdmin && (
           <div className="flex items-center gap-3 p-4 bg-blue-50/80 border border-blue-200/80 rounded-2xl text-blue-900 text-xs">
@@ -359,6 +376,16 @@ function AdminAnalyticsContent() {
                   {narrativeLoading ? 'Summarizing...' : 'Summarize Reports'}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => window.print()}
+                disabled={!data}
+                className="inline-flex items-center rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white transition hover:bg-white/20 disabled:opacity-50"
+                title="Generate structured PDF report of current analytics and active findings"
+              >
+                <Printer className="w-3.5 h-3.5 mr-1.5" />
+                Export PDF Report
+              </button>
               <button
                 type="button"
                 onClick={() => fetchAnalytics()}
@@ -1337,6 +1364,54 @@ function AdminAnalyticsContent() {
               <strong>Advisory Authority Notice:</strong> {prescriptive?.authority_notice}
             </div>
 
+            {/* Transparent Rule-Based Recommendation Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(prescriptive?.recommendations || []).map((rec) => (
+                <div
+                  key={rec.action_id}
+                  className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded">
+                        {rec.action_id} &bull; {rec.target_area_name}
+                      </span>
+                      <h3 className="text-sm font-extrabold text-slate-900 mt-1.5">{rec.title}</h3>
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border flex-shrink-0 ${
+                        PRIORITY_BADGES[rec.priority_level] || ''
+                      }`}
+                    >
+                      {rec.priority_level} ({rec.priority_score})
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-slate-700">
+                    <strong>Concern:</strong> {rec.identified_concern}
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    <strong>Evidence:</strong> {rec.supporting_evidence}
+                  </p>
+                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/70 p-3 text-xs text-emerald-950">
+                    <strong className="block text-[10px] uppercase tracking-wider text-emerald-800 mb-0.5">
+                      Recommended Administrative Action
+                    </strong>
+                    {rec.recommended_action}
+                  </div>
+                  <div className="border-t border-slate-100 pt-2 space-y-1 text-[11px] text-slate-500">
+                    <p>
+                      <strong>Rule / Formula:</strong>{' '}
+                      <span className="font-mono">{rec.rule_or_calculation}</span>
+                    </p>
+                    <p>
+                      <strong>Assumptions:</strong> {rec.assumptions_and_limitations}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
             {/* Interactive What-If Queueing Simulator */}
             <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -1433,6 +1508,12 @@ function AdminAnalyticsContent() {
                 </button>
               </form>
 
+              {scenarioError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {scenarioError}
+                </div>
+              )}
+
               {scenarioResult && (
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -1492,54 +1573,6 @@ function AdminAnalyticsContent() {
                 </div>
               )}
             </div>
-
-            {/* Transparent Rule-Based Recommendation Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {(prescriptive?.recommendations || []).map((rec) => (
-                <div
-                  key={rec.action_id}
-                  className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded">
-                        {rec.action_id} &bull; {rec.target_area_name}
-                      </span>
-                      <h3 className="text-sm font-extrabold text-slate-900 mt-1.5">{rec.title}</h3>
-                    </div>
-                    <span
-                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border flex-shrink-0 ${
-                        PRIORITY_BADGES[rec.priority_level] || ''
-                      }`}
-                    >
-                      {rec.priority_level} ({rec.priority_score})
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-slate-700">
-                    <strong>Concern:</strong> {rec.identified_concern}
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    <strong>Evidence:</strong> {rec.supporting_evidence}
-                  </p>
-                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/70 p-3 text-xs text-emerald-950">
-                    <strong className="block text-[10px] uppercase tracking-wider text-emerald-800 mb-0.5">
-                      Recommended Administrative Action
-                    </strong>
-                    {rec.recommended_action}
-                  </div>
-                  <div className="border-t border-slate-100 pt-2 space-y-1 text-[11px] text-slate-500">
-                    <p>
-                      <strong>Rule / Formula:</strong>{' '}
-                      <span className="font-mono">{rec.rule_or_calculation}</span>
-                    </p>
-                    <p>
-                      <strong>Assumptions:</strong> {rec.assumptions_and_limitations}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
           </div>
         )}
 
@@ -1565,6 +1598,13 @@ function AdminAnalyticsContent() {
           <span>RA 10173 Privacy Guardrail &bull; Zero Resident PII</span>
         </footer>
       </div>
+
+      <PrintableAnalyticsReport
+        data={data}
+        narrative={narrative}
+        scenarioResult={scenarioResult}
+        selectedAreaLabel={selectedAreaLabel}
+      />
     </ProtectedRoute>
   );
 }

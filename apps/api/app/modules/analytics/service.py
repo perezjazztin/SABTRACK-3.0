@@ -47,6 +47,7 @@ from app.modules.gamification.models import (
     ParticipationClaim,
     PointsLedger,
 )
+from app.modules.identity.models import User
 from app.modules.reports.models import Report, ReportStatus
 
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -126,11 +127,11 @@ class AnalyticsService:
                 continue
             if filters.area_id is not None and r.area_id != filters.area_id:
                 continue
-            if filters.category and filters.category != "ALL":
-                if _category_str(r.category) != filters.category:
+            if filters.category and filters.category.strip().upper() != "ALL":
+                if _category_str(r.category) != filters.category.strip().upper():
                     continue
-            if filters.status and filters.status != "ALL":
-                if _status_str(r.status) != filters.status:
+            if filters.status and filters.status.strip().upper() != "ALL":
+                if _status_str(r.status) != filters.status.strip().upper():
                     continue
 
             c_date = _to_utc(r.created_at).date()
@@ -476,11 +477,21 @@ class AnalyticsService:
             else None
         )
 
+        claim_demo_map = {c.id: bool(c.is_demo_data) for c in claims_query}
+        user_emails = {uid: (email or "").lower() for uid, email in db.query(User.id, User.email).all()}
+
+        def _is_demo_ledger(entry: PointsLedger) -> bool:
+            if entry.claim_id is not None and entry.claim_id in claim_demo_map:
+                return claim_demo_map[entry.claim_id]
+            return user_emails.get(entry.resident_id, "").endswith(("@sabtrack.local", ".example"))
+
         ledger_rows = db.query(PointsLedger).all()
         ledger_filtered = [
             l
             for l in ledger_rows
-            if (start_bound is None or _to_utc(l.created_at).date() >= start_bound)
+            if (safe_dataset_mode != "production" or not _is_demo_ledger(l))
+            and (safe_dataset_mode != "demo" or _is_demo_ledger(l))
+            and (start_bound is None or _to_utc(l.created_at).date() >= start_bound)
             and (end_bound is None or _to_utc(l.created_at).date() <= end_bound)
         ]
         points_sum = sum(l.points for l in ledger_filtered)
@@ -649,7 +660,7 @@ class AnalyticsService:
                 if a.id not in area_keys:
                     area_keys.append(a.id)
         if not area_keys:
-            area_keys = [None]
+            area_keys = [filters.area_id] if filters.area_id is not None else [None]
 
         area_series_map: Dict[Optional[int], Tuple[str, List[int], int, str]] = {}
         for a_id in area_keys:
@@ -1162,18 +1173,29 @@ class AnalyticsService:
         db: Session,
         req: WhatIfScenarioRequest,
         days: Optional[int] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
         area_id: Optional[int] = None,
         category: Optional[str] = None,
+        status: Optional[str] = None,
+        granularity: Literal["daily", "weekly"] = "daily",
+        horizon_days: int = 7,
         dataset_mode: Literal["all", "production", "demo"] = "all",
     ) -> WhatIfScenarioResult:
         overview = cls.get_overview_analytics(
             db=db,
             days=days,
+            start_date=start_date,
+            end_date=end_date,
             area_id=area_id,
             category=category,
+            status=status,
+            granularity=granularity,
+            horizon_days=horizon_days,
             dataset_mode=dataset_mode,
         )
-        span_days = max(overview.dataset_profile.span_days, 1)
+        period_days = 7 if overview.filters.granularity == "weekly" else 1
+        span_days = max(len(overview.descriptive.historical_trend_series) * period_days, 1)
         hist_daily_influx = round(overview.total_reports / span_days, 2)
         hist_daily_res = round(overview.resolved_reports / span_days, 2)
         return cls.compute_what_if_scenario(
@@ -1188,12 +1210,31 @@ class AnalyticsService:
     def generate_narrative_summary(
         cls,
         db: Session,
+        days: Optional[int] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        area_id: Optional[int] = None,
+        category: Optional[str] = None,
+        status: Optional[str] = None,
+        granularity: Literal["daily", "weekly"] = "daily",
+        horizon_days: int = 7,
         dataset_mode: Literal["all", "production", "demo"] = "all",
     ) -> NarrativeSummaryResponse:
         """Generates AI-assisted executive narrative grounded strictly in verified metrics and validation outputs.
         Zero resident PII is transmitted. Never fabricates savings, truck capacities, or performance scores.
         """
-        overview = cls.get_overview_analytics(db, dataset_mode=dataset_mode)
+        overview = cls.get_overview_analytics(
+            db=db,
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            area_id=area_id,
+            category=category,
+            status=status,
+            granularity=granularity,
+            horizon_days=horizon_days,
+            dataset_mode=dataset_mode,
+        )
         now = datetime.now(timezone.utc)
 
         total_reports = overview.total_reports
@@ -1235,6 +1276,7 @@ class AnalyticsService:
         metrics_snapshot: Dict[str, Any] = {
             "dataset_mode": overview.dataset_profile.dataset_mode,
             "contains_demo_data": overview.dataset_profile.contains_demo_data,
+            "filters": overview.filters.model_dump(),
             "total_reports": total_reports,
             "open_reports": open_count,
             "resolved_reports": resolved_count,
@@ -1245,6 +1287,8 @@ class AnalyticsService:
             "dominant_category_pct": top_cat_pct,
             "predictive_status": pred.status,
             "trend_direction": pred.trend_direction,
+            "forecast_horizon_days": pred.forecast_horizon_days,
+            "projected_horizon_reports": pred.projected_horizon_reports,
             "projected_weekly_reports": pred.projected_weekly_reports,
             "validation": val_summary,
             "total_claims_awarded": overview.community_engagement.total_claims_awarded,
@@ -1269,47 +1313,64 @@ class AnalyticsService:
         )
 
         if pred.status == "SUFFICIENT":
+            trend_word = (
+                "rising"
+                if pred.trend_direction == "UPWARD"
+                else ("declining" if pred.trend_direction == "DOWNWARD" else "steady")
+            )
             pred_para = (
-                f"Time-series Ordinary Least Squares (OLS) regression fitted on {pred.dataset_size_periods} {pred.granularity} periods "
-                f"indicates a {pred.trend_direction.lower()} trajectory ({pred.coefficients.equation}), projecting {pred.projected_weekly_reports} waste report(s) "
-                f"for the next 7-day cycle (vs {pred.recent_equivalent_reports} in the prior equivalent window)."
+                f"Looking ahead, past reporting trends (using Ordinary Least Squares (OLS) trend analysis across "
+                f"{pred.dataset_size_periods} {pred.granularity} periods) show a {trend_word} pattern, with an estimated "
+                f"{pred.projected_horizon_reports} new report(s) expected over the next {pred.forecast_horizon_days} days "
+                f"(compared to {pred.recent_equivalent_reports} in the prior {pred.forecast_horizon_days}-day window)."
             )
         else:
-            pred_para = f"Forecasting Status: {pred.sufficiency_message}"
+            pred_para = (
+                f"Forecasting Note: There is not enough past report history yet to estimate future report volume "
+                f"({pred.sufficiency_message})."
+            )
 
         if val.status == "SUFFICIENT" and val.out_of_sample_metrics:
-            r2_str = f"{val.out_of_sample_metrics.r2:.3f}" if val.out_of_sample_metrics.r2 is not None else "N/A"
+            mae_val = val.out_of_sample_metrics.mae
+            diag = val.overfitting_assessment.diagnosis if val.overfitting_assessment else ""
+            reliability_note = (
+                "making it a steady guide for short-term planning"
+                if diag == "BALANCED_FIT"
+                else "so it should be used only as a rough guide alongside local field updates"
+            )
             val_para = (
-                f" Chronological holdout evaluation ({val.train_size} train / {val.test_size} test periods) measured "
-                f"out-of-sample MAE={val.out_of_sample_metrics.mae:.2f} reports and RMSE={val.out_of_sample_metrics.rmse:.2f} (R-squared={r2_str})."
+                f" When tested against earlier weeks, the forecast differed from actual counts by an average of about "
+                f"{mae_val:.2f} report(s) per {pred.granularity[:-2] if pred.granularity == 'daily' else 'week'} "
+                f"(out-of-sample MAE {mae_val:.2f}), {reliability_note}."
             )
         else:
-            val_para = f" Model validation is currently suppressed: {val.sufficiency_message}"
+            val_para = " Accuracy Check: Skipped until enough multi-week history is available."
 
         top_rec = presc.recommendations[0] if presc.recommendations else None
         exec_summary = (
-            f"In the selected scope, Barangay Sabang logged {total_reports} citizen waste reports with {resolved_count} resolved "
-            f"(resolution rate: {rate_text}; average turnaround: {turnaround_text}). Currently, {open_count} report(s) remain unresolved. "
-            f"Primary hotspot concentration is in {primary_hotspot}, and the top category is {top_cat} ({top_cat_pct}%).\n\n"
+            f"Summary: Barangay Sabang recorded {total_reports} waste report(s) in this view. "
+            f"{resolved_count} have been resolved ({rate_text} completion rate, taking an average of {turnaround_text} each), "
+            f"while {open_count} report(s) are still open and waiting for action. "
+            f"Most reports came from {primary_hotspot}, and the top concern was {top_cat} ({top_cat_pct}% of reports).\n\n"
             f"{pred_para}{val_para}\n\n"
             + (
-                f"Top rule-based advisory priority is [{top_rec.action_id}] {top_rec.title} ({top_rec.priority_level}): {top_rec.recommended_action}"
+                f"Top Next Step ({top_rec.priority_level}): {top_rec.title} — {top_rec.recommended_action}"
                 if top_rec
-                else "No urgent prescriptive interventions triggered for the current dataset."
+                else "No urgent follow-up actions were triggered for this period."
             )
             + demo_banner
         )
 
         key_findings = [
-            f"Descriptive Telemetry: {total_reports} total reports, {open_count} unresolved backlog, resolution rate {rate_text}.",
-            f"Geographic & Category Focus: Top area is {primary_hotspot}; leading category is {top_cat} ({top_cat_pct}%).",
+            f"Overall Volume & Progress: {total_reports} report(s) logged — {resolved_count} resolved ({rate_text}) and {open_count} still pending.",
+            f"Main Hotspot & Issue: {primary_hotspot} had the highest volume; top issue is {top_cat} ({top_cat_pct}%).",
             pred_para,
             val_para.strip(),
-            f"Civic Participation: {overview.community_engagement.total_claims_awarded} verified claims and {overview.community_engagement.total_points_distributed} net SAB-Points.",
+            f"Community Participation: Residents earned {overview.community_engagement.total_points_distributed} SAB-Points across {overview.community_engagement.total_claims_awarded} approved clean-up or segregation claims.",
         ]
 
         prescribed_directives = [
-            f"[{rec.priority_level}] {rec.action_id} ({rec.title}): {rec.recommended_action}"
+            f"[{rec.priority_level}] {rec.title}: {rec.recommended_action}"
             for rec in presc.recommendations
         ]
         recommended_actions = prescribed_directives or [
@@ -1321,14 +1382,15 @@ class AnalyticsService:
         if settings.GEMINI_API_KEY:
             try:
                 prompt_text = (
-                    "You are an objective administrative analyst for Barangay Sabang, Lipa City. "
-                    "Summarize ONLY the supplied verified, privacy-safe analytics metrics below.\n"
+                    "You are an objective administrative analyst writing for non-technical Barangay Sabang officials. "
+                    "Summarize ONLY the supplied verified, privacy-safe analytics metrics below in clear, everyday English.\n"
                     f"Verified Analytics JSON: {json.dumps(metrics_snapshot)}\n"
                     "STRICT GUARDRAILS:\n"
+                    "- Write simply and clearly for non-technical readers; avoid statistical jargon and explain numbers in plain language.\n"
                     "- Do NOT invent operational costs, PHP savings, fuel consumption, truck capacities, or risk reduction percentages not present in the JSON.\n"
-                    "- If predictive_status or validation.status is 'INSUFFICIENT_DATA', explicitly state that forecasting/validation is suppressed due to insufficient history rather than inventing predictions or accuracy scores.\n"
+                    "- If predictive_status or validation.status is 'INSUFFICIENT_DATA', explicitly state in plain words that there is not enough history yet rather than inventing predictions or accuracy scores.\n"
                     "- Never treat R-squared as percentage prediction accuracy.\n"
-                    "- If contains_demo_data is true, explicitly note that synthetic demonstration records are included.\n"
+                    "- If contains_demo_data is true, explicitly note that sample demonstration records are included.\n"
                     'Respond strictly as JSON: {"executive_summary": "...", "key_findings": ["..."], "recommended_actions": ["..."]}'
                 )
                 endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={settings.GEMINI_API_KEY}"

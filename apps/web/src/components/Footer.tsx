@@ -38,7 +38,10 @@ const CONTACTS = [
 // Landing page footer displaying project metadata, academic attribution, and LGU emergency contacts.
 export const Footer: React.FC = () => {
   const pathname = usePathname() || '';
-  const isDashboard = pathname.startsWith('/admin') || pathname.startsWith('/resident');
+  const isDashboard =
+    pathname.startsWith('/admin') ||
+    pathname.startsWith('/staff') ||
+    pathname.startsWith('/resident');
   const isAuthPage =
     pathname === '/register' ||
     pathname.startsWith('/register') ||

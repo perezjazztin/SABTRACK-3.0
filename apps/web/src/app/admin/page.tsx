@@ -2,7 +2,9 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { getPersonnelBasePath } from '@/lib/portal-routes';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
   getAllReports,
@@ -38,7 +40,6 @@ import {
   ChevronRight,
   BookOpen,
   Sparkles,
-  ExternalLink,
   BarChart3,
   Megaphone,
   Users,
@@ -81,8 +82,10 @@ const TRIAGE_PRIORITY: Record<ReportStatus, number> = {
 };
 
 export default function AdminOverviewPage() {
+  const pathname = usePathname();
   const { user } = useAuth();
   const isAdmin = user?.role === 'BARANGAY_ADMIN';
+  const basePath = getPersonnelBasePath(pathname, user?.role);
   const [loading, setLoading] = useState(true);
   const [reports, setReports] = useState<WasteReport[]>([]);
   const [claims, setClaims] = useState<ClaimItem[]>([]);
@@ -227,7 +230,7 @@ export default function AdminOverviewPage() {
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh Data
             </button>
-            <Link href="/admin/reports?status=SUBMITTED" className={ADMIN_BTN_LIME}>
+            <Link href={`${basePath}/reports?status=SUBMITTED`} className={ADMIN_BTN_LIME}>
               <FileCheck2 className="h-4 w-4" />
               Open Triage Queue
             </Link>
@@ -256,7 +259,7 @@ export default function AdminOverviewPage() {
           icon={AlertTriangle}
           tone="rose"
           pulseDot={submittedReportsCount > 0}
-          href="/admin/reports?status=SUBMITTED"
+          href={`${basePath}/reports?status=SUBMITTED`}
         />
         <AdminKpiCard
           label="Active Investigation"
@@ -274,7 +277,7 @@ export default function AdminOverviewPage() {
           }
           icon={FileCheck2}
           tone="sky"
-          href="/admin/reports?status=IN_PROGRESS"
+          href={`${basePath}/reports?status=IN_PROGRESS`}
         />
         <AdminKpiCard
           label="Claims to Verify"
@@ -294,7 +297,7 @@ export default function AdminOverviewPage() {
           }
           icon={Award}
           tone="amber"
-          href="/admin/participation?status=PENDING"
+          href={`${basePath}/participation?status=PENDING`}
         />
         <AdminKpiCard
           label="Schedules & Advisories"
@@ -312,7 +315,7 @@ export default function AdminOverviewPage() {
           }
           icon={CalendarDays}
           tone="emerald"
-          href="/admin/schedules"
+          href={`${basePath}/schedules`}
         />
       </div>
 
@@ -377,18 +380,9 @@ export default function AdminOverviewPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 flex-shrink-0">
-              <Link href="/admin/awareness" className={ADMIN_BTN_PRIMARY}>
+              <Link href={`${basePath}/awareness`} className={ADMIN_BTN_PRIMARY}>
                 <BookOpen className="h-4 w-4" />
                 Manage Awareness Hub
-              </Link>
-              <Link
-                href="/resident/awareness"
-                target="_blank"
-                rel="noopener noreferrer"
-                className={ADMIN_BTN_SECONDARY}
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Resident Preview
               </Link>
             </div>
           </div>
@@ -414,7 +408,7 @@ export default function AdminOverviewPage() {
               </div>
             </div>
             <Link
-              href="/admin/reports?status=SUBMITTED"
+              href={`${basePath}/reports?status=SUBMITTED`}
               className="inline-flex items-center text-xs font-bold text-emerald-800 hover:underline"
             >
               View Queue <ChevronRight className="h-3.5 w-3.5 ml-0.5" />
@@ -453,7 +447,7 @@ export default function AdminOverviewPage() {
                 return (
                   <Link
                     key={report.id}
-                    href={`/admin/reports?status=${report.status}`}
+                    href={`${basePath}/reports?status=${report.status}`}
                     className="block rounded-2xl border border-slate-200/80 bg-[#f8fbf9] p-3.5 transition-colors hover:border-emerald-700/30 hover:bg-emerald-50/40 space-y-1.5"
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -503,7 +497,7 @@ export default function AdminOverviewPage() {
               </div>
             </div>
             <Link
-              href="/admin/participation?status=PENDING"
+              href={`${basePath}/participation?status=PENDING`}
               className="inline-flex items-center text-xs font-bold text-emerald-800 hover:underline"
             >
               Verify Queue <ChevronRight className="h-3.5 w-3.5 ml-0.5" />
@@ -540,7 +534,7 @@ export default function AdminOverviewPage() {
               {pendingClaims.slice(0, 4).map((claim) => (
                 <Link
                   key={claim.id}
-                  href="/admin/participation?status=PENDING"
+                  href={`${basePath}/participation?status=PENDING`}
                   className="block rounded-2xl border border-slate-200/80 bg-[#f8fbf9] p-3.5 transition-colors hover:border-emerald-700/30 hover:bg-emerald-50/40 space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -613,7 +607,7 @@ export default function AdminOverviewPage() {
             <h2 className={`${ADMIN_DISPLAY} text-sm font-extrabold text-slate-900`}>
               Active Advisories &amp; Shortcuts
             </h2>
-            <Link href="/admin/announcements" className="text-xs font-bold text-emerald-800 hover:underline">
+            <Link href={`${basePath}/announcements`} className="text-xs font-bold text-emerald-800 hover:underline">
               Bulletins
             </Link>
           </div>
@@ -639,11 +633,11 @@ export default function AdminOverviewPage() {
           )}
 
           <div className="grid grid-cols-1 gap-2 pt-1">
-            <Link href="/admin/announcements" className={ADMIN_BTN_SECONDARY}>
+            <Link href={`${basePath}/announcements`} className={ADMIN_BTN_SECONDARY}>
               <Megaphone className="h-3.5 w-3.5 text-emerald-700" />
               Publish Barangay Notice
             </Link>
-            <Link href="/admin/analytics" className={ADMIN_BTN_SECONDARY}>
+            <Link href={`${basePath}/analytics`} className={ADMIN_BTN_SECONDARY}>
               <BarChart3 className="h-3.5 w-3.5 text-emerald-700" />
               View Business Analytics
             </Link>

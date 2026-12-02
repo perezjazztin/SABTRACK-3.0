@@ -38,6 +38,19 @@ class MessageResponse(BaseModel):
     message: str
 
 
+# Schema for requesting a password reset email link.
+class ForgotPasswordRequest(BaseModel):
+    """Payload to initiate a password reset for a registered email."""
+    email: str = Field(..., min_length=3, max_length=255)
+
+
+# Schema for completing password reset using an emailed token.
+class ResetPasswordRequest(BaseModel):
+    """Payload to set a new password using a valid reset token."""
+    token: str = Field(..., min_length=16, max_length=255)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
 # Schema for creating/registering a new resident or staff user.
 class UserCreate(BaseModel):
     """Payload to provision a new user account."""

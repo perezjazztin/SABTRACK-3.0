@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useCallback, Suspense } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Bricolage_Grotesque } from 'next/font/google';
 import {
@@ -597,10 +598,40 @@ function parseBinTitle(title: string) {
   return { main: name.replace(/\s*\([^)]*\)/, '').trim(), local, color };
 }
 
-/** Pulls the YouTube id out of an embed URL. */
+/** Pulls the YouTube video id out of embed, watch, short, or live URLs. */
 function getYouTubeId(url?: string): string | null {
   if (!url) return null;
-  return url.split('/embed/')[1]?.split('?')[0] ?? null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      return parsed.pathname.split('/').filter(Boolean)[0] ?? null;
+    }
+    if (host === 'youtube.com' || host === 'youtube-nocookie.com' || host === 'm.youtube.com') {
+      const vParam = parsed.searchParams.get('v');
+      if (vParam) return vParam;
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      const markerIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts' || p === 'live');
+      if (markerIdx !== -1 && parts[markerIdx + 1]) {
+        return parts[markerIdx + 1];
+      }
+    }
+  } catch {
+    // Fallback for malformed or relative URLs
+  }
+  return trimmed.split('/embed/')[1]?.split(/[?&]/)[0] ?? null;
+}
+
+/** Normalizes a video URL (or fallback watch URL) into an embeddable player src. */
+function getVideoEmbedUrl(videoUrl?: string, externalWatchUrl?: string): string | null {
+  const ytId = getYouTubeId(videoUrl) ?? getYouTubeId(externalWatchUrl);
+  if (ytId) {
+    return `https://www.youtube-nocookie.com/embed/${ytId}?rel=0`;
+  }
+  const candidate = videoUrl?.trim();
+  return candidate || null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -608,20 +639,8 @@ function getYouTubeId(url?: string): string | null {
 /* -------------------------------------------------------------------------- */
 
 function AwarenessHubContent() {
-  let router: ReturnType<typeof useRouter> | null = null;
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    router = useRouter();
-  } catch {
-    router = null;
-  }
-  let searchParams: URLSearchParams | null = null;
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    searchParams = useSearchParams();
-  } catch {
-    searchParams = null;
-  }
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
   const [educationalResources, setEducationalResources] = useState<EducationalItem[]>(() => {
     return typeof window !== 'undefined'
@@ -832,7 +851,7 @@ function AwarenessHubContent() {
 
   const openFeaturedSummary = () => {
     const match = educationalResources.find((r) => r.id === currentFeaturedVideo.id);
-    if (match) setActiveModalItem(match);
+    setActiveModalItem(match ?? currentFeaturedVideo);
   };
 
   /* ----------------------------- derived values ---------------------------- */
@@ -865,6 +884,33 @@ function AwarenessHubContent() {
     ? Math.min(POINTS_PER_GUIDE, resourcePointsMap[activeModalItem.id] ?? 0)
     : 0;
   const modalMastered = modalPts >= POINTS_PER_GUIDE;
+  const modalYtId =
+    activeModalItem?.type === 'video'
+      ? (getYouTubeId(activeModalItem.videoUrl) ?? getYouTubeId(activeModalItem.externalWatchUrl))
+      : null;
+  const modalEmbedUrl =
+    activeModalItem?.type === 'video'
+      ? getVideoEmbedUrl(activeModalItem.videoUrl, activeModalItem.externalWatchUrl)
+      : null;
+  const modalWatchUrl =
+    activeModalItem?.type === 'video'
+      ? activeModalItem.externalWatchUrl ||
+        activeModalItem.videoUrl ||
+        (modalYtId ? `https://www.youtube.com/watch?v=${modalYtId}` : undefined)
+      : undefined;
+  const modalContent = activeModalItem
+    ? Array.isArray(activeModalItem.content) && activeModalItem.content.length > 0
+      ? activeModalItem.content
+      : activeModalItem.summary
+        ? [activeModalItem.summary]
+        : activeModalItem.subtitle
+          ? [activeModalItem.subtitle]
+          : []
+    : [];
+  const modalTakeaways =
+    activeModalItem && Array.isArray(activeModalItem.keyTakeaways)
+      ? activeModalItem.keyTakeaways
+      : [];
 
   const showVideos = (selectedCategory === 'ALL' || selectedCategory === 'VIDEOS') && !q;
   const showSegregation = selectedCategory === 'ALL' || selectedCategory === 'SEGREGATION';
@@ -917,7 +963,6 @@ function AwarenessHubContent() {
                 <p className="text-sm font-medium text-emerald-50/85">SAB-Points earned today</p>
                 <p className={`${D} mt-0.5 text-4xl font-extrabold leading-none tabular-nums`}>
                   {readingStatus ? dailyPts : '–'}
-                  <span className="ml-1 text-lg font-bold text-emerald-50/70">/ {dailyLimit}</span>
                 </p>
               </div>
               <Trophy className="h-9 w-9 text-[#b6f23a]" aria-hidden="true" />
@@ -1057,6 +1102,7 @@ function AwarenessHubContent() {
                     Watch on YouTube
                   </a>
                   <button
+                    type="button"
                     onClick={openFeaturedSummary}
                     className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 text-sm font-bold text-emerald-900 transition-colors hover:bg-emerald-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
                   >
@@ -1357,8 +1403,16 @@ function AwarenessHubContent() {
                 const TypeIcon = item.type === 'video' ? Video : BookOpen;
                 const pts = Math.min(POINTS_PER_GUIDE, resourcePointsMap[item.id] ?? 0);
                 const isRead = item.type === 'article' && readingStatus?.completed_article_ids.includes(item.id);
-                const extHref = item.type === 'video' ? item.externalWatchUrl || item.videoUrl : item.articleUrl;
-                const ytId = item.type === 'video' ? getYouTubeId(item.videoUrl) : null;
+                const ytId =
+                  item.type === 'video'
+                    ? (getYouTubeId(item.videoUrl) ?? getYouTubeId(item.externalWatchUrl))
+                    : null;
+                const extHref =
+                  item.type === 'video'
+                    ? item.externalWatchUrl ||
+                      item.videoUrl ||
+                      (ytId ? `https://www.youtube.com/watch?v=${ytId}` : undefined)
+                    : item.articleUrl;
                 const showProgress = pts > 0 || isRead;
                 return (
                   <article
@@ -1369,6 +1423,7 @@ function AwarenessHubContent() {
 
                     {ytId && (
                       <button
+                        type="button"
                         onClick={() => openResource(item)}
                         aria-label={`Play ${item.title}`}
                         className="relative aspect-video w-full overflow-hidden bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
@@ -1440,6 +1495,7 @@ function AwarenessHubContent() {
 
                         <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
                           <button
+                            type="button"
                             onClick={() => openResource(item)}
                             aria-label={`${item.type === 'video' ? 'Watch' : 'Read'} here: ${item.title}`}
                             className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0b5d3f] px-3.5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
@@ -1559,190 +1615,205 @@ function AwarenessHubContent() {
       </div>
 
       {/* ============ Reader / video dialog ============ */}
-      {activeModalItem && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeResource();
-          }}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-[#082f23]/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
-        >
-          {heartbeatToast && (
-            <div
-              role="status"
-              className="fixed left-1/2 top-6 z-[70] flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 items-center gap-3 rounded-2xl bg-[#082f23] px-5 py-3 text-white shadow-2xl ring-2 ring-[#b6f23a]"
-            >
-              <Sparkles className="h-5 w-5 shrink-0 text-[#b6f23a]" />
-              <div>
-                <p className="text-sm font-bold">{heartbeatToast}</p>
-                {refreshedPoints !== null && (
-                  <p className="text-xs text-emerald-100/80">Balance: {refreshedPoints} SAB-Points</p>
-                )}
-              </div>
-            </div>
-          )}
-
-          <div className="relative flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
-            {/* Points bar, visible the whole time you read */}
-            <div className="flex shrink-0 items-center justify-between gap-3 bg-[#0b5d3f] px-5 py-2.5 text-white sm:px-7">
-              <div className="flex items-center gap-2.5">
-                <span className="relative flex h-2.5 w-2.5">
-                  {!isPaused && !modalMastered && (
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#b6f23a] opacity-75 motion-reduce:animate-none" />
-                  )}
-                  <span className={cn('relative inline-flex h-2.5 w-2.5 rounded-full', isPaused ? 'bg-amber-300' : 'bg-[#b6f23a]')} />
-                </span>
-                <span className="text-sm font-bold">
-                  {modalMastered ? 'Guide mastered' : isPaused ? 'Points paused' : 'Earning SAB-Points'}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <div className="text-right">
-                  <span className="block text-sm font-bold tabular-nums">{modalPts} / {POINTS_PER_GUIDE} pts</span>
-                  <span className="block text-xs text-emerald-100/85">
-                    {modalMastered ? 'All points earned' : isPaused ? 'Return to this tab to continue' : `Next point in ${secondsLeft}s`}
-                  </span>
-                </div>
-                <div className="relative flex h-11 w-11 shrink-0 items-center justify-center">
-                  <svg width="44" height="44" className="-rotate-90" aria-hidden="true">
-                    <circle cx="22" cy="22" r="18" stroke="rgba(255,255,255,0.2)" strokeWidth="3.5" fill="none" />
-                    <circle
-                      cx="22"
-                      cy="22"
-                      r="18"
-                      stroke="#b6f23a"
-                      strokeWidth="3.5"
-                      fill="none"
-                      strokeDasharray={2 * Math.PI * 18}
-                      strokeDashoffset={modalMastered ? 0 : 2 * Math.PI * 18 * (secondsLeft / HEARTBEAT_SECONDS)}
-                      strokeLinecap="round"
-                      className="transition-all duration-1000 ease-linear"
-                    />
-                  </svg>
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    {modalMastered ? (
-                      <CheckCircle2 className="h-5 w-5 text-[#b6f23a]" />
-                    ) : (
-                      <span className="text-xs font-bold tabular-nums">{secondsLeft}s</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Scrolling content */}
-            <div className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-8">
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <span
-                    className={cn(
-                      'inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold',
-                      (CATEGORY_STYLE[activeModalItem.category] ?? CATEGORY_STYLE.SEGREGATION).chip
-                    )}
-                  >
-                    {activeModalItem.badge} · {activeModalItem.durationOrReadTime}
-                  </span>
-                  <h2 id="modal-title" className={`${D} mt-2 text-2xl font-extrabold leading-tight tracking-tight text-[#082f23]`}>
-                    {activeModalItem.title}
-                  </h2>
-                  <p className="mt-1.5 text-[15px] leading-relaxed text-slate-600">{activeModalItem.subtitle}</p>
-                </div>
-                <button
-                  onClick={closeResource}
-                  aria-label="Close guide"
-                  className="shrink-0 rounded-full p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-
-              {activeModalItem.type === 'video' && activeModalItem.videoUrl && (
-                <div className="space-y-2">
-                  <div className="aspect-video overflow-hidden rounded-2xl bg-slate-900 shadow-md">
-                    <iframe
-                      title={activeModalItem.title}
-                      src={`${activeModalItem.videoUrl}?rel=0`}
-                      className="h-full w-full border-0"
-                      allow={VIDEO_ATTRS}
-                      allowFullScreen
-                    />
-                  </div>
-                  <a
-                    href={activeModalItem.externalWatchUrl || activeModalItem.videoUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Watch video on YouTube"
-                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:underline"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    Watch on YouTube
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                </div>
-              )}
-
-              <div role="region" aria-label="Guide content" className="max-w-2xl space-y-4">
-                {activeModalItem.content.map((p, idx) => (
-                  <p
-                    key={idx}
-                    className={cn(idx === 0 ? 'text-lg font-medium leading-8 text-slate-800' : 'text-base leading-7 text-slate-700')}
-                  >
-                    {p}
-                  </p>
-                ))}
-              </div>
-
-              <div className="rounded-2xl bg-[#f4f8f5] p-5">
-                <h4 className={`${D} flex items-center gap-2 text-base font-bold text-[#082f23]`}>
-                  <Sparkles className="h-4 w-4 text-emerald-600" />
-                  Key takeaways
-                </h4>
-                <ul className="mt-3 space-y-2.5 text-[15px] text-slate-700">
-                  {activeModalItem.keyTakeaways.map((tip, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5">
-                      <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-600" />
-                      <span className="leading-relaxed">{tip}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              {activeModalItem.type === 'article' && activeModalItem.articleUrl && (
-                <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-600">Source</p>
-                    <p className="text-sm font-bold text-slate-800">
-                      {activeModalItem.sourceName || 'Official external reference'}
-                    </p>
-                  </div>
-                  <a
-                    href={activeModalItem.articleUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Read the full official source"
-                    className="inline-flex h-10 shrink-0 items-center gap-1.5 self-start rounded-xl bg-[#0b5d3f] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] sm:self-auto"
-                  >
-                    <ExternalLink className="h-4 w-4" />
-                    Read the full source
-                  </a>
-                </div>
-              )}
-            </div>
-
-            <div className="flex shrink-0 justify-end border-t border-slate-100 bg-white px-5 py-3 sm:px-8">
-              <button
-                onClick={closeResource}
-                className="h-10 rounded-xl bg-[#0b5d3f] px-5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
+      {activeModalItem &&
+        (typeof document !== 'undefined'
+          ? createPortal(
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="modal-title"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) closeResource();
+                }}
+                className={`${display.variable} fixed inset-0 z-[70] flex items-end justify-center bg-[#082f23]/60 p-0 backdrop-blur-sm sm:items-center sm:p-4`}
               >
-                Close guide
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                {heartbeatToast && (
+                  <div
+                    role="status"
+                    className="fixed left-1/2 top-6 z-[80] flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 items-center gap-3 rounded-2xl bg-[#082f23] px-5 py-3 text-white shadow-2xl ring-2 ring-[#b6f23a]"
+                  >
+                    <Sparkles className="h-5 w-5 shrink-0 text-[#b6f23a]" />
+                    <div>
+                      <p className="text-sm font-bold">{heartbeatToast}</p>
+                      {refreshedPoints !== null && (
+                        <p className="text-xs text-emerald-100/80">Balance: {refreshedPoints} SAB-Points</p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="relative flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
+                  {/* Points bar, visible the whole time you read */}
+                  <div className="flex shrink-0 items-center justify-between gap-3 bg-[#0b5d3f] px-5 py-2.5 text-white sm:px-7">
+                    <div className="flex items-center gap-2.5">
+                      <span className="relative flex h-2.5 w-2.5">
+                        {!isPaused && !modalMastered && (
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#b6f23a] opacity-75 motion-reduce:animate-none" />
+                        )}
+                        <span className={cn('relative inline-flex h-2.5 w-2.5 rounded-full', isPaused ? 'bg-amber-300' : 'bg-[#b6f23a]')} />
+                      </span>
+                      <span className="text-sm font-bold">
+                        {modalMastered ? 'Guide mastered' : isPaused ? 'Points paused' : 'Earning SAB-Points'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <span className="block text-sm font-bold tabular-nums">{modalPts} / {POINTS_PER_GUIDE} pts</span>
+                        <span className="block text-xs text-emerald-100/85">
+                          {modalMastered ? 'All points earned' : isPaused ? 'Return to this tab to continue' : `Next point in ${secondsLeft}s`}
+                        </span>
+                      </div>
+                      <div className="relative flex h-11 w-11 shrink-0 items-center justify-center">
+                        <svg width="44" height="44" className="-rotate-90" aria-hidden="true">
+                          <circle cx="22" cy="22" r="18" stroke="rgba(255,255,255,0.2)" strokeWidth="3.5" fill="none" />
+                          <circle
+                            cx="22"
+                            cy="22"
+                            r="18"
+                            stroke="#b6f23a"
+                            strokeWidth="3.5"
+                            fill="none"
+                            strokeDasharray={2 * Math.PI * 18}
+                            strokeDashoffset={modalMastered ? 0 : 2 * Math.PI * 18 * (secondsLeft / HEARTBEAT_SECONDS)}
+                            strokeLinecap="round"
+                            className="transition-all duration-1000 ease-linear"
+                          />
+                        </svg>
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          {modalMastered ? (
+                            <CheckCircle2 className="h-5 w-5 text-[#b6f23a]" />
+                          ) : (
+                            <span className="text-xs font-bold tabular-nums">{secondsLeft}s</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Scrolling content */}
+                  <div className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-8">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <span
+                          className={cn(
+                            'inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                            (CATEGORY_STYLE[activeModalItem.category] ?? CATEGORY_STYLE.SEGREGATION).chip
+                          )}
+                        >
+                          {activeModalItem.badge} · {activeModalItem.durationOrReadTime}
+                        </span>
+                        <h2 id="modal-title" className={`${D} mt-2 text-2xl font-extrabold leading-tight tracking-tight text-[#082f23]`}>
+                          {activeModalItem.title}
+                        </h2>
+                        <p className="mt-1.5 text-[15px] leading-relaxed text-slate-600">{activeModalItem.subtitle}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={closeResource}
+                        aria-label="Close guide"
+                        className="shrink-0 rounded-full p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                      >
+                        <X className="h-5 w-5" />
+                      </button>
+                    </div>
+
+                    {activeModalItem.type === 'video' && (modalEmbedUrl || modalWatchUrl) && (
+                      <div className="space-y-2">
+                        {modalEmbedUrl && (
+                          <div className="aspect-video overflow-hidden rounded-2xl bg-slate-900 shadow-md">
+                            <iframe
+                              key={activeModalItem.id}
+                              title={activeModalItem.title}
+                              src={modalEmbedUrl}
+                              className="h-full w-full border-0"
+                              allow={VIDEO_ATTRS}
+                              allowFullScreen
+                            />
+                          </div>
+                        )}
+                        {modalWatchUrl && (
+                          <a
+                            href={modalWatchUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label="Watch video on YouTube"
+                            className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:underline"
+                          >
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                            Watch on YouTube
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    {modalContent.length > 0 && (
+                      <div role="region" aria-label="Guide content" className="max-w-2xl space-y-4">
+                        {modalContent.map((p, idx) => (
+                          <p
+                            key={idx}
+                            className={cn(idx === 0 ? 'text-lg font-medium leading-8 text-slate-800' : 'text-base leading-7 text-slate-700')}
+                          >
+                            {p}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    {modalTakeaways.length > 0 && (
+                      <div className="rounded-2xl bg-[#f4f8f5] p-5">
+                        <h4 className={`${D} flex items-center gap-2 text-base font-bold text-[#082f23]`}>
+                          <Sparkles className="h-4 w-4 text-emerald-600" />
+                          Key takeaways
+                        </h4>
+                        <ul className="mt-3 space-y-2.5 text-[15px] text-slate-700">
+                          {modalTakeaways.map((tip, idx) => (
+                            <li key={idx} className="flex items-start gap-2.5">
+                              <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-600" />
+                              <span className="leading-relaxed">{tip}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {activeModalItem.type === 'article' && activeModalItem.articleUrl && (
+                      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-600">Source</p>
+                          <p className="text-sm font-bold text-slate-800">
+                            {activeModalItem.sourceName || 'Official external reference'}
+                          </p>
+                        </div>
+                        <a
+                          href={activeModalItem.articleUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Read the full official source"
+                          className="inline-flex h-10 shrink-0 items-center gap-1.5 self-start rounded-xl bg-[#0b5d3f] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] sm:self-auto"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                          Read the full source
+                        </a>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 justify-end border-t border-slate-100 bg-white px-5 py-3 sm:px-8">
+                    <button
+                      type="button"
+                      onClick={closeResource}
+                      className="h-10 rounded-xl bg-[#0b5d3f] px-5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
+                    >
+                      Close guide
+                    </button>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )
+          : null)}
     </div>
   );
 }

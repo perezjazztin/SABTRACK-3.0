@@ -457,11 +457,12 @@ def record_awareness_heartbeat(
         )
 
     next_pt = pts_for_resource + 1
+    resource_label = AWARENESS_RESOURCES.get(resource_id, resource_id)
     ledger_entry = PointsLedger(
         resident_id=resident_id,
         points=1,
         transaction_type=TransactionType.ARTICLE_READ_AWARD,
-        description=f"Awareness Hub (+1 pt): {AWARENESS_RESOURCES[resource_id]}",
+        description=f"Awareness Hub (+1 pt): {resource_label}",
         task_key="awareness_engagement",
         task_source_id=f"{resource_id}:pt-{next_pt}",
         created_at=now,

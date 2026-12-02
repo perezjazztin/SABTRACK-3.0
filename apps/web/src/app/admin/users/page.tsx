@@ -32,6 +32,7 @@ import {
   createUser,
   updateUserStatus,
   updateUserRole,
+  deleteUser,
 } from '@/lib/api-client';
 import { AdminUserItem, UserCreatePayload } from '@/types/users';
 import { UserRole } from '@/types/auth';
@@ -45,6 +46,7 @@ import {
   Mail,
   UserCheck,
   ShieldAlert,
+  Trash2,
 } from 'lucide-react';
 
 const ROLE_BADGES: Record<
@@ -94,6 +96,8 @@ function AdminUsersContent() {
       if (['ALL', 'RESIDENT', 'BARANGAY_STAFF', 'BARANGAY_ADMIN'].includes(upper)) {
         setRoleFilter(upper);
       }
+    } else {
+      setRoleFilter('ALL');
     }
   }, [queryRole]);
 
@@ -108,6 +112,7 @@ function AdminUsersContent() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [toggleTarget, setToggleTarget] = useState<AdminUserItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminUserItem | null>(null);
   const [formData, setFormData] = useState<UserCreatePayload>({
     email: '',
     password: '',
@@ -145,9 +150,16 @@ function AdminUsersContent() {
     }
   }, [roleFilter, statusFilter, search]);
 
+  const canReadUsers =
+    currentUser?.role === 'BARANGAY_ADMIN' && hasPermission('users:read');
+
   useEffect(() => {
+    if (!canReadUsers) {
+      setLoading(false);
+      return;
+    }
     loadUsers();
-  }, [loadUsers]);
+  }, [canReadUsers, loadUsers]);
 
   const requestToggleStatus = (targetUser: AdminUserItem) => {
     if (targetUser.id === currentUser?.id && targetUser.is_active) {
@@ -172,6 +184,29 @@ function AdminUsersContent() {
       await loadUsers();
     } catch (err: unknown) {
       showToast('error', err instanceof Error ? err.message : 'Failed to update user status');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const requestDeleteUser = (targetUser: AdminUserItem) => {
+    if (targetUser.id === currentUser?.id) {
+      showToast('error', 'You cannot delete your own administrative account.');
+      return;
+    }
+    setDeleteTarget(targetUser);
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteTarget) return;
+    setIsSubmitting(true);
+    try {
+      await deleteUser(deleteTarget.id);
+      showToast('success', `${deleteTarget.full_name} has been permanently deleted.`);
+      setDeleteTarget(null);
+      await loadUsers();
+    } catch (err: unknown) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to delete user account');
     } finally {
       setIsSubmitting(false);
     }
@@ -224,7 +259,7 @@ function AdminUsersContent() {
 
   return (
     <ProtectedRoute
-      requiredRole={['BARANGAY_STAFF', 'BARANGAY_ADMIN']}
+      requiredRole={['BARANGAY_ADMIN']}
       requiredPermission="users:read"
       moduleName="User & Access Management"
     >
@@ -488,6 +523,20 @@ function AdminUsersContent() {
                                 >
                                   {u.is_active ? 'Deactivate' : 'Reactivate'}
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (unread) void markEntityRead('user', u.id);
+                                    requestDeleteUser(u);
+                                  }}
+                                  disabled={isSelf}
+                                  aria-label={`Delete ${u.full_name}`}
+                                  title={isSelf ? 'Cannot delete your own account' : `Delete ${u.full_name}`}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-35"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Delete
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -630,6 +679,18 @@ function AdminUsersContent() {
           busy={isSubmitting}
           onConfirm={handleConfirmToggleStatus}
           onCancel={() => setToggleTarget(null)}
+        />
+
+        {/* Delete Account Confirmation */}
+        <AdminConfirmDialog
+          isOpen={Boolean(deleteTarget)}
+          title={deleteTarget ? `Delete ${deleteTarget.full_name}?` : 'Delete account?'}
+          message="This permanently removes the user account and revokes all active access. This action cannot be undone."
+          confirmLabel="Delete Account"
+          tone="danger"
+          busy={isSubmitting}
+          onConfirm={handleConfirmDeleteUser}
+          onCancel={() => setDeleteTarget(null)}
         />
       </div>
     </ProtectedRoute>

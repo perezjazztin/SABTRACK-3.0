@@ -260,3 +260,158 @@ def test_admin_diagnostic_test_email_endpoint(client, tmp_path, monkeypatch):
     files = list(tmp_path.glob("*.html"))
     assert len(files) >= 1
     assert "test.diagnostic@sabtrack.test" in files[-1].read_text(encoding="utf-8")
+
+
+def test_admin_announcement_triggers_email_to_active_users(client, db_session, tmp_path, monkeypatch):
+    """Verifies POST /api/v1/announcements dispatches email notices to active users and skips inactive users."""
+    from app.core.security import hash_password
+    from app.modules.identity.models import User
+
+    monkeypatch.setattr(settings, "SMTP_ENABLED", False)
+    monkeypatch.setattr(settings, "STORAGE_EMAIL_DIR", tmp_path)
+
+    # Seed an inactive resident who should NOT receive emails
+    inactive_user = User(
+        email="inactive.resident@sabtrack.test",
+        hashed_password=hash_password(TEST_PASSWORD),
+        full_name="Inactive Citizen",
+        role=UserRole.RESIDENT,
+        is_active=False,
+    )
+    db_session.add(inactive_user)
+    db_session.commit()
+
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@sabtrack.test", "password": TEST_PASSWORD},
+    )
+    assert login_res.status_code == 200
+    csrf = client.cookies.get(settings.CSRF_COOKIE_NAME)
+
+    res = client.post(
+        "/api/v1/announcements",
+        json={
+            "title": "Barangay Cleanup Drive on Sunday",
+            "content": "Please bring reusable sacks to Purok 1 plaza at 6:00 AM.",
+            "category": "CLEANUP_DRIVE",
+            "is_pinned": True,
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert res.status_code == 201
+
+    files = list(tmp_path.glob("*.html"))
+    recipients_found = " ".join(f.read_text(encoding="utf-8") for f in files)
+    assert "resident@sabtrack.test" in recipients_found
+    assert "staff@sabtrack.test" in recipients_found
+    assert "admin@sabtrack.test" in recipients_found
+    assert "inactive.resident@sabtrack.test" not in recipients_found
+    assert "Barangay Cleanup Drive on Sunday" in recipients_found
+
+
+def test_admin_announcement_dispatches_live_gmail_smtp(client, db_session, tmp_path, monkeypatch):
+    """Verifies publishing an announcement dispatches via SMTP to real Gmail users."""
+    from app.core.security import hash_password
+    from app.modules.identity.models import User
+
+    monkeypatch.setattr(settings, "SMTP_ENABLED", True)
+    monkeypatch.setattr(settings, "SMTP_USER", "sabtrack.system@gmail.com")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "mock-app-password-16")
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setattr(settings, "SMTP_PORT", 587)
+    monkeypatch.setattr(settings, "SMTP_USE_TLS", True)
+    monkeypatch.setattr(settings, "STORAGE_EMAIL_DIR", tmp_path)
+
+    gmail_user = User(
+        email="juan.delacruz@gmail.com",
+        hashed_password=hash_password(TEST_PASSWORD),
+        full_name="Juan Dela Cruz",
+        role=UserRole.RESIDENT,
+        is_active=True,
+    )
+    db_session.add(gmail_user)
+    db_session.commit()
+
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@sabtrack.test", "password": TEST_PASSWORD},
+    )
+    assert login_res.status_code == 200
+    csrf = client.cookies.get(settings.CSRF_COOKIE_NAME)
+
+    with patch("smtplib.SMTP") as mock_smtp_class:
+        mock_server = MagicMock()
+        mock_smtp_class.return_value.__enter__.return_value = mock_server
+
+        res = client.post(
+            "/api/v1/announcements",
+            json={
+                "title": "Urgent Typhoon Waste Advisory",
+                "content": "Collection is moved to Tuesday morning due to heavy rain.",
+                "category": "EMERGENCY",
+                "is_pinned": True,
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert res.status_code == 201
+
+        # SMTP called strictly for the real Gmail account (test domains go to simulator)
+        mock_server.starttls.assert_called_once()
+        mock_server.login.assert_called_once_with("sabtrack.system@gmail.com", "mock-app-password-16")
+        mock_server.send_message.assert_called_once()
+        sent_msg = mock_server.send_message.call_args[0][0]
+        assert sent_msg["To"] == "juan.delacruz@gmail.com"
+        assert "[URGENT ANNOUNCEMENT] Urgent Typhoon Waste Advisory" in sent_msg["Subject"]
+
+
+def test_public_environmental_inquiry_sends_to_website_email(client, tmp_path, monkeypatch):
+    """Verifies POST /api/v1/notifications/inquiry forwards citizen inquiry to website Gmail via SMTP."""
+    monkeypatch.setattr(settings, "SMTP_ENABLED", True)
+    monkeypatch.setattr(settings, "SMTP_USER", "sabtrack.system@gmail.com")
+    monkeypatch.setattr(settings, "SMTP_FROM_EMAIL", "sabtrack.system@gmail.com")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "mock-app-password-16")
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setattr(settings, "SMTP_PORT", 587)
+    monkeypatch.setattr(settings, "SMTP_USE_TLS", True)
+    monkeypatch.setattr(settings, "STORAGE_EMAIL_DIR", tmp_path)
+
+    with patch("smtplib.SMTP") as mock_smtp_class:
+        mock_server = MagicMock()
+        mock_smtp_class.return_value.__enter__.return_value = mock_server
+
+        res = client.post(
+            "/api/v1/notifications/inquiry",
+            json={
+                "name": "Maria Clara",
+                "contact": "maria.clara@gmail.com",
+                "category": "Schedule Inquiry",
+                "message": "What time is biodegradable collection in Purok 3?",
+            },
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["success"] is True
+        assert data["recipient"] == "sabtrack.system@gmail.com"
+
+        mock_server.starttls.assert_called_once()
+        mock_server.login.assert_called_once_with("sabtrack.system@gmail.com", "mock-app-password-16")
+        mock_server.send_message.assert_called_once()
+        sent_msg = mock_server.send_message.call_args[0][0]
+        assert sent_msg["To"] == "sabtrack.system@gmail.com"
+        assert sent_msg["Reply-To"] == "maria.clara@gmail.com"
+        assert "Schedule Inquiry" in sent_msg["Subject"]
+        assert "Maria Clara" in sent_msg["Subject"]
+
+
+def test_public_environmental_inquiry_rejects_blank_fields(client):
+    """Verifies whitespace-only inquiry fields are rejected with HTTP 400."""
+    res = client.post(
+        "/api/v1/notifications/inquiry",
+        json={
+            "name": "   ",
+            "contact": "resident@gmail.com",
+            "category": "General Feedback",
+            "message": "   ",
+        },
+    )
+    assert res.status_code == 400

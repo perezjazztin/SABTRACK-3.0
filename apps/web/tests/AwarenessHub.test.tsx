@@ -40,7 +40,7 @@ async function waitForStatusLoad() {
   await screen.findByText((_, el) => {
     if (!el || el.tagName !== 'P') return false;
     const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
-    return /^\d+\s*\/\s*20$/.test(text);
+    return /^\d+$/.test(text);
   });
 }
 
@@ -416,5 +416,63 @@ describe('AwarenessHubPage Component', () => {
     expect(screen.getByText(/\+1 SAB-Point earned \(1 \/ 5\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Balance: 6 SAB-Points/i)).toBeInTheDocument();
     expect(screen.getAllByText(/1 \/ 5 pts/i).length).toBeGreaterThan(0);
+  });
+
+  it('portals Watch here and Read here dialogs to document.body and normalizes YouTube watch URLs', async () => {
+    window.localStorage.setItem(
+      'sabtrack_awareness_catalog_v2',
+      JSON.stringify([
+        {
+          id: 'video-custom-test-1',
+          category: 'VIDEOS',
+          type: 'video',
+          title: 'Custom Barangay Watch Guide',
+          subtitle: 'Staff uploaded video using a standard watch URL.',
+          durationOrReadTime: '4 min watch',
+          badge: 'Verified Video Guide',
+          badgeColor: 'bg-blue-100 text-blue-800 border-blue-300',
+          externalWatchUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          summary: 'Custom video summary.',
+          content: ['Custom video description paragraph.'],
+          keyTakeaways: ['Watch and learn cleanly.'],
+          isPublished: true,
+        },
+        {
+          id: 'article-custom-test-1',
+          category: 'SEGREGATION',
+          type: 'article',
+          title: 'Custom Barangay Reading Guide',
+          subtitle: 'Staff uploaded article.',
+          durationOrReadTime: '3 min read',
+          badge: 'Staff Curated Guide',
+          badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+          summary: 'Fallback article summary text.',
+          content: [],
+          keyTakeaways: [],
+          isPublished: true,
+        },
+      ])
+    );
+
+    try {
+      render(<AwarenessHubPage />);
+      await waitForStatusLoad();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Watch here: Custom Barangay Watch Guide' }));
+      const videoDialog = screen.getByRole('dialog');
+      expect(videoDialog.parentElement).toBe(document.body);
+      const iframe = within(videoDialog).getByTitle('Custom Barangay Watch Guide');
+      expect(iframe).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0');
+
+      fireEvent.click(within(videoDialog).getAllByRole('button', { name: /Close guide/i })[0]);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Read here: Custom Barangay Reading Guide' }));
+      const articleDialog = screen.getByRole('dialog');
+      expect(articleDialog.parentElement).toBe(document.body);
+      expect(within(articleDialog).getByText('Fallback article summary text.')).toBeInTheDocument();
+    } finally {
+      window.localStorage.removeItem('sabtrack_awareness_catalog_v2');
+    }
   });
 });

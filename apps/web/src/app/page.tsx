@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { Bricolage_Grotesque, Figtree } from 'next/font/google';
+import { submitEnvironmentalInquiry } from '@/lib/api-client';
 import {
   Award, ArrowRight, BellRing, CheckCircle2, Clock, Compass, FileText,
   Globe2, Mail, MapPin, Phone, Recycle, Send, ShieldCheck, Truck,
@@ -100,16 +101,39 @@ export default function Home() {
   const [contactEmail, setContactEmail] = useState('');
   const [contactCategory, setContactCategory] = useState('Schedule Inquiry');
   const [contactMessage, setContactMessage] = useState('');
+  const [contactSubmitting, setContactSubmitting] = useState(false);
   const [contactSubmitted, setContactSubmitted] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
   const [bulletinContact, setBulletinContact] = useState('');
   const [bulletinSubscribed, setBulletinSubscribed] = useState(false);
 
-  // Handles citizen inquiry form submission and displays temporary confirmation banner.
-  const handleContactSubmit = (e: React.FormEvent) => {
+  // Handles citizen inquiry form submission and dispatches it to the website email via API.
+  const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setContactSubmitted(true);
-    setContactName(''); setContactEmail(''); setContactMessage('');
-    setTimeout(() => setContactSubmitted(false), 6000);
+    setContactError(null);
+    setContactSubmitted(false);
+    setContactSubmitting(true);
+    try {
+      await submitEnvironmentalInquiry({
+        name: contactName.trim(),
+        contact: contactEmail.trim(),
+        category: contactCategory,
+        message: contactMessage.trim(),
+      });
+      setContactSubmitted(true);
+      setContactName('');
+      setContactEmail('');
+      setContactMessage('');
+      setTimeout(() => setContactSubmitted(false), 6000);
+    } catch (err: unknown) {
+      setContactError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to send your inquiry right now. Please try again.'
+      );
+    } finally {
+      setContactSubmitting(false);
+    }
   };
   // Handles SMS and email bulletin opt-in subscription submissions.
   const handleBulletinSubmit = (e: React.FormEvent) => {
@@ -406,6 +430,15 @@ export default function Home() {
                       </div>
                     </div>
                   )}
+                  {contactError && (
+                    <div role="alert" className="p-4 rounded-2xl bg-rose-50 text-rose-900 flex items-start gap-3 border border-rose-200">
+                      <AlertTriangle className="w-5 h-5 text-rose-700 flex-shrink-0 mt-0.5" aria-hidden="true" />
+                      <div>
+                        <p className="font-bold text-base">Could not send inquiry</p>
+                        <p className="text-sm text-rose-800 mt-0.5">{contactError}</p>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <form onSubmit={handleContactSubmit} className="space-y-5">
@@ -430,10 +463,10 @@ export default function Home() {
                   </div>
                   <div>
                     <label htmlFor="contactMessage" className={label}>Inquiry message</label>
-                    <textarea id="contactMessage" rows={4} required value={contactMessage} onChange={(e) => setContactMessage(e.target.value)} placeholder="Tell the Barangay Sabang team how we can help…" className={`${input} resize-none`} />
+                    <textarea id="contactMessage" rows={4} required minLength={3} value={contactMessage} onChange={(e) => setContactMessage(e.target.value)} placeholder="Tell the Barangay Sabang team how we can help…" className={`${input} resize-none`} />
                   </div>
-                  <button type="submit" className={`inline-flex items-center px-8 py-4 rounded-full text-base font-bold text-white bg-emerald-700 hover:bg-emerald-800 shadow-md shadow-emerald-700/20 transition-colors ${ring}`}>
-                    <Send className="w-5 h-5 mr-2" aria-hidden="true" />Submit inquiry
+                  <button type="submit" disabled={contactSubmitting} className={`inline-flex items-center px-8 py-4 rounded-full text-base font-bold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 disabled:cursor-not-allowed shadow-md shadow-emerald-700/20 transition-colors ${ring}`}>
+                    <Send className="w-5 h-5 mr-2" aria-hidden="true" />{contactSubmitting ? 'Sending inquiry…' : 'Submit inquiry'}
                   </button>
                 </form>
               </div>

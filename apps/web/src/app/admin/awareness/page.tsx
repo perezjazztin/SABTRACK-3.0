@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { getPersonnelBasePath } from '@/lib/portal-routes';
 import {
   BookOpen,
   Video,
@@ -12,7 +12,6 @@ import {
   Trash2,
   Eye,
   CheckCircle2,
-  ExternalLink,
   RotateCcw,
   Clock,
   Layers,
@@ -80,7 +79,8 @@ function AdminAwarenessContent() {
 
   const handleCategoryChange = (cat: TopicCategory) => {
     setSelectedCategory(cat);
-    const url = cat === 'ALL' ? '/admin/awareness' : `/admin/awareness?category=${cat}`;
+    const basePath = getPersonnelBasePath(typeof window !== 'undefined' ? window.location.pathname : '/staff');
+    const url = cat === 'ALL' ? `${basePath}/awareness` : `${basePath}/awareness?category=${cat}`;
     router.replace(url, { scroll: false });
   };
 
@@ -331,10 +331,6 @@ function AdminAwarenessContent() {
                 <RotateCcw className="h-4 w-4" />
                 Reset Defaults
               </button>
-              <Link href="/resident/awareness" className={ADMIN_BTN_GHOST_LIGHT}>
-                <ExternalLink className="h-4 w-4" />
-                Resident View
-              </Link>
               <button
                 type="button"
                 onClick={handleOpenCreate}

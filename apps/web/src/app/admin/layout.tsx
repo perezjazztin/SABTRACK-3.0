@@ -29,7 +29,7 @@ export default function AdminLayout({
 
   return (
     <ProtectedRoute
-      requiredRole={['BARANGAY_STAFF', 'BARANGAY_ADMIN']}
+      requiredRole={['BARANGAY_ADMIN']}
       moduleName="Barangay Administrative Portal"
       loadingMode="portal"
     >
@@ -38,6 +38,7 @@ export default function AdminLayout({
         currentPageLabel={currentNav.label}
         renderNav={({ collapsed, onNavigate, mobile }) => (
           <AdminNavMenu
+            basePath="/admin"
             collapsed={collapsed}
             onNavigate={onNavigate}
             ariaLabel={

@@ -12,12 +12,15 @@ export interface ExtractedIdData {
   address?: string | null;
   id_number_masked: string;
   id_type: SupportedIdType;
+  detected_id_type?: string | null;
+  detected_id_label?: string | null;
 }
 
 export interface ScanIdResponse {
   temp_verification_id: string;
   extracted_data: ExtractedIdData;
   message: string;
+  limitations_notice?: string;
 }
 
 export interface VerifyFaceResponse {
@@ -26,4 +29,6 @@ export interface VerifyFaceResponse {
   status: 'VERIFIED' | 'REJECTED';
   message: string;
   details?: string;
+  captured_images_count?: number;
+  limitations_notice?: string;
 }

@@ -53,4 +53,31 @@ describe('Verification API Client', () => {
     expect(res.match_score).toBe(0.88);
     expect(res.status).toBe('VERIFIED');
   });
+
+  it('submits additional pose facial images alongside primary snapshot when provided', async () => {
+    const primaryBlob = new Blob(['primary_face'], { type: 'image/jpeg' });
+    const extraBlobs = [
+      new Blob(['left_face'], { type: 'image/jpeg' }),
+      new Blob(['right_face'], { type: 'image/jpeg' }),
+    ];
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        verification_token: 'token_multi_123',
+        match_score: 0.93,
+        status: 'VERIFIED',
+        message: 'Face verified successfully.',
+        captured_images_count: 3,
+      }),
+    });
+
+    const res = await verifyFaceBiometrics('temp_multi', primaryBlob, extraBlobs);
+    expect(res.captured_images_count).toBe(3);
+
+    const fetchCall = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    const body = fetchCall[1].body as FormData;
+    expect(body.get('live_face')).toBeTruthy();
+    expect(body.getAll('additional_faces')).toHaveLength(2);
+  });
 });

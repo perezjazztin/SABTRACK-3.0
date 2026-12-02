@@ -1,8 +1,7 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, verify_csrf
@@ -36,6 +35,19 @@ class TestEmailResponse(BaseModel):
     recipient: str
     mode: str
     smtp_host: Optional[str] = None
+
+
+class EnvironmentalInquiryRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=150)
+    contact: str = Field(..., min_length=3, max_length=255)
+    category: str = Field(default="Schedule Inquiry", min_length=1, max_length=100)
+    message: str = Field(..., min_length=3, max_length=3000)
+
+
+class EnvironmentalInquiryResponse(BaseModel):
+    success: bool
+    message: str
+    recipient: str
 
 
 def require_staff_or_admin(user: User = Depends(get_current_user)) -> User:
@@ -182,4 +194,41 @@ def send_test_email_endpoint(
         recipient=target_email,
         mode=mode,
         smtp_host=settings.SMTP_HOST if mode == "live_smtp" else None,
+    )
+
+
+@router.post(
+    "/inquiry",
+    response_model=EnvironmentalInquiryResponse,
+    summary="Submit public Environmental Desk inquiry to the website email",
+)
+def submit_environmental_inquiry_endpoint(payload: EnvironmentalInquiryRequest):
+    """Forwards a citizen Environmental Desk inquiry directly to the website email address."""
+    clean_name = payload.name.strip()
+    clean_contact = payload.contact.strip()
+    clean_category = payload.category.strip() or "General Feedback"
+    clean_message = payload.message.strip()
+
+    if not clean_name or not clean_contact or not clean_message:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please provide your name, contact details, and inquiry message.",
+        )
+
+    sent, recipient = email_service.send_environmental_desk_inquiry(
+        sender_name=clean_name,
+        sender_contact=clean_contact,
+        category=clean_category,
+        message=clean_message,
+    )
+    if not sent:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to send your inquiry right now. Please try again later.",
+        )
+
+    return EnvironmentalInquiryResponse(
+        success=True,
+        message="Inquiry sent successfully to the Barangay Sabang Environmental Desk.",
+        recipient=recipient,
     )

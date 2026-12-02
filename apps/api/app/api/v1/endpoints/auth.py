@@ -32,6 +32,7 @@ from app.modules.identity.models import (
     User,
     SecurityAuditLog,
     LoginThrottling,
+    PasswordResetToken,
 )
 from app.modules.identity_verification.models import (
     IdentityVerification,
@@ -44,14 +45,24 @@ from app.modules.notifications.user_notifications import (
     get_active_user_ids_by_roles,
 )
 from app.modules.identity.schemas import (
+    ForgotPasswordRequest,
     LoginRequest,
     MessageResponse,
+    ResetPasswordRequest,
     SessionUserResponse,
     UserRead,
     UserCreate,
 )
 
 router = APIRouter()
+
+
+def _raise_rate_limit_error(remaining_secs: int) -> None:
+    raise HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=f"Too many failed login attempts. Please wait {remaining_secs} seconds before retrying.",
+        headers={"Retry-After": str(remaining_secs)},
+    )
 
 
 # Checks database for consecutive failed logins and raises HTTP 429 Too Many Requests if locked.
@@ -71,11 +82,7 @@ def _check_rate_limit(db: Session, ip: str, email: str) -> None:
         if now < locked_until:
             remaining_secs = max(1, int((locked_until - now).total_seconds()))
             logger.warning("Throttled login attempt for %s from IP %s", email, ip)
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Too many failed login attempts. Please wait {remaining_secs} seconds before retrying.",
-                headers={"Retry-After": str(remaining_secs)},
-            )
+            _raise_rate_limit_error(remaining_secs)
         else:
             # Lockout window passed, reset attempts
             record.attempt_count = 0
@@ -83,9 +90,9 @@ def _check_rate_limit(db: Session, ip: str, email: str) -> None:
             db.commit()
 
 
-# Increments failed login count and triggers lockout timestamp if max attempts exceeded.
-def _record_login_failure(db: Session, ip: str, email: str) -> None:
-    """Increments failed attempt count and sets lockout if threshold reached."""
+# Increments failed login count and triggers lockout immediately once max attempts are reached.
+def _record_login_failure(db: Session, ip: str, email: str) -> int | None:
+    """Increments failed attempt count and returns lockout seconds if max attempts reached."""
     key_email = email.lower().strip()
     now = datetime.now(timezone.utc)
     stmt = select(LoginThrottling).where(
@@ -104,9 +111,13 @@ def _record_login_failure(db: Session, ip: str, email: str) -> None:
     else:
         record.attempt_count += 1
         record.last_attempt_at = now
-        if record.attempt_count >= settings.LOGIN_MAX_ATTEMPTS:
-            record.locked_until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
+
+    lockout_secs: int | None = None
+    if record.attempt_count >= settings.LOGIN_MAX_ATTEMPTS:
+        record.locked_until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
+        lockout_secs = settings.LOGIN_LOCKOUT_MINUTES * 60
     db.commit()
+    return lockout_secs
 
 
 # Clears throttle tracking record after successful credential verification.
@@ -146,7 +157,12 @@ def register(
 
     # Validate identity verification token if provided
     verification_record = None
-    if payload.verification_token:
+    if payload.verification_token is not None:
+        if not payload.verification_token.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired identity verification token.",
+            )
         token_hash = hash_token(payload.verification_token)
         verification_record = db.execute(
             select(IdentityVerification).where(IdentityVerification.verification_token_hash == token_hash)
@@ -240,7 +256,7 @@ def register(
         )
         db.commit()
 
-        # Persist biometric template for facial biometric sign-in
+        # Persist biometric template(s) for facial biometric sign-in
         try:
             template_dir = settings.STORAGE_UPLOAD_DIR / "biometric_templates"
             temp_template = template_dir / f"temp_{verification_record.id}.jpg"
@@ -249,6 +265,11 @@ def register(
                 email_template = template_dir / f"email_{clean_email}.jpg"
                 shutil.copy2(temp_template, user_template)
                 shutil.copy2(temp_template, email_template)
+            for idx, pose_file in enumerate(
+                sorted(template_dir.glob(f"temp_{verification_record.id}_pose_*.jpg")),
+                start=1,
+            ):
+                shutil.copy2(pose_file, template_dir / f"user_{new_user.id}_pose_{idx}.jpg")
         except Exception as err:
             logger.warning("Failed to link biometric template to registered user: %s", err)
 
@@ -300,8 +321,8 @@ def login(
 
     # Generic authentication failure message prevents account enumeration
     if not user or not verify_password(credentials.password, user.hashed_password):
-        _record_login_failure(db, client_ip, clean_email)
-        
+        lockout_secs = _record_login_failure(db, client_ip, clean_email)
+
         audit_entry = SecurityAuditLog(
             actor_id=user.id if user else None,
             event_type="LOGIN_FAILED",
@@ -310,6 +331,9 @@ def login(
         )
         db.add(audit_entry)
         db.commit()
+
+        if lockout_secs is not None:
+            _raise_rate_limit_error(lockout_secs)
 
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -406,7 +430,9 @@ async def login_with_face(
     user = db.scalar(stmt)
 
     if not user:
-        _record_login_failure(db, client_ip, clean_email)
+        lockout_secs = _record_login_failure(db, client_ip, clean_email)
+        if lockout_secs is not None:
+            _raise_rate_limit_error(lockout_secs)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="No registered resident account found with this email address.",
@@ -435,31 +461,31 @@ async def login_with_face(
         ref_bytes = user_template.read_bytes()
     elif email_template.is_file():
         ref_bytes = email_template.read_bytes()
+    elif clean_email == "resident@sabtrack.test":
+        # Seeded demo test account only: enroll on first test fixture login
+        user_template.write_bytes(live_bytes)
+        email_template.write_bytes(live_bytes)
+        ref_bytes = live_bytes
+        logger.info("Enrolled initial biometric template for demo resident user %s", user.id)
     else:
-        # Check if user has a verified identity record or is standard demo resident
-        verification = db.scalar(
-            select(IdentityVerification).where(
-                IdentityVerification.user_id == user.id,
-                IdentityVerification.status == VerificationStatus.VERIFIED,
-            ).order_by(IdentityVerification.id.desc())
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No enrolled facial biometric profile found for this account. Please complete identity verification or sign in with your password.",
         )
-        if verification or clean_email == "resident@sabtrack.test":
-            # Auto-enroll live face template on first verified biometric login
-            user_template.write_bytes(live_bytes)
-            email_template.write_bytes(live_bytes)
-            ref_bytes = live_bytes
-            logger.info("Enrolled initial biometric template for user %s", user.id)
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Facial login requires verified ID biometrics. Please complete identity verification first or sign in with your password.",
-            )
 
     matcher = FaceMatchingService()
     result = matcher.compare_faces(ref_bytes, live_bytes, is_id_comparison=False)
 
+    # Only fall back to the straight-on pose template if the primary reference image itself was unclear
+    if not result.is_match and result.is_unclear:
+        straight_pose = template_dir / f"user_{user.id}_pose_1.jpg"
+        if straight_pose.is_file():
+            result = matcher.compare_faces(
+                straight_pose.read_bytes(), live_bytes, is_id_comparison=False
+            )
+
     if not result.is_match:
-        _record_login_failure(db, client_ip, clean_email)
+        lockout_secs = _record_login_failure(db, client_ip, clean_email)
         audit_entry = SecurityAuditLog(
             actor_id=user.id,
             event_type="LOGIN_FAILED_FACE",
@@ -468,6 +494,8 @@ async def login_with_face(
         )
         db.add(audit_entry)
         db.commit()
+        if lockout_secs is not None:
+            _raise_rate_limit_error(lockout_secs)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Facial verification did not match your registered profile ({result.details}). Please retry with good lighting or sign in with your password.",
@@ -562,6 +590,135 @@ def logout(
     response.delete_cookie(key=settings.CSRF_COOKIE_NAME, path="/")
 
     return MessageResponse(message="Successfully logged out.")
+
+
+def _resolve_frontend_base_url(request: Request) -> str:
+    origin = (request.headers.get("origin") or "").rstrip("/")
+    allowed = {o.rstrip("/") for o in settings.CORS_ORIGINS}
+    if origin and origin in allowed:
+        return origin
+    return settings.FRONTEND_URL.rstrip("/")
+
+
+PASSWORD_RESET_EXPIRE_MINUTES = 30
+
+
+@router.post(
+    "/auth/forgot-password",
+    response_model=MessageResponse,
+    summary="Request a single-use password reset link via email",
+)
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    clean_email = payload.email.lower().strip()
+    if "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Please enter a valid email address.",
+        )
+
+    user = db.scalar(select(User).where(User.email == clean_email))
+    if user and user.is_active:
+        now = datetime.now(timezone.utc)
+        # Invalidate prior unused reset tokens for this user
+        db.query(PasswordResetToken).filter(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+        ).update({"used_at": now})
+
+        raw_token = generate_session_token()
+        reset_record = PasswordResetToken(
+            user_id=user.id,
+            token_hash=hash_token(raw_token),
+            expires_at=now + timedelta(minutes=PASSWORD_RESET_EXPIRE_MINUTES),
+        )
+        db.add(reset_record)
+        db.add(
+            SecurityAuditLog(
+                actor_id=user.id,
+                event_type="PASSWORD_RESET_REQUESTED",
+                ip_address=get_client_ip(request),
+                details=f"Password reset link issued for {clean_email}",
+            )
+        )
+        db.commit()
+
+        reset_url = f"{_resolve_frontend_base_url(request)}/forgot-password?token={raw_token}"
+        background_tasks.add_task(
+            email_service.send_password_reset_email,
+            to_email=user.email,
+            full_name=user.full_name,
+            reset_url=reset_url,
+            reset_token=raw_token,
+            expires_minutes=PASSWORD_RESET_EXPIRE_MINUTES,
+        )
+
+    # Generic response prevents user enumeration
+    return MessageResponse(
+        message="If an account with that email exists, a password reset link has been sent."
+    )
+
+
+@router.post(
+    "/auth/reset-password",
+    response_model=MessageResponse,
+    summary="Complete password reset with a valid single-use reset token",
+)
+def reset_password(
+    payload: ResetPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    raw_token = payload.token.strip()
+    token_record = db.scalar(
+        select(PasswordResetToken).where(PasswordResetToken.token_hash == hash_token(raw_token))
+    )
+    if not token_record or token_record.used_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or already used password reset token.",
+        )
+
+    now = datetime.now(timezone.utc)
+    expires = token_record.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if now > expires:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password reset token has expired. Please request a new reset link.",
+        )
+
+    user = db.scalar(select(User).where(User.id == token_record.user_id))
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Account is unavailable for password reset.",
+        )
+
+    user.hashed_password = hash_password(payload.new_password)
+    token_record.used_at = now
+
+    # Revoke active sessions and clear login lockouts for this account
+    db.query(SessionModel).filter(SessionModel.user_id == user.id).delete()
+    db.query(LoginThrottling).filter(LoginThrottling.email == user.email).delete()
+    db.add(
+        SecurityAuditLog(
+            actor_id=user.id,
+            event_type="PASSWORD_RESET_COMPLETED",
+            ip_address=get_client_ip(request),
+            details=f"Password reset completed for {user.email}",
+        )
+    )
+    db.commit()
+
+    return MessageResponse(
+        message="Password has been reset successfully. You can now sign in with your new password."
+    )
 
 
 @router.get(

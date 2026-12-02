@@ -11,6 +11,7 @@ from app.modules.identity.models import User, Session as UserSession
 from app.modules.notifications.user_notifications import (
     create_notifications_for_users,
     get_active_user_ids_by_roles,
+    resolve_entity_notifications,
 )
 from app.modules.identity.schemas import (
     UserRead,
@@ -32,7 +33,7 @@ def list_users(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.USERS_READ)),
 ):
-    """List system users and personnel with filtering and search. Requires `users:read` (Staff & Admin)."""
+    """List system users and personnel with filtering and search. Requires `users:read` (Admin only)."""
     query = db.query(User)
 
     if role is not None:
@@ -210,3 +211,52 @@ def update_user_role(
         message=user.email,
     )
     return user
+
+
+@router.delete(
+    "/{user_id}",
+    status_code=status.HTTP_200_OK,
+    summary="Delete user account (Admin)",
+    dependencies=[Depends(verify_csrf)],
+)
+def delete_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission(Permission.USERS_MANAGE)),
+):
+    """Permanently delete a user account and revoke its sessions. Requires `users:manage`."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    if user.id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot delete your own administrative account.",
+        )
+
+    deleted_name = user.full_name
+    deleted_email = user.email
+    deleted_role = user.role.value
+
+    resolve_entity_notifications(db, entity_type="user", entity_id=user.id)
+    db.query(UserSession).filter(UserSession.user_id == user.id).delete()
+    db.delete(user)
+    db.commit()
+
+    admin_ids = get_active_user_ids_by_roles(
+        db, [UserRole.BARANGAY_ADMIN], exclude_user_id=current_user.id
+    )
+    create_notifications_for_users(
+        db,
+        admin_ids,
+        module="users",
+        sub_key=deleted_role,
+        event_type="USER_DELETED",
+        entity_type="user",
+        entity_id=user_id,
+        dedup_key=f"user_deleted:{user_id}:{uuid.uuid4().hex[:8]}",
+        title=f"Account Deleted: {deleted_name}",
+        message=deleted_email,
+    )
+    return {"message": "User account deleted successfully.", "id": user_id}

@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { UserRole } from '@/types/auth';
 import { AuthStateCard, PortalNavigationSkeleton } from '@/components/ui/SystemStates';
+import { getPortalBasePath } from '@/lib/portal-routes';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -31,7 +33,17 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     hasPermission,
     logout,
   } = useAuth();
+  const router = useRouter();
   const [switching, setSwitching] = useState(false);
+
+  // Redirect unauthenticated users (including after logout + browser Back or pasted protected URLs) to /login.
+  useEffect(() => {
+    if (!loading && !isLoggingOut && (!isAuthenticated || !user)) {
+      if (typeof router?.replace === 'function') {
+        router.replace(sessionExpired ? '/login?expired=1' : '/login');
+      }
+    }
+  }, [loading, isLoggingOut, isAuthenticated, user, sessionExpired, router]);
 
   const handleSwitchAccount = async () => {
     setSwitching(true);
@@ -67,7 +79,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     );
   }
 
-  const portalHref = user.role === 'RESIDENT' ? '/resident' : '/admin';
+  const portalHref = getPortalBasePath(user.role);
 
   if (requiredRole && !hasRole(requiredRole)) {
     const rolesStr = Array.isArray(requiredRole) ? requiredRole.join(' or ') : requiredRole;

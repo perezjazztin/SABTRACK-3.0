@@ -52,6 +52,7 @@ describe('AdminAwarenessPage Staff Edit Access', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Add Resource/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Reset Defaults/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Resident View/i })).not.toBeInTheDocument();
   });
 
   it('displays educational catalog items with edit, preview, and delete actions for staff', async () => {

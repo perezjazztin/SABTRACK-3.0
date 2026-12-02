@@ -41,7 +41,6 @@ interface ResidentPreferences {
   householdMembers: number;
   streetAddress: string;
   wasteCategory: string;
-  smsAlerts: boolean;
   emailBulletins: boolean;
   reportNotifications: boolean;
 }
@@ -51,7 +50,6 @@ const DEFAULT_PREFERENCES: ResidentPreferences = {
   householdMembers: 4,
   streetAddress: 'Block 3, Lot 14, Riverside Subd., Sabang',
   wasteCategory: 'Residential Standard (Segregated: Bio / Recyclable / Residual)',
-  smsAlerts: true,
   emailBulletins: true,
   reportNotifications: true,
 };
@@ -234,7 +232,7 @@ export default function ResidentProfilePage() {
   };
 
   // Flips one notification channel straight from the page and saves it.
-  const updateChannel = (key: 'smsAlerts' | 'emailBulletins' | 'reportNotifications', value: boolean) => {
+  const updateChannel = (key: 'emailBulletins' | 'reportNotifications', value: boolean) => {
     const next = { ...preferences, [key]: value };
     setPreferences(next);
     setEditForm(next);
@@ -260,8 +258,7 @@ export default function ResidentProfilePage() {
     : 2;
   const fullName = cleanName(user?.full_name);
 
-  const channelRows: { key: 'smsAlerts' | 'emailBulletins' | 'reportNotifications'; text: string }[] = [
-    { key: 'smsAlerts', text: 'SMS truck arrival alerts (30 minutes before)' },
+  const channelRows: { key: 'emailBulletins' | 'reportNotifications'; text: string }[] = [
     { key: 'emailBulletins', text: 'Weekly email collection bulletins' },
     { key: 'reportNotifications', text: 'Live updates on your submitted reports' },
   ];
@@ -546,7 +543,6 @@ export default function ResidentProfilePage() {
             </InfoRow>
             <InfoRow icon={Bell} label="Notifications" hint="Changes save automatically">
               <span className="mt-1 block divide-y divide-slate-100">
-                <Switch label="SMS truck alerts" on={preferences.smsAlerts} onChange={(v) => updateChannel('smsAlerts', v)} />
                 <Switch label="Email bulletins" on={preferences.emailBulletins} onChange={(v) => updateChannel('emailBulletins', v)} />
                 <Switch label="Report updates" on={preferences.reportNotifications} onChange={(v) => updateChannel('reportNotifications', v)} />
               </span>

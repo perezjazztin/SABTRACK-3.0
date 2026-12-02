@@ -469,8 +469,8 @@ describe('AdminAnalyticsPage Component', () => {
     expect(screen.getByText(/Business Analytics & Decision Intelligence/i)).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getAllByText('24').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText('75%')).toBeInTheDocument();
-      expect(screen.getByText('600')).toBeInTheDocument();
+      expect(screen.getAllByText('75%').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('600').length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText(/Critical Waste Hotspot: Purok 1 Centro/i)).toBeInTheDocument();
     });
   });
@@ -485,35 +485,35 @@ describe('AdminAnalyticsPage Component', () => {
     });
 
     render(<AdminAnalyticsPage />);
-    await waitFor(() => expect(screen.getByText('75%')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText('75%').length).toBeGreaterThanOrEqual(1));
 
     // 1. Descriptive Tab
     fireEvent.click(screen.getByRole('button', { name: /Descriptive Analytics/i }));
-    expect(screen.getByText(/Unresolved Backlog Aging/i)).toBeInTheDocument();
-    expect(screen.getByText(/Frequently Reported Locations/i)).toBeInTheDocument();
-    expect(screen.getByText('Purok 1 Waiting Shed')).toBeInTheDocument();
+    expect(screen.getAllByText(/Unresolved Backlog Aging/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Frequently Reported Locations/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Purok 1 Waiting Shed').length).toBeGreaterThanOrEqual(1);
 
     // 2. Predictive Tab
     fireEvent.click(screen.getByRole('button', { name: /Predictive Analytics/i }));
-    expect(screen.getByText('y_hat = max(0, 0.450 + 0.0320 * t)')).toBeInTheDocument();
+    expect(screen.getAllByText('y_hat = max(0, 0.450 + 0.0320 * t)').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Insufficient Area Data/i)).toBeInTheDocument();
 
     // 3. Model Validation Tab
     fireEvent.click(screen.getByRole('button', { name: /Model Validation/i }));
     expect(screen.getByText(/Out-of-Sample MAE/i)).toBeInTheDocument();
-    expect(screen.getByText('0.480')).toBeInTheDocument();
-    expect(screen.getByText('0.600')).toBeInTheDocument();
-    expect(screen.getByText('BALANCED FIT')).toBeInTheDocument();
-    expect(screen.getByText(/7-Period Trailing Moving Average/i)).toBeInTheDocument();
+    expect(screen.getAllByText('0.480').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('0.600').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('BALANCED FIT').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/7-Period Trailing Moving Average/i).length).toBeGreaterThanOrEqual(1);
 
     // 4. Prescriptive Tab + Interactive What-If Scenario Simulator
     fireEvent.click(screen.getByRole('button', { name: /Prescriptive Analytics/i }));
-    expect(screen.getByText(/Triage Open Backlog & Aging Cases/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Triage Open Backlog & Aging Cases/i).length).toBeGreaterThanOrEqual(1);
     fireEvent.click(screen.getByRole('button', { name: /Run Scenario/i }));
 
     await waitFor(() => {
       expect(simSpy).toHaveBeenCalledTimes(1);
-      expect(screen.getByText('2.4d')).toBeInTheDocument();
+      expect(screen.getAllByText('2.4d').length).toBeGreaterThanOrEqual(1);
     });
   });
 
@@ -555,10 +555,10 @@ describe('AdminAnalyticsPage Component', () => {
     await waitFor(() => expect(screen.getAllByText('3').length).toBeGreaterThanOrEqual(1));
 
     fireEvent.click(screen.getByRole('button', { name: /Predictive Analytics/i }));
-    expect(screen.getByText(/Forecasting Suppressed/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Forecasting Suppressed/i).length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByRole('button', { name: /Model Validation/i }));
-    expect(screen.getByText(/Model Evaluation Suppressed/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Model Evaluation Suppressed/i).length).toBeGreaterThanOrEqual(1);
   });
 
   it('renders View-Only access mode banner for BARANGAY_STAFF and hides AI narrative generation', async () => {
@@ -612,5 +612,24 @@ describe('AdminAnalyticsPage Component', () => {
     const printBtn = screen.getByRole('button', { name: /Download \/ Print PDF/i });
     fireEvent.click(printBtn);
     expect(spyPrint).toHaveBeenCalledTimes(1);
+
+    // Verify comprehensive printable PDF report sections are rendered in plain, non-technical language
+    const printable = document.getElementById('printable-memo');
+    expect(printable).not.toBeNull();
+    expect(printable?.textContent).toContain('What This Report Tells You (Plain Summary)');
+    expect(printable?.textContent).toContain('I. Quick Overview (At-a-Glance Numbers)');
+    expect(printable?.textContent).toContain('II. Written Executive Summary');
+    expect(printable?.textContent).toContain('III. Breakdown of Waste Reports & Community Activity');
+    expect(printable?.textContent).toContain('IV. Upcoming Report Outlook (Next 7 Days)');
+    expect(printable?.textContent).toContain('V. How Reliable Is This Forecast? (Accuracy Check)');
+    expect(printable?.textContent).toContain('VI. Recommended Action Plan & Workload Planning');
+    expect(printable?.textContent).toContain('Reliable Trend Match');
+    expect(printable?.textContent).toContain('y_hat = max(0, 0.450 + 0.0320 * t)');
+    expect(printable?.textContent).toContain('7-Period Trailing Moving Average');
+    expect(printable?.textContent).toContain('REC-01');
+
+    // Hero Export PDF Report button also triggers window.print()
+    fireEvent.click(screen.getByRole('button', { name: /Export PDF Report/i }));
+    expect(spyPrint).toHaveBeenCalledTimes(2);
   });
 });

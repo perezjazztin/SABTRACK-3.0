@@ -5,6 +5,8 @@ import AdminSchedulesPage from '@/app/admin/schedules/page';
 import AdminReportsPage from '@/app/admin/reports/page';
 import AdminUsersPage from '@/app/admin/users/page';
 import AdminAwarenessPage from '@/app/admin/awareness/page';
+import AdminLayout from '@/app/admin/layout';
+import StaffLayout from '@/app/staff/layout';
 import ResidentLayout from '@/app/resident/layout';
 import * as authContext from '@/lib/auth-context';
 import * as apiClient from '@/lib/api-client';
@@ -45,7 +47,6 @@ const BACKEND_ROLE_PERMISSIONS: Record<UserRole, string[]> = {
     'participation:review',
     'announcements:manage',
     'analytics:read',
-    'users:read',
   ],
   BARANGAY_ADMIN: [
     'profile:read:self',
@@ -185,6 +186,32 @@ describe('End-to-End Frontend RBAC Parity with Backend ROLE_PERMISSIONS', () => 
 
     render(<AdminAwarenessPage />);
     expect(screen.getByText(/403 — Access Forbidden/i)).toBeInTheDocument();
+  });
+
+  it('rejects BARANGAY_STAFF from AdminUsersPage and AdminLayout, and rejects RESIDENT from StaffLayout', () => {
+    mockRealAuth('BARANGAY_STAFF');
+
+    const { unmount: u1 } = render(<AdminUsersPage />);
+    expect(screen.getByText(/403 — Access Forbidden/i)).toBeInTheDocument();
+    u1();
+
+    const { unmount: u2 } = render(
+      <AdminLayout>
+        <div>Admin Portal</div>
+      </AdminLayout>
+    );
+    expect(screen.getByText(/403 — Access Forbidden/i)).toBeInTheDocument();
+    expect(screen.queryByText('Admin Portal')).not.toBeInTheDocument();
+    u2();
+
+    mockRealAuth('RESIDENT');
+    render(
+      <StaffLayout>
+        <div>Staff Portal</div>
+      </StaffLayout>
+    );
+    expect(screen.getByText(/403 — Access Forbidden/i)).toBeInTheDocument();
+    expect(screen.queryByText('Staff Portal')).not.toBeInTheDocument();
   });
 
   it('isolates ResidentLayout strictly to RESIDENT role', () => {

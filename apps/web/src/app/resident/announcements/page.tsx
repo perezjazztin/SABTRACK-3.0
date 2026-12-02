@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
+import { getPortalBasePath } from '@/lib/portal-routes';
 import { getAnnouncements } from '@/lib/api-client';
 import { useOptionalNotifications } from '@/lib/notification-context';
 import { MarkAllReadButton, UnreadDotPill } from '@/components/dashboard/UnreadControls';
@@ -93,20 +94,8 @@ const fmtDate = (iso: string, withYear = true) =>
 
 // Public community bulletin board for residents to view official barangay waste advisories.
 function ResidentAnnouncementsContent() {
-  let router: ReturnType<typeof useRouter> | null = null;
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    router = useRouter();
-  } catch {
-    router = null;
-  }
-  let searchParams: URLSearchParams | null = null;
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    searchParams = useSearchParams();
-  } catch {
-    searchParams = null;
-  }
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
   const { user } = useAuth();
   const canManage = user?.role === 'BARANGAY_STAFF' || user?.role === 'BARANGAY_ADMIN';
@@ -221,7 +210,7 @@ function ResidentAnnouncementsContent() {
             </button>
             {canManage && (
               <Link
-                href="/admin/announcements"
+                href={`${getPortalBasePath(user?.role)}/announcements`}
                 className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#b6f23a] px-5 text-sm font-bold text-[#082f23] transition-colors hover:bg-[#c6f75c]"
               >
                 <Plus className="h-4 w-4" />

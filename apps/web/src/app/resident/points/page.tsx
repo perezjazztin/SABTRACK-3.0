@@ -144,14 +144,8 @@ function SectionTitle({ icon: Icon, title, right, tint = 'bg-emerald-100 text-em
 
 // Resident rewards portal managing SAB-Points, civic task claims, voucher redemption, and leaderboard rankings.
 function ResidentPointsContent() {
-  let router: any;
-  let searchParams: any;
-  try {
-    router = useRouter();
-    searchParams = useSearchParams();
-  } catch {
-    // Graceful fallback for isolated test environments
-  }
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
   const [summary, setSummary] = useState<ResidentPointsSummary | null>(null);
   const [initiatives, setInitiatives] = useState<InitiativeItem[]>([]);

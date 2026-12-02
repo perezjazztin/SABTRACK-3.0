@@ -252,3 +252,47 @@ def test_login_with_face_endpoint(client):
         files={"live_face": ("live_b.png", face_b, "image/png")},
     )
     assert res_mismatch.status_code == 401
+
+
+def test_login_with_face_never_auto_enrolls_untemplated_verified_user(client, tmp_path, monkeypatch):
+    """Ensures a different person cannot auto-enroll their face onto a verified user missing a template."""
+    from app.core.config import settings
+    from app.modules.identity.models import User
+    from app.modules.identity_verification.models import IdentityVerification, VerificationStatus, SupportedIdType
+    from app.modules.identity_verification.services.face_matching_service import FaceMatchingService
+    from tests.conftest import TestingSessionLocal
+    from datetime import datetime, timezone, timedelta
+
+    monkeypatch.setattr(settings, "STORAGE_UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", None)
+    monkeypatch.setattr(settings, "GEMINI_API_KEYS", None)
+
+    db = TestingSessionLocal()
+    try:
+        user = db.query(User).filter(User.email == "staff@sabtrack.test").first()
+        ver = IdentityVerification(
+            user_id=user.id,
+            id_type=SupportedIdType.PHILIPPINE_NATIONAL_ID,
+            id_number_hash="hash_dummy_1234",
+            id_number_masked="****-****-1234",
+            ocr_full_name=user.full_name,
+            submitted_full_name=user.full_name,
+            status=VerificationStatus.VERIFIED,
+            verification_token_hash="dummy_hash_no_template",
+            token_expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        )
+        db.add(ver)
+        db.commit()
+    finally:
+        db.close()
+
+    matcher = FaceMatchingService()
+    face_a, _, _ = matcher.generate_test_face_fixtures()
+
+    res = client.post(
+        "/api/v1/auth/login-face",
+        data={"email": "staff@sabtrack.test"},
+        files={"live_face": ("attacker.png", face_a, "image/png")},
+    )
+    assert res.status_code == 400
+    assert list((tmp_path / "biometric_templates").glob("user_*.jpg")) == []

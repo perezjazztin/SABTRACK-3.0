@@ -410,6 +410,7 @@ export default function ResidentDashboard() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
 
   const loadDashboardData = useCallback(async (silent = false) => {
+    if (user && user.role !== 'RESIDENT') return;
     if (!silent) setLoading(true);
     try {
       const [reportsRes, pointsRes, announcementsRes, schedulesRes, boardRes] = await Promise.allSettled([
@@ -424,7 +425,7 @@ export default function ResidentDashboard() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { loadDashboardData(); }, [loadDashboardData]);
   useRealtimeSync(() => loadDashboardData(true), { entity: '*' });
