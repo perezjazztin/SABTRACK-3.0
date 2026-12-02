@@ -1,6 +1,6 @@
 import secrets
 from datetime import datetime, timezone, timedelta, date
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 from sqlalchemy import select
@@ -34,6 +34,35 @@ except Exception:
     pass
 
 
+def _purge_temp_id_artifacts(temp_verification_id: str) -> None:
+    """Immediately purges ephemeral raw ID image bytes from memory and disk."""
+    _TEMP_ID_IMAGES.pop(temp_verification_id, None)
+    _TEMP_ID_IMAGES.pop(f"{temp_verification_id}_back", None)
+    try:
+        (TEMP_VERIFICATION_DIR / f"{temp_verification_id}.bin").unlink(missing_ok=True)
+        (TEMP_VERIFICATION_DIR / f"{temp_verification_id}_back.bin").unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _purge_expired_temp_id_images(max_age_seconds: int = 900) -> None:
+    """Cleans up abandoned temporary ID image artifacts older than the 15-minute session TTL."""
+    try:
+        cutoff = datetime.now(timezone.utc).timestamp() - max_age_seconds
+        if TEMP_VERIFICATION_DIR.is_dir():
+            for path in TEMP_VERIFICATION_DIR.glob("*.bin"):
+                try:
+                    if path.stat().st_mtime < cutoff:
+                        stem = path.stem.removesuffix("_back")
+                        _TEMP_ID_IMAGES.pop(stem, None)
+                        _TEMP_ID_IMAGES.pop(f"{stem}_back", None)
+                        path.unlink(missing_ok=True)
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+
 def _calculate_age(dob_str: str | None) -> int | None:
     if not dob_str:
         return None
@@ -58,6 +87,7 @@ async def scan_government_id(
     back_file: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
 ) -> ScanIdResponse:
+    _purge_expired_temp_id_images()
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
@@ -73,6 +103,12 @@ async def scan_government_id(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Uploaded ID is unreadable or blurry: {extracted.details} Please upload a clear photo with even lighting.",
+        )
+
+    if not extracted.is_type_match:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=extracted.details,
         )
 
     # Check for existing record by this ID's unique hash
@@ -156,6 +192,8 @@ async def scan_government_id(
             address=extracted.address,
             id_number_masked=extracted.id_number_masked,
             id_type=id_type,
+            detected_id_type=extracted.detected_id_type,
+            detected_id_label=extracted.detected_id_label,
         ),
         message="Government ID scanned successfully. Please proceed to face registration.",
     )
@@ -171,11 +209,18 @@ async def scan_government_id(
 async def verify_face_biometrics(
     temp_verification_id: str = Form(...),
     live_face: UploadFile = File(...),
+    additional_faces: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
 ) -> VerifyFaceResponse:
     live_bytes = await live_face.read()
     if not live_bytes:
         raise HTTPException(status_code=400, detail="Captured face image is empty.")
+
+    additional_bytes_list: List[bytes] = []
+    for extra_file in additional_faces[:6]:
+        extra_bytes = await extra_file.read()
+        if extra_bytes:
+            additional_bytes_list.append(extra_bytes)
 
     # Retrieve pending or active verification record
     temp_hash = hash_token(temp_verification_id)
@@ -197,6 +242,7 @@ async def verify_face_biometrics(
     if expires and expires.tzinfo is None:
         expires = expires.replace(tzinfo=timezone.utc)
     if expires and now > expires:
+        _purge_temp_id_artifacts(temp_verification_id)
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
             detail="Verification session has timed out (15 minute limit). Please rescan your ID.",
@@ -226,25 +272,27 @@ async def verify_face_biometrics(
     if not result.is_match:
         verification.match_score = result.match_score
         db.commit()
+        if result.is_unclear:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Captured facial image is unclear: {result.details}",
+            )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"{result.details} Please center your face inside the oval frame with clear lighting and retry.",
+            detail=f"Face does not match the person shown on the uploaded ID. {result.details}",
         )
 
     # Immediately purge temporary raw images upon successful verification (RA 10173 ephemeral compliance)
-    _TEMP_ID_IMAGES.pop(temp_verification_id, None)
-    _TEMP_ID_IMAGES.pop(f"{temp_verification_id}_back", None)
-    try:
-        (TEMP_VERIFICATION_DIR / f"{temp_verification_id}.bin").unlink(missing_ok=True)
-        (TEMP_VERIFICATION_DIR / f"{temp_verification_id}_back.bin").unlink(missing_ok=True)
-    except Exception:
-        pass
+    _purge_temp_id_artifacts(temp_verification_id)
+    _purge_expired_temp_id_images()
 
-    # Cache verified face template for biometric login capability
+    # Cache verified face templates for biometric login capability
     try:
         template_dir = settings.STORAGE_UPLOAD_DIR / "biometric_templates"
         template_dir.mkdir(parents=True, exist_ok=True)
         (template_dir / f"temp_{verification.id}.jpg").write_bytes(live_bytes)
+        for idx, pose_bytes in enumerate(additional_bytes_list, start=1):
+            (template_dir / f"temp_{verification.id}_pose_{idx}.jpg").write_bytes(pose_bytes)
     except Exception as err:
         logger.warning("Failed to cache verified face biometric template: %s", err)
 
@@ -260,6 +308,7 @@ async def verify_face_biometrics(
         verification_token=raw_token,
         match_score=result.match_score,
         status="VERIFIED",
-        message="Face biometrics verified successfully against government ID.",
+        message="Face match confirmed: Your captured facial image matches the person shown on your uploaded ID.",
         details=result.details,
+        captured_images_count=1 + len(additional_bytes_list),
     )

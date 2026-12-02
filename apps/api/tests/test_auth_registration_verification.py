@@ -92,3 +92,15 @@ def test_registration_with_minor_typo_correction_succeeds(client, db_session):
     assert verification.user_id is not None
     assert verification.is_user_corrected is True
     assert verification.submitted_full_name == "JUAN DELA CRUZ"
+
+
+def test_registration_rejects_empty_verification_token(client):
+    payload = {
+        "email": "empty.token@sabtrack.test",
+        "password": "ValidResidentPass2026!",
+        "full_name": "JUAN DELA CRUZ",
+        "area_id": 1,
+        "verification_token": "",
+    }
+    res = client.post("/api/v1/auth/register", json=payload)
+    assert res.status_code == 400

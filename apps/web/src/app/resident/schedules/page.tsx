@@ -161,8 +161,6 @@ function formatSectorLabel(label: string): string {
   return label.replace(/^(Sector [123]) \([^)]*\)$/, '$1');
 }
 
-const LIME = 'bg-[#b6f23a]';
-
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
 const D = 'font-[family-name:var(--font-display)]';
 
@@ -550,7 +548,7 @@ export default function ResidentSchedulesPage() {
           type: 'success',
           message:
             (notifyGroup.items.length === 1 ? firstMessage : undefined) ||
-            `Subscribed! Reminders will be emailed to ${emailToUse}.`,
+            `Subscribed! Reminders will be emailed to ${emailToUse} the day before and on the day of collection.`,
         });
         setTimeout(() => setNotifyGroup(null), 2500);
       } else {
@@ -1156,7 +1154,9 @@ export default function ResidentSchedulesPage() {
                   <h3 id="notify-title" className="text-base font-extrabold text-slate-900">
                     Collection reminder
                   </h3>
-                  <p className="text-xs font-medium text-slate-500">We&apos;ll email you before pickup</p>
+                  <p className="text-xs font-medium text-slate-500">
+                    We&apos;ll email you the day before and on the day of pickup
+                  </p>
                 </div>
               </div>
               <button

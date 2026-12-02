@@ -1,14 +1,16 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Optional
 from sqlalchemy import (
     String,
     Text,
+    Date,
     DateTime,
     Boolean,
     Integer,
     ForeignKey,
     Enum as SQLEnum,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -121,3 +123,47 @@ class ScheduleAdvisory(Base):
 
     area = relationship("Area")
     creator = relationship("User")
+
+
+# Persistent resident email reminder subscription for weekly collection schedules.
+class ScheduleNotificationSubscription(Base):
+    """Stores resident reminder subscriptions for day-before and day-of collection emails."""
+    __tablename__ = "schedule_notification_subscriptions"
+    __table_args__ = (
+        UniqueConstraint("schedule_id", "recipient_email", name="uq_schedule_notif_sub_schedule_email"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    schedule_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("schedules.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    recipient_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    resident_name: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    # Tracks target collection date (YYYY-MM-DD) already notified to prevent duplicate sends.
+    last_day_before_sent_for_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    last_on_day_sent_for_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    schedule = relationship("Schedule")
+    user = relationship("User")

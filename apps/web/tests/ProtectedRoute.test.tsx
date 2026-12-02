@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import * as nextNavigation from 'next/navigation';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import * as authContext from '@/lib/auth-context';
 
@@ -79,11 +80,49 @@ describe('ProtectedRoute Component Role Enforcement & Switch Account', () => {
 
     fireEvent.click(switchBtn);
 
-    await waitFor(() => {
+      await waitFor(() => {
       expect(mockLogout).toHaveBeenCalledTimes(1);
       // Confirms redirection directly to /register for the supposed account, not to overview (/admin)
       expect(window.location.href).toBe('/register');
       expect(window.location.href).not.toBe('/admin');
+    });
+  });
+
+  it('redirects unauthenticated users to /login automatically', async () => {
+    const mockReplace = vi.fn();
+    vi.spyOn(nextNavigation, 'useRouter').mockReturnValue({
+      push: vi.fn(),
+      replace: mockReplace,
+      prefetch: vi.fn(),
+      back: vi.fn(),
+      forward: vi.fn(),
+      refresh: vi.fn(),
+    } as unknown as ReturnType<typeof nextNavigation.useRouter>);
+
+    vi.spyOn(authContext, 'useAuth').mockReturnValue({
+      user: null,
+      permissions: [],
+      error: null,
+      isAuthenticated: false,
+      loading: false,
+      isLoggingOut: false,
+      login: vi.fn(),
+      loginWithFace: vi.fn(),
+      logout: vi.fn(),
+      hasRole: vi.fn().mockReturnValue(false),
+      hasPermission: vi.fn().mockReturnValue(false),
+      refreshSession: vi.fn(),
+    });
+
+    render(
+      <ProtectedRoute requiredRole="RESIDENT" moduleName="Resident Portal">
+        <div>Protected Resident Content</div>
+      </ProtectedRoute>
+    );
+
+    expect(screen.queryByText('Protected Resident Content')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalledWith('/login');
     });
   });
 });

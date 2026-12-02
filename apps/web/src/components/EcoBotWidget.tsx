@@ -15,7 +15,6 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
-  HelpCircle,
   GripHorizontal,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
@@ -362,13 +361,22 @@ export const EcoBotWidget: React.FC = () => {
     }
   };
 
+  const escapeHtml = (str: string): string =>
+    str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
   const formatInline = (str: string): string => {
-    let s = str.replace(
+    let s = escapeHtml(str);
+    s = s.replace(
       /\*\*([^*]+)\*\*/g,
       '<strong class="font-extrabold text-slate-900">$1</strong>'
     );
     s = s.replace(
-      /\[([^\]]+)\]\((https?:\/\/[^\)]+)\)/g,
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-emerald-700 underline font-semibold hover:text-emerald-900 inline-flex items-center gap-0.5">$1</a>'
     );
     return s;

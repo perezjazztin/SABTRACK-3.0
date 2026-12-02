@@ -177,3 +177,47 @@ def test_upload_file_exceeding_max_size_returns_413(client: TestClient, monkeypa
     error_msg = data.get("error", {}).get("message") or data.get("detail", "")
     assert "exceeds maximum allowed size" in error_msg.lower()
 
+
+def test_download_image_blocks_other_resident_allows_personnel(client: TestClient, db_session):
+    """Verifies IDOR protection: another resident cannot fetch someone else's upload, while staff/admin can."""
+    from app.core.security import UserRole, hash_password
+    from app.modules.identity.models import User
+
+    other_resident = User(
+        email="resident2@sabtrack.test",
+        hashed_password=hash_password("TestSecretPassword123!"),
+        full_name="Other Resident",
+        role=UserRole.RESIDENT,
+        is_active=True,
+    )
+    db_session.add(other_resident)
+    db_session.commit()
+
+    csrf1, cookie1 = _login(client, "resident@sabtrack.test")
+    image_bytes = _create_image_with_exif()
+    upload_res = client.post(
+        "/api/v1/uploads",
+        files={"file": ("private_evidence.jpg", image_bytes, "image/jpeg")},
+        headers={"x-csrf-token": csrf1},
+        cookies={settings.SESSION_COOKIE_NAME: cookie1},
+    )
+    assert upload_res.status_code == 201
+    filename = upload_res.json()["filename"]
+
+    # Other resident gets 403 Forbidden
+    _, cookie2 = _login(client, "resident2@sabtrack.test")
+    res_other = client.get(
+        f"/api/v1/uploads/{filename}",
+        cookies={settings.SESSION_COOKIE_NAME: cookie2},
+    )
+    assert res_other.status_code == 403
+
+    # Barangay Staff and Admin can still view uploaded evidence for review
+    for personnel_email in ("staff@sabtrack.test", "admin@sabtrack.test"):
+        _, p_cookie = _login(client, personnel_email)
+        res_p = client.get(
+            f"/api/v1/uploads/{filename}",
+            cookies={settings.SESSION_COOKIE_NAME: p_cookie},
+        )
+        assert res_p.status_code == 200
+

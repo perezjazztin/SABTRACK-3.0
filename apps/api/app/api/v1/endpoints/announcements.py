@@ -1,5 +1,6 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -8,6 +9,7 @@ from app.core.deps import get_current_user, require_permission, verify_csrf
 from app.core.security import Permission, UserRole
 from app.core.websocket import ws_manager
 from app.modules.identity.models import User
+from app.modules.notifications.service import email_service
 from app.modules.notifications.user_notifications import (
     create_notifications_for_users,
     get_active_user_ids_by_roles,
@@ -53,6 +55,7 @@ def list_announcements_endpoint(
 )
 def create_announcement_endpoint(
     payload: AnnouncementCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.ANNOUNCEMENTS_MANAGE)),
 ):
@@ -96,6 +99,27 @@ def create_announcement_endpoint(
         "entity": "announcements",
         "id": announcement.id,
     })
+
+    # Snapshot active user recipients before the request DB session closes.
+    recipients = [
+        (row.email, row.full_name)
+        for row in db.execute(
+            select(User.email, User.full_name).where(User.is_active == True)  # noqa: E712
+        ).all()
+        if row.email
+    ]
+    if recipients:
+        background_tasks.add_task(
+            email_service.send_announcement_broadcast,
+            recipients=recipients,
+            announcement_id=announcement.id,
+            title=announcement.title,
+            content=announcement.content,
+            category=announcement.category.value,
+            author_name=announcement.author_name,
+            is_pinned=announcement.is_pinned,
+        )
+
     return announcement
 
 

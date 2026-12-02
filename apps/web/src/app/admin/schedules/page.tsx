@@ -44,6 +44,7 @@ import {
   deleteSchedule,
   getAdvisories,
   createAdvisory,
+  deleteAdvisory,
   getScheduleAreas,
   AreaItem,
 } from '@/lib/api-client';
@@ -127,6 +128,7 @@ export default function AdminSchedulesPage() {
   const [editingSchedule, setEditingSchedule] = useState<ScheduleItem | null>(null);
   const [showAdvisoryModal, setShowAdvisoryModal] = useState(false);
   const [deactivateTargetId, setDeactivateTargetId] = useState<number | null>(null);
+  const [deleteAdvisoryTarget, setDeleteAdvisoryTarget] = useState<AdvisoryItem | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [schedForm, setSchedForm] = useState<ScheduleCreatePayload>({
@@ -276,10 +278,25 @@ export default function AdminSchedulesPage() {
         advisory_type: 'DELAY',
         effective_date: '',
       });
-      showToast('success', 'Service advisory broadcasted to residents.');
+      showToast('success', 'Service advisory broadcasted and email notices queued.');
       await loadData();
     } catch (err: unknown) {
       showToast('error', (err as Error).message || 'Failed to broadcast advisory.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmDeleteAdvisory = async () => {
+    if (!deleteAdvisoryTarget) return;
+    setSubmitting(true);
+    try {
+      await deleteAdvisory(deleteAdvisoryTarget.id);
+      setDeleteAdvisoryTarget(null);
+      showToast('success', 'Route advisory removed and email notices queued.');
+      await loadData();
+    } catch (err: unknown) {
+      showToast('error', (err as Error).message || 'Failed to remove advisory.');
     } finally {
       setSubmitting(false);
     }
@@ -454,10 +471,23 @@ export default function AdminSchedulesPage() {
                     >
                       {adv.advisory_type.replace(/_/g, ' ')}
                     </span>
-                    <span className="text-xs font-semibold text-slate-500">
-                      {adv.area_name || 'All Barangay Areas'}
-                      {adv.effective_date ? ` · Effective ${adv.effective_date}` : ''}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-slate-500">
+                        {adv.area_name || 'All Barangay Areas'}
+                        {adv.effective_date ? ` · Effective ${adv.effective_date}` : ''}
+                      </span>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteAdvisoryTarget(adv)}
+                          title="Delete advisory"
+                          aria-label={`Delete advisory ${adv.title}`}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <h3 className="mt-2 text-sm font-bold text-slate-900">{adv.title}</h3>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600">{adv.message}</p>
@@ -828,7 +858,7 @@ export default function AdminSchedulesPage() {
 
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
-                Effective Date (Optional)
+                Effective Date
               </label>
               <input
                 type="text"
@@ -879,6 +909,18 @@ export default function AdminSchedulesPage() {
           busy={submitting}
           onConfirm={handleConfirmDeleteSchedule}
           onCancel={() => setDeactivateTargetId(null)}
+        />
+
+        {/* Delete Advisory Confirmation Dialog */}
+        <AdminConfirmDialog
+          isOpen={deleteAdvisoryTarget !== null}
+          title="Delete Route Advisory?"
+          message={`This removes "${deleteAdvisoryTarget?.title ?? 'this advisory'}" from active resident notices and notifies affected users via email.`}
+          confirmLabel="Delete Advisory"
+          tone="danger"
+          busy={submitting}
+          onConfirm={handleConfirmDeleteAdvisory}
+          onCancel={() => setDeleteAdvisoryTarget(null)}
         />
       </div>
     </ProtectedRoute>

@@ -115,7 +115,7 @@ export function DashboardSidebar({
     <>
       {/* Mobile & tablet compact top trigger bar (drawer trigger only, no global clock/header) */}
       <div
-        className={`${display.variable} lg:hidden sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-emerald-900/10 bg-[#f4f8f5]/95 px-4 py-2.5 backdrop-blur-xl`}
+        className={`${display.variable} lg:hidden print:hidden sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-emerald-900/10 bg-[#f4f8f5]/95 px-4 py-2.5 backdrop-blur-xl`}
       >
         <div className="flex items-center gap-3 min-w-0">
           <button
@@ -156,7 +156,7 @@ export function DashboardSidebar({
 
       {/* Mobile & tablet slide-over drawer */}
       {mobileOpen && (
-        <div className={`${display.variable} lg:hidden fixed inset-0 z-50 flex`}>
+        <div className={`${display.variable} lg:hidden print:hidden fixed inset-0 z-50 flex`}>
           {/* Backdrop */}
           <div
             aria-hidden="true"
@@ -206,7 +206,7 @@ export function DashboardSidebar({
         data-collapsed={collapsed ? 'true' : 'false'}
         className={cn(
           display.variable,
-          'hidden lg:flex lg:sticky lg:top-0 lg:h-screen flex-shrink-0 flex-col justify-between overflow-hidden bg-gradient-to-b from-[#065f46] via-[#064e3b] to-[#043327] text-white shadow-xl shadow-emerald-950/20 transition-[width] duration-200 ease-in-out motion-reduce:transition-none',
+          'hidden lg:flex print:hidden lg:sticky lg:top-0 lg:h-screen flex-shrink-0 flex-col justify-between overflow-hidden bg-gradient-to-b from-[#065f46] via-[#064e3b] to-[#043327] text-white shadow-xl shadow-emerald-950/20 transition-[width] duration-200 ease-in-out motion-reduce:transition-none',
           collapsed ? 'w-20 rounded-tr-3xl' : 'w-64 xl:w-72 rounded-tr-[2.25rem]'
         )}
       >

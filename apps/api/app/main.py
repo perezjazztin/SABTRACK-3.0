@@ -1,3 +1,4 @@
+import asyncio
 import os
 os.environ.setdefault("DISABLE_SQLALCHEMY_CEXT", "1")
 
@@ -9,6 +10,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
+from app.core.database import SessionLocal
 from app.core.logging import setup_logging, logger
 from app.core.errors import (
     http_exception_handler,
@@ -17,6 +19,7 @@ from app.core.errors import (
     global_exception_handler,
 )
 from app.api.v1.router import api_router
+from app.modules.schedules.service import dispatch_due_schedule_reminders
 
 # Ensure all database models are registered in Base.metadata upon application initialization
 import app.modules.areas.models  # noqa: F401
@@ -27,6 +30,27 @@ import app.modules.schedules.models  # noqa: F401
 import app.modules.gamification.models  # noqa: F401
 import app.modules.announcements.models  # noqa: F401
 import app.modules.notifications.models  # noqa: F401
+
+
+def _run_schedule_reminder_tick() -> None:
+    """Executes one synchronous pass of due day-before and on-day schedule reminders."""
+    db = SessionLocal()
+    try:
+        dispatch_due_schedule_reminders(db)
+    finally:
+        db.close()
+
+
+async def _schedule_reminder_loop() -> None:
+    """Periodically dispatches day-before and collection-day reminder emails every 15 minutes."""
+    while True:
+        try:
+            await asyncio.to_thread(_run_schedule_reminder_tick)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error("Schedule reminder dispatch loop error: %s", exc)
+        await asyncio.sleep(900)
 
 
 # Lifespan context manager runs startup tasks before requests are accepted and cleanup tasks on shutdown.
@@ -43,9 +67,23 @@ async def lifespan(app: FastAPI):
         logger.info("Storage email directory verified: %s", settings.STORAGE_EMAIL_DIR)
     except Exception as exc:
         logger.error("Failed to initialize storage directory: %s", exc)
-    yield
-    # Shutdown logic executes when the application stops.
-    logger.info("Shutting down %s", settings.PROJECT_NAME)
+
+    reminder_task = None
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        reminder_task = asyncio.create_task(_schedule_reminder_loop())
+        logger.info("Automated schedule reminder loop started (checks every 15m for day-before and on-day pickups)")
+
+    try:
+        yield
+    finally:
+        if reminder_task:
+            reminder_task.cancel()
+            try:
+                await reminder_task
+            except asyncio.CancelledError:
+                pass
+        # Shutdown logic executes when the application stops.
+        logger.info("Shutting down %s", settings.PROJECT_NAME)
 
 
 # Initializes the FastAPI application instance with OpenAPI documentation metadata and lifecycle management.

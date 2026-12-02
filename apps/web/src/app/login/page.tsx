@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { getPortalBasePath } from '@/lib/portal-routes';
 import {
   AlertCircle,
   Camera,
@@ -22,10 +23,11 @@ const raleway = { className: 'font-sans' };
 
 const ADMIN_ROLES = ['BARANGAY_STAFF', 'BARANGAY_ADMIN'];
 
-// Role-based redirection path resolver directing staff to /admin and residents to /resident.
+// Role-based redirection path resolver directing admin to /admin, staff to /staff, and residents to /resident.
 function getRedirectPath(role: string): string {
-  if (ADMIN_ROLES.includes(role)) return '/admin';
-  if (role === 'RESIDENT') return '/resident';
+  if (role === 'BARANGAY_ADMIN' || role === 'BARANGAY_STAFF' || role === 'RESIDENT') {
+    return getPortalBasePath(role);
+  }
   return '/';
 }
 
@@ -36,6 +38,57 @@ function formatCountdown(totalSeconds: number): string {
     return `${mins}m ${secs < 10 ? '0' : ''}${secs}s`;
   }
   return `${secs}s`;
+}
+
+const LOCKOUT_STORAGE_KEY = 'sabtrack_login_lockouts';
+
+function normalizeEmailKey(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function readLockouts(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(LOCKOUT_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function getAccountLockoutRemaining(emailKey: string): number {
+  if (!emailKey) return 0;
+  const map = readLockouts();
+  const until = map[emailKey];
+  if (!until) return 0;
+  const remaining = Math.ceil((until - Date.now()) / 1000);
+  if (remaining <= 0) {
+    delete map[emailKey];
+    try {
+      localStorage.setItem(LOCKOUT_STORAGE_KEY, JSON.stringify(map));
+    } catch {}
+    return 0;
+  }
+  return remaining;
+}
+
+function setAccountLockout(emailKey: string, secs: number): void {
+  if (!emailKey) return;
+  const map = readLockouts();
+  map[emailKey] = Date.now() + secs * 1000;
+  try {
+    localStorage.setItem(LOCKOUT_STORAGE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function clearAccountLockout(emailKey: string): void {
+  if (!emailKey) return;
+  const map = readLockouts();
+  if (emailKey in map) {
+    delete map[emailKey];
+    try {
+      localStorage.setItem(LOCKOUT_STORAGE_KEY, JSON.stringify(map));
+    } catch {}
+  }
 }
 
 /* ---------- Shared styles (identical to register) ---------- */
@@ -109,6 +162,7 @@ export default function LoginPage() {
   const [expiredNotice, setExpiredNotice] = useState<string | null>(null);
   const [lockoutSeconds, setLockoutSeconds] = useState<number | null>(null);
 
+  const currentEmailKey = normalizeEmailKey(email);
   const isLockedOut = lockoutSeconds !== null && lockoutSeconds > 0;
   const isLockoutExpired = lockoutSeconds === 0;
 
@@ -122,6 +176,7 @@ export default function LoginPage() {
   useEffect(() => {
     if (typeof router.prefetch === 'function') {
       router.prefetch('/resident');
+      router.prefetch('/staff');
       router.prefetch('/admin');
     }
   }, [router]);
@@ -130,16 +185,22 @@ export default function LoginPage() {
   useEffect(() => {
     try {
       if (typeof window !== 'undefined') {
+        localStorage.removeItem('sabtrack_login_lockout_until');
         const params = new URLSearchParams(window.location.search);
         const queryEmail = params.get('email');
         const isRegistered = params.get('registered') === 'true';
+        const isReset = params.get('reset') === 'success';
 
         const storedEmail = queryEmail || localStorage.getItem('sabtrack_registered_email');
         if (storedEmail) {
           setEmail(storedEmail);
         }
 
-        if (isRegistered) {
+        if (isReset) {
+          setSuccessNotice(
+            'Password reset successfully! Please sign in with your new password.'
+          );
+        } else if (isRegistered) {
           setSuccessNotice(
             'Account registered successfully! Please enter your password or click Facial Verification to sign in.'
           );
@@ -156,58 +217,39 @@ export default function LoginPage() {
     }
   }, [sessionExpired]);
 
-  // Restore active lockout countdown on page load if still active
+  // Sync per-account lockout countdown whenever the entered account email changes
   useEffect(() => {
-    try {
-      const storedUntil = localStorage.getItem('sabtrack_login_lockout_until');
-      if (storedUntil) {
-        const until = parseInt(storedUntil, 10);
-        const remaining = Math.ceil((until - Date.now()) / 1000);
-        if (remaining > 0) {
-          setLockoutSeconds(remaining);
-          setErrorMessage(`Too many failed login attempts. Please wait ${remaining} seconds before retrying.`);
-        } else {
-          localStorage.removeItem('sabtrack_login_lockout_until');
-        }
-      }
-    } catch {
-      // Local storage unavailable
+    if (!currentEmailKey) {
+      setLockoutSeconds(null);
+      return;
     }
-  }, []);
+    const remaining = getAccountLockoutRemaining(currentEmailKey);
+    if (remaining > 0) {
+      setLockoutSeconds(remaining);
+      setErrorMessage(
+        `Too many failed login attempts. Please wait ${remaining} second${remaining === 1 ? '' : 's'} before retrying.`
+      );
+    } else {
+      setLockoutSeconds(null);
+      setErrorMessage((prev) =>
+        prev && /Too many failed login attempts|Lockout expired/i.test(prev) ? null : prev
+      );
+    }
+  }, [currentEmailKey]);
 
-  // Real-time decreasing countdown timer for rate limiting lockout
+  // Real-time decreasing countdown timer scoped to the currently locked account
   useEffect(() => {
-    if (!isLockedOut) {
+    if (!isLockedOut || !currentEmailKey) {
       return;
     }
 
     const timer = window.setInterval(() => {
-      setLockoutSeconds((prev) => {
-        try {
-          const storedUntil = localStorage.getItem('sabtrack_login_lockout_until');
-          if (storedUntil) {
-            const until = parseInt(storedUntil, 10);
-            const remaining = Math.ceil((until - Date.now()) / 1000);
-            if (remaining <= 0) {
-              localStorage.removeItem('sabtrack_login_lockout_until');
-              return 0;
-            }
-            return remaining;
-          }
-        } catch {}
-
-        if (prev === null || prev <= 1) {
-          try {
-            localStorage.removeItem('sabtrack_login_lockout_until');
-          } catch {}
-          return 0;
-        }
-        return prev - 1;
-      });
+      const remaining = getAccountLockoutRemaining(currentEmailKey);
+      setLockoutSeconds(remaining > 0 ? remaining : 0);
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [isLockedOut]);
+  }, [isLockedOut, currentEmailKey]);
 
   const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
@@ -231,38 +273,38 @@ export default function LoginPage() {
     }
   }, [loading, isLoggingOut, isAuthenticated, user, navigateTo]);
 
+  const applyAuthError = (err: unknown, emailKey: string, fallbackMessage: string) => {
+    const rawMessage = err instanceof Error && err.message ? err.message : fallbackMessage;
+    const match = rawMessage.match(/wait (\d+) seconds/i);
+    if (match) {
+      const secs = parseInt(match[1], 10);
+      setAccountLockout(emailKey, secs);
+      setLockoutSeconds(secs);
+    } else {
+      setLockoutSeconds(null);
+    }
+    setErrorMessage(rawMessage);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting || isLockedOut) return;
 
+    const attemptEmailKey = currentEmailKey;
     setIsSubmitting(true);
     setErrorMessage(null);
 
     try {
       const authenticatedUser = await login({ email: email.trim(), password });
-      try {
-        localStorage.removeItem('sabtrack_login_lockout_until');
-      } catch {}
+      clearAccountLockout(attemptEmailKey);
       // Keep loading state active during navigation
       navigateTo(getRedirectPath(authenticatedUser.role));
     } catch (err) {
-      const rawMessage =
-        err instanceof Error && err.message
-          ? err.message
-          : 'We could not sign you in. Please check your details and try again.';
-
-      const match = rawMessage.match(/wait (\d+) seconds/i);
-      if (match) {
-        const secs = parseInt(match[1], 10);
-        setLockoutSeconds(secs);
-        try {
-          localStorage.setItem('sabtrack_login_lockout_until', String(Date.now() + secs * 1000));
-        } catch {}
-      } else {
-        setLockoutSeconds(null);
-      }
-
-      setErrorMessage(rawMessage);
+      applyAuthError(
+        err,
+        attemptEmailKey,
+        'We could not sign you in. Please check your details and try again.'
+      );
       setPassword('');
       setIsSubmitting(false);
     }
@@ -280,6 +322,7 @@ export default function LoginPage() {
   };
 
   const handleOpenFaceLogin = () => {
+    if (isLockedOut) return;
     if (!email.trim()) {
       setErrorMessage('Please enter your Account Email above first so we can verify your face against your resident profile.');
       const emailInput = document.getElementById('email');
@@ -293,22 +336,21 @@ export default function LoginPage() {
   };
 
   const handleFaceLoginCapture = async (faceBlob: Blob) => {
+    const attemptEmailKey = currentEmailKey;
     setIsFaceModalOpen(false);
     setIsSubmitting(true);
     setErrorMessage(null);
 
     try {
       const authenticatedUser = await loginWithFace(email.trim(), faceBlob);
-      try {
-        localStorage.removeItem('sabtrack_login_lockout_until');
-      } catch {}
+      clearAccountLockout(attemptEmailKey);
       navigateTo(getRedirectPath(authenticatedUser.role));
     } catch (err) {
-      const rawMessage =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Facial verification login failed. Please try again or sign in with your password.';
-      setErrorMessage(rawMessage);
+      applyAuthError(
+        err,
+        attemptEmailKey,
+        'Facial verification login failed. Please try again or sign in with your password.'
+      );
       setIsSubmitting(false);
     }
   };
@@ -485,9 +527,17 @@ export default function LoginPage() {
 
             {/* Password */}
             <div>
-              <label htmlFor="password" className={labelClass}>
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="password" className="block text-sm font-semibold text-slate-800">
+                  Password
+                </label>
+                <Link
+                  href={`/forgot-password${email.trim() ? `?email=${encodeURIComponent(email.trim().toLowerCase())}` : ''}`}
+                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 hover:underline transition-colors"
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <div className="relative">
                 <input
                   id="password"

@@ -131,15 +131,20 @@ SABTRACK-3.0/
 │       │   └── types/                 # TypeScript type definitions
 │       ├── tests/                     # 29 Vitest UI component test suites (142 tests)
 │       └── package.json               # Node.js dependencies
-├── scripts/                           # Operational Batch Runners
+├── scripts/                           # Operational Batch & Seeder Runners
 │   ├── dev.bat                        # Concurrent full-stack dev server launcher
-│   ├── init-database.bat              # Setup & migrate PostgreSQL database
+│   ├── init-database.bat              # Migrate PostgreSQL schema & seed demo dataset
 │   ├── install-postgres.bat           # PostgreSQL installer helper
 │   ├── run-api.bat                    # Start backend server
 │   ├── run-web.bat                    # Start frontend server
 │   ├── run-tests.bat                  # Full automated test suite runner
-│   ├── seed-users.bat                 # Development demo account seeder
-│   └── seed-users.py                  # Seeder logic
+│   ├── seed-demo.bat                  # Unified complete demonstration dataset runner
+│   ├── seed-demo.py                   # Unified seed, verify, and cleanup CLI
+│   ├── seed-synthetic-reports.bat     # Synthetic 500-report analytics generator wrapper
+│   ├── seed-synthetic-reports.py      # Deterministic 90-day synthetic report generator
+│   ├── seed-users.bat                 # Baseline accounts & schedules seeder wrapper
+│   ├── seed-users.py                  # Baseline areas, role accounts, & schedules seeder
+│   └── verify-synthetic-data.py       # Portable analytics & integrity verification suite
 ├── .gitignore                         # Project ignore specifications
 ├── docker-compose.yml                 # Database & container configuration
 └── README.md                          # Primary project documentation
@@ -147,30 +152,99 @@ SABTRACK-3.0/
 
 ---
 
-## 5. Local Quick Start (Windows)
+## 5. Local Quick Start & Team Synchronization
 
 ### Prerequisites
 
-- **Python 3.13+** installed
+- **Python 3.13+** installed (with virtual environment at `apps/api/.venv`)
 - **Node.js v22+** installed
 - **Git** installed
-- **PostgreSQL 16** (or run `.\scripts\install-postgres.bat`)
+- **PostgreSQL 16+** (or run `.\scripts\install-postgres.bat`)
 
-### Setup Steps
+### 1. Configure Local PostgreSQL via Environment Variables
+
+Copy the example environment file and adjust `DATABASE_URL` to match your local PostgreSQL username, password, host, port, and database name:
+
+```cmd
+copy apps\api\.env.example apps\api\.env
+```
+
+`apps/api/.env` is gitignored — never commit `.env` files, database dumps, or real credentials. Both the API server and all seeding scripts read `DATABASE_URL` from shell environment variables first, then `apps\api\.env` (or `ENV_FILE`).
+
+Optional deterministic seeder environment variables (also configurable via CLI flags):
+- `DEV_SEED_PASSWORD` — overrides the default development-only password for seeded demo accounts.
+- `SEED_RANDOM_SEED` — fixes the PRNG seed (default: `20261202`).
+- `SEED_REFERENCE_DATE` — fixes the UTC reference date (`YYYY-MM-DD` or ISO-8601 datetime) so teammates generate byte-for-byte identical historical timelines.
+
+### 2. Initialize, Migrate, and Seed in One Step
 
 ```cmd
 REM 1. Clone repository
 git clone https://github.com/perezjazztin/SABTRACK-3.0.git
 cd SABTRACK-3.0
 
-REM 2. Initialize and migrate the PostgreSQL database
+REM 2. Run Alembic migrations and seed the complete demonstration dataset
 .\scripts\init-database.bat
 
-REM 3. Seed demonstration accounts (Development)
-.\scripts\seed-users.bat
-
-REM 4. Launch both Backend and Frontend concurrently
+REM 3. Launch both Backend and Frontend concurrently
 .\scripts\dev.bat
+```
+
+### 3. Seeding, Reproducibility, Verification, and Cleanup Commands
+
+When pulling subsequent backend updates or database migrations from GitHub, **always apply migrations first** before re-seeding:
+
+```cmd
+cd apps\api
+.\.venv\Scripts\python.exe -m alembic upgrade head
+cd ..\..
+```
+
+#### Generate Complete Demonstration Dataset (Idempotent)
+
+Generates all 7 Barangay Sabang / demo areas, the 3 role-based demo accounts plus 154 synthetic community accounts (`@sabtrack.example`), collection schedules, advisories, announcements, rewards catalog, initiatives, 1,200 deterministic 180-day waste reports with status histories, 400 participation claims, `SAB-Points` ledger transactions, redemptions, and notifications while preserving any existing real user accounts and non-demo records:
+
+```cmd
+.\scripts\seed-demo.bat
+```
+
+Cross-platform Python equivalent with optional deterministic flags:
+
+```cmd
+.\apps\api\.venv\Scripts\python.exe scripts\seed-demo.py --seed 20261202 --reference-date 2026-12-02 --trend realistic
+```
+
+Useful flags:
+- `--trend {realistic,upward,downward,stable,irregular,sparse}` — tests multi-phase, rising, declining, or stationary OLS regression trajectories (default: `realistic`).
+- `--seed <int>` — fixed random seed for reproducible generation (default: `20261202`).
+- `--reference-date <YYYY-MM-DD>` — anchors the 180-day historical window to a fixed UTC date (defaults to today's UTC date when omitted so recent trends align with the current day).
+- `--no-force` — skips replacing existing demo reports if already seeded.
+- `--dry-run` — checks schema readiness and existing counts without modifying the database.
+
+#### Verify Seeded Data & Business Analytics
+
+Run the portable database, analytics, and multi-scenario verification suite (pass `--check-idempotency` to re-run seeding and verify zero duplicates):
+
+```cmd
+REM Verify current database, gamification, notifications, & analytics benchmarks
+.\apps\api\.venv\Scripts\python.exe scripts\verify-synthetic-data.py
+
+REM Full verification including idempotent re-seeding check
+.\apps\api\.venv\Scripts\python.exe scripts\verify-synthetic-data.py --check-idempotency
+```
+
+#### Clean Up Synthetic Demonstration Data
+
+Safely removes synthetic demonstration records (`is_demo_data=True` and `@sabtrack.example` synthetic accounts) while preserving all real user accounts, non-demo reports, schedules, and manual records:
+
+```cmd
+.\scripts\seed-demo.bat --clean
+```
+
+Preview what cleanup would remove without modifying the database:
+
+```cmd
+.\scripts\seed-demo.bat --clean --dry-run
 ```
 
 ### Service Endpoints
@@ -184,7 +258,7 @@ REM 4. Launch both Backend and Frontend concurrently
 
 ## 6. Demonstration Accounts
 
-Navigate to [http://localhost:3000/login](http://localhost:3000/login) to evaluate the system under any of the 3 role-isolated access levels:
+Navigate to [http://localhost:3000/login](http://localhost:3000/login) to evaluate the system under any of the 3 role-isolated access levels (development-only; password configurable via `DEV_SEED_PASSWORD`):
 
 
 | Role               | Email                          | Password               | Access Scope                                                                          |
@@ -192,6 +266,8 @@ Navigate to [http://localhost:3000/login](http://localhost:3000/login) to evalua
 | **Resident**       | `resident.demo@sabtrack.local` | `SabtrackDevPass2026!` | Resident Portal, Incident Reporting, SAB-Points, Awareness Hub, Schedules             |
 | **Barangay Staff** | `staff.demo@sabtrack.local`    | `SabtrackDevPass2026!` | Staff Console, Incident Review &amp; Verification, Announcements, View-Only Analytics |
 | **Barangay Admin** | `admin.demo@sabtrack.local`    | `SabtrackDevPass2026!` | Admin Console, Full Analytics, Memorandum Export, User Management, Schedules          |
+
+An additional 154 synthetic community accounts (`@sabtrack.example` residents, staff, and admin) are also generated so the User Management directory, Leaderboard, and Waste Reports views reflect realistic multi-user activity.
 
 
 ---

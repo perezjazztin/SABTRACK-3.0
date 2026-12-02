@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import { Bricolage_Grotesque, Figtree } from 'next/font/google';
 import { useAuth } from '@/lib/auth-context';
+import { getPortalBasePath } from '@/lib/portal-routes';
 import {
   ArrowRight,
   Leaf,
@@ -64,6 +65,8 @@ export const Header: React.FC = () => {
   const isPortalRoute =
     pathname === '/resident' ||
     pathname.startsWith('/resident/') ||
+    pathname === '/staff' ||
+    pathname.startsWith('/staff/') ||
     pathname === '/admin' ||
     pathname.startsWith('/admin/');
   const isLanding = pathname === '' || pathname === '/' || pathname.startsWith('/#');
@@ -381,10 +384,10 @@ export const Header: React.FC = () => {
                       </Link>
                     )}
 
-                    {/* STAFF navigates to Staff Console, ADMIN to Admin Console */}
+                    {/* STAFF navigates to /staff, ADMIN to /admin */}
                     {['BARANGAY_STAFF', 'BARANGAY_ADMIN'].includes(user.role) && (
                       <Link
-                        href="/admin"
+                        href={getPortalBasePath(user.role)}
                         className={`inline-flex items-center rounded-full px-4 py-2.5 text-sm font-bold transition-colors ${t.portal} ${ring}`}
                       >
                         <ShieldAlert className={`mr-1.5 h-4 w-4 ${t.portalIcon}`} aria-hidden="true" />
@@ -510,7 +513,7 @@ export const Header: React.FC = () => {
                   )}
                   {['BARANGAY_STAFF', 'BARANGAY_ADMIN'].includes(user.role) && (
                     <Link
-                      href="/admin"
+                      href={getPortalBasePath(user.role)}
                       onClick={() => setMobileMenuOpen(false)}
                       className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-sm font-bold ${t.portal} ${ring}`}
                     >

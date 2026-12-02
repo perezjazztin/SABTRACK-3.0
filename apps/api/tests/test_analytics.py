@@ -156,6 +156,26 @@ def test_descriptive_aggregations_filters_and_insufficient_data_suppression(clie
             description="Claim reward",
         )
     )
+    demo_claim = ParticipationClaim(
+        resident_id=1,
+        activity_title="Synthetic Demo Cleanup",
+        description="Demo claim",
+        activity_type=ClaimActivityType.COMMUNITY_CLEANUP,
+        points_requested=100,
+        status=ClaimStatus.APPROVED,
+        is_demo_data=True,
+    )
+    db.add(demo_claim)
+    db.flush()
+    db.add(
+        PointsLedger(
+            resident_id=1,
+            points=100,
+            transaction_type=TransactionType.CLAIM_AWARD,
+            claim_id=demo_claim.id,
+            description="Synthetic claim reward",
+        )
+    )
     db.commit()
     db.close()
 
@@ -193,6 +213,18 @@ def test_descriptive_aggregations_filters_and_insufficient_data_suppression(clie
     assert data_prod["descriptive"]["top_locations"][0]["count"] == 2
     assert data_prod["community_engagement"]["claim_approval_rate_pct"] == 100.0
     assert data_prod["community_engagement"]["total_points_distributed"] == 50
+
+    # 3. Demo-only filter isolates synthetic records (excludes production records)
+    res_demo = client.get(
+        "/api/v1/analytics/overview?dataset_mode=demo",
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
+    )
+    assert res_demo.status_code == 200
+    data_demo = res_demo.json()
+    assert data_demo["total_reports"] == 1
+    assert data_demo["dataset_profile"]["is_demonstration_only"] is True
+    assert data_demo["community_engagement"]["total_points_distributed"] == 100
 
 
 def test_ols_modeling_leakage_prevention_and_validation_math():
@@ -356,3 +388,101 @@ def test_end_to_end_multiweek_analytics_validation_prescriptive_and_simulator(cl
         ).status_code
         == 403
     )
+
+
+def test_filtered_narrative_summary_and_simulator_consistency(client: TestClient):
+    """Verifies narrative-summary and prescriptive/simulate honor active filters and match overview span_days."""
+    db = TestingSessionLocal()
+    now = datetime.now(timezone.utc)
+    area1 = Area(code="PRK-01", name="Purok 1 Centro", is_active=True, is_demo_data=False)
+    area2 = Area(code="PRK-02", name="Purok 2 Riverside", is_active=True, is_demo_data=False)
+    area3 = Area(code="PRK-03", name="Purok 3 Empty", is_active=True, is_demo_data=False)
+    db.add_all([area1, area2, area3])
+    db.commit()
+    db.refresh(area1)
+    db.refresh(area2)
+    db.refresh(area3)
+    a1_id, a2_id, a3_id = area1.id, area2.id, area3.id
+
+    db.add_all([
+        Report(
+            resident_id=1,
+            area_id=a1_id,
+            category=ReportCategory.UNCOLLECTED_GARBAGE,
+            title="Area 1 recent",
+            description="Recent",
+            location_text="Zone 1",
+            status=ReportStatus.SUBMITTED,
+            is_demo_data=False,
+            created_at=now - timedelta(days=1),
+        ),
+        Report(
+            resident_id=1,
+            area_id=a2_id,
+            category=ReportCategory.ILLEGAL_DUMPING,
+            title="Area 2 old",
+            description="Old",
+            location_text="Zone 2",
+            status=ReportStatus.RESOLVED,
+            is_demo_data=False,
+            created_at=now - timedelta(days=20),
+            updated_at=now - timedelta(days=19),
+        ),
+    ])
+    db.commit()
+    db.close()
+
+    csrf_admin, cookie_admin = _login(client, "admin@sabtrack.test")
+
+    # Filtered overview (days=30, area1, lowercase category)
+    ov_res = client.get(
+        f"/api/v1/analytics/overview?days=30&area_id={a1_id}&category=uncollected_garbage&horizon_days=14",
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
+    )
+    assert ov_res.status_code == 200
+    ov = ov_res.json()
+    assert ov["total_reports"] == 1
+    default_scen = ov["prescriptive"]["default_scenario"]
+
+    # Matching simulate call with default assumptions must match default_scenario exactly
+    sim_res = client.post(
+        f"/api/v1/analytics/prescriptive/simulate?days=30&area_id={a1_id}&category=uncollected_garbage&horizon_days=14",
+        json={
+            "assumed_daily_resolution_capacity": default_scen["assumed_daily_resolution_capacity"],
+            "influx_adjustment_pct": default_scen["influx_adjustment_pct"],
+            "backlog_focus_share_pct": default_scen["backlog_focus_share_pct"],
+        },
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
+    )
+    assert sim_res.status_code == 200
+    sim = sim_res.json()
+    assert sim["actual_historical_daily_influx"] == default_scen["actual_historical_daily_influx"]
+    assert sim["actual_historical_daily_resolution"] == default_scen["actual_historical_daily_resolution"]
+
+    # Narrative summary must reflect the filtered area1 scope (1 report, Purok 1 Centro), not all 2 reports
+    orig_key = settings.GEMINI_API_KEY
+    settings.GEMINI_API_KEY = ""
+    try:
+        nar_res = client.post(
+            f"/api/v1/analytics/narrative-summary?days=30&area_id={a1_id}&category=uncollected_garbage&horizon_days=14",
+            headers={"x-csrf-token": csrf_admin},
+            cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
+        )
+        assert nar_res.status_code == 200
+        nar = nar_res.json()
+        assert nar["metrics_snapshot"]["total_reports"] == 1
+        assert nar["metrics_snapshot"]["primary_hotspot"] == "Purok 1 Centro"
+        assert nar["metrics_snapshot"]["forecast_horizon_days"] == 14
+    finally:
+        settings.GEMINI_API_KEY = orig_key
+
+    # Filtering to empty area3 must keep area3 label rather than 'Unspecified Purok'
+    empty_ov = client.get(
+        f"/api/v1/analytics/overview?area_id={a3_id}",
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
+    ).json()
+    assert empty_ov["total_reports"] == 0
+    assert empty_ov["predictive"]["area_forecasts"][0]["area_name"] == "Purok 3 Empty"

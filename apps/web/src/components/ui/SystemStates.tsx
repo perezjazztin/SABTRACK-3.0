@@ -33,6 +33,96 @@ const DISPLAY_CLS = 'font-[family-name:var(--font-display)]';
 const SURFACE_CARD =
   'rounded-3xl border border-emerald-900/10 bg-white/95 shadow-[0_16px_42px_-20px_rgba(6,78,59,0.24)]';
 
+const PRIMARY_ACTION_CLS =
+  'inline-flex items-center justify-center gap-1.5 rounded-2xl bg-[#0b5d3f] px-5 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#084c33] disabled:opacity-50';
+
+const SECONDARY_ACTION_CLS =
+  'inline-flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50';
+
+type StatusTone = 'emerald' | 'amber' | 'rose';
+
+const STATUS_TONE_STYLES: Record<StatusTone, { icon: string; badge: string }> = {
+  emerald: {
+    icon: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+    badge: 'bg-[#b6f23a] text-emerald-950 ring-[#9fd827]',
+  },
+  amber: {
+    icon: 'bg-amber-50 text-amber-700 ring-amber-200',
+    badge: 'bg-amber-50 text-amber-800 ring-amber-200',
+  },
+  rose: {
+    icon: 'bg-rose-50 text-rose-600 ring-rose-200',
+    badge: 'bg-rose-50 text-rose-700 ring-rose-200',
+  },
+};
+
+function StatusStateCard({
+  icon: Icon,
+  tone,
+  badge,
+  title,
+  message,
+  details,
+  actions,
+  role,
+  ariaLive,
+}: {
+  icon: React.ElementType;
+  tone: StatusTone;
+  badge: string;
+  title: string;
+  message: React.ReactNode;
+  details?: React.ReactNode;
+  actions?: React.ReactNode;
+  role?: 'alert' | 'status';
+  ariaLive?: 'polite' | 'assertive';
+}) {
+  const styles = STATUS_TONE_STYLES[tone];
+
+  return (
+    <div
+      role={role}
+      aria-live={ariaLive}
+      className={cn(
+        displayFont.variable,
+        SURFACE_CARD,
+        'mx-auto my-12 w-full max-w-lg p-8 sm:p-10 text-center space-y-5 sab-page-enter'
+      )}
+    >
+      <div
+        className={cn(
+          'mx-auto flex h-14 w-14 items-center justify-center rounded-3xl ring-1',
+          styles.icon
+        )}
+      >
+        <Icon className="h-7 w-7" aria-hidden="true" />
+      </div>
+      <div className="space-y-2">
+        <span
+          className={cn(
+            'inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-wider ring-1',
+            styles.badge
+          )}
+        >
+          {badge}
+        </span>
+        <h1 className={cn(DISPLAY_CLS, 'text-2xl font-extrabold text-emerald-950')}>
+          {title}
+        </h1>
+        <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">
+          {message}
+        </p>
+      </div>
+      {details}
+      {actions && (
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+          {actions}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SkeletonBlock({ className }: { className?: string }) {
   return (
     <div
@@ -372,161 +462,110 @@ export function AuthStateCard({
 }) {
   if (variant === 'signing_out') {
     return (
-      <div
+      <StatusStateCard
         role="status"
-        aria-live="polite"
-        className={cn(
-          displayFont.variable,
-          SURFACE_CARD,
-          'mx-auto my-16 max-w-md p-8 text-center space-y-4 sab-page-enter'
-        )}
-      >
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 ring-1 ring-emerald-900/10">
-          <LogOut className="h-5 w-5" aria-hidden="true" />
-        </div>
-        <h3 className={cn(DISPLAY_CLS, 'text-lg font-extrabold text-emerald-950')}>
-          Signing out securely…
-        </h3>
-        <p className="text-xs leading-relaxed text-slate-600">
-          Closing your active SABTRACK session and clearing portal credentials.
-        </p>
-      </div>
+        ariaLive="polite"
+        icon={LogOut}
+        tone="emerald"
+        badge="Closing Session"
+        title="Signing out securely…"
+        message="Closing your active SABTRACK session and clearing portal credentials."
+      />
     );
   }
 
   if (variant === 'session_expired' || variant === 'unauthenticated') {
     const isExpired = variant === 'session_expired';
     return (
-      <div
-        className={cn(
-          displayFont.variable,
-          SURFACE_CARD,
-          'mx-auto my-14 max-w-md p-8 text-center space-y-5 sab-page-enter'
-        )}
-      >
-        <div
-          className={cn(
-            'mx-auto flex h-13 w-13 items-center justify-center rounded-2xl ring-1',
-            isExpired
-              ? 'bg-amber-50 text-amber-700 ring-amber-200'
-              : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-          )}
-        >
-          {isExpired ? (
-            <Clock className="h-6 w-6" aria-hidden="true" />
-          ) : (
-            <Lock className="h-6 w-6" aria-hidden="true" />
-          )}
-        </div>
-        <div className="space-y-1.5">
-          <h3 className={cn(DISPLAY_CLS, 'text-lg font-extrabold text-slate-900')}>
-            {isExpired ? 'Your session has expired' : 'Authentication Required'}
-          </h3>
-          <p className="text-xs leading-relaxed text-slate-600">
-            {isExpired
-              ? 'For your account security, your previous sign-in session ended. Please sign in again to continue.'
-              : `Please sign in to your Barangay Sabang account to access ${moduleName}.`}
-          </p>
-        </div>
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
-          <Link
-            href={isExpired ? '/login?expired=1' : '/login'}
-            className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-2xl bg-[#0b5d3f] px-5 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#084c33]"
-          >
-            <LogIn className="h-4 w-4" aria-hidden="true" />
-            Sign in to Your Account
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50"
-          >
-            <Home className="h-3.5 w-3.5" aria-hidden="true" />
-            Home
-          </Link>
-        </div>
-      </div>
+      <StatusStateCard
+        icon={isExpired ? Clock : Lock}
+        tone={isExpired ? 'amber' : 'emerald'}
+        badge={isExpired ? '401 • Session Expired' : '401 • Sign In Required'}
+        title={isExpired ? 'Your session has expired' : 'Authentication Required'}
+        message={
+          isExpired
+            ? 'For your account security, your previous sign-in session ended. Please sign in again to continue.'
+            : `Please sign in to your Barangay Sabang account to access ${moduleName}.`
+        }
+        actions={
+          <>
+            <Link
+              href={isExpired ? '/login?expired=1' : '/login'}
+              className={PRIMARY_ACTION_CLS}
+            >
+              <LogIn className="h-4 w-4" aria-hidden="true" />
+              Sign in to Your Account
+            </Link>
+            <Link href="/" className={SECONDARY_ACTION_CLS}>
+              <Home className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+              Home
+            </Link>
+          </>
+        }
+      />
     );
   }
 
   const isRoleDeny = variant === 'forbidden_role';
 
   return (
-    <div
-      className={cn(
-        displayFont.variable,
-        'mx-auto my-12 max-w-lg rounded-3xl border bg-white/95 p-7 sm:p-8 shadow-[0_18px_42px_-20px_rgba(15,23,42,0.2)] space-y-5 sab-page-enter',
-        isRoleDeny ? 'border-rose-200' : 'border-amber-200'
-      )}
-    >
-      <div className="flex items-start gap-3.5">
-        <div
-          className={cn(
-            'flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl',
-            isRoleDeny ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700'
+    <StatusStateCard
+      role="alert"
+      icon={ShieldAlert}
+      tone={isRoleDeny ? 'rose' : 'amber'}
+      badge={isRoleDeny ? '403 — Access Forbidden' : '403 — Missing Permission'}
+      title={
+        isRoleDeny
+          ? 'Access to this workspace is restricted'
+          : 'Additional permission required'
+      }
+      message={
+        isRoleDeny ? (
+          'Your current account role cannot open this workspace.'
+        ) : (
+          <>
+            Your role does not hold the required authorization to access{' '}
+            <span className="font-semibold text-slate-800">{moduleName}</span>.
+          </>
+        )
+      }
+      details={
+        isRoleDeny ? (
+          <div className="rounded-2xl border border-rose-200/80 bg-rose-50/70 p-4 text-xs text-rose-900 space-y-1.5">
+            <p>
+              Signed in as <span className="font-mono font-semibold">{userEmail}</span> (
+              <span className="font-mono font-semibold">{userRole}</span>).
+            </p>
+            <p>
+              Viewing <span className="font-semibold">{moduleName}</span> is limited to{' '}
+              <span className="font-mono font-semibold">{requiredRoleText}</span> accounts.
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900">
+            Required capability: <code className="font-mono font-semibold">{requiredPermission}</code>
+          </div>
+        )
+      }
+      actions={
+        <>
+          {onSwitchAccount && (
+            <button
+              type="button"
+              onClick={onSwitchAccount}
+              disabled={switching}
+              className={PRIMARY_ACTION_CLS}
+            >
+              {switching ? 'Signing out...' : 'Switch Account'}
+            </button>
           )}
-        >
-          <ShieldAlert className="h-6 w-6" aria-hidden="true" />
-        </div>
-        <div>
-          <h3
-            className={cn(
-              DISPLAY_CLS,
-              'text-base font-extrabold',
-              isRoleDeny ? 'text-rose-950' : 'text-amber-950'
-            )}
-          >
-            {isRoleDeny ? '403 — Access Forbidden' : '403 — Missing Permission'}
-          </h3>
-          <p className={cn('text-xs mt-0.5', isRoleDeny ? 'text-rose-700' : 'text-amber-800')}>
-            {isRoleDeny ? (
-              'Your current account role cannot open this workspace.'
-            ) : (
-              <>
-                Required capability: <code className="font-mono">{requiredPermission}</code>
-              </>
-            )}
-          </p>
-        </div>
-      </div>
-
-      {isRoleDeny ? (
-        <div className="rounded-2xl border border-rose-100 bg-rose-50/70 p-4 text-xs text-rose-900 space-y-1.5">
-          <p>
-            Signed in as <span className="font-mono font-semibold">{userEmail}</span> (
-            <span className="font-mono font-semibold">{userRole}</span>).
-          </p>
-          <p>
-            Viewing <span className="font-semibold">{moduleName}</span> is limited to{' '}
-            <span className="font-mono font-semibold">{requiredRoleText}</span> accounts.
-          </p>
-        </div>
-      ) : (
-        <p className="text-xs leading-relaxed text-slate-600">
-          Your role does not hold the required authorization to access{' '}
-          <span className="font-semibold text-slate-800">{moduleName}</span>.
-        </p>
-      )}
-
-      <div className="flex flex-col sm:flex-row items-center gap-2.5 pt-1">
-        <Link
-          href={portalHref}
-          className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50"
-        >
-          {isRoleDeny ? 'Return to Authorized Portal' : 'Return to Authorized Dashboard'}
-          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-        </Link>
-        {onSwitchAccount && (
-          <button
-            type="button"
-            onClick={onSwitchAccount}
-            disabled={switching}
-            className="inline-flex w-full sm:w-auto items-center justify-center rounded-2xl bg-[#0b5d3f] px-5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#084c33] disabled:opacity-50"
-          >
-            {switching ? 'Signing out...' : 'Switch Account'}
-          </button>
-        )}
-      </div>
-    </div>
+          <Link href={portalHref} className={SECONDARY_ACTION_CLS}>
+            {isRoleDeny ? 'Return to Authorized Portal' : 'Return to Authorized Dashboard'}
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </>
+      }
+    />
   );
 }
 
@@ -551,46 +590,28 @@ export function SystemErrorState({
     kind === 'network' ? WifiOff : kind === 'analytics' ? BarChart3 : AlertTriangle;
 
   return (
-    <div
+    <StatusStateCard
       role="alert"
-      className={cn(
-        displayFont.variable,
-        SURFACE_CARD,
-        'mx-auto my-8 max-w-lg p-7 sm:p-8 text-center space-y-5 sab-page-enter'
-      )}
-    >
-      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600 ring-1 ring-rose-200">
-        <Icon className="h-6 w-6" aria-hidden="true" />
-      </div>
-      <div className="space-y-1.5">
-        <span className="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-rose-700 ring-1 ring-rose-200">
-          Status {code}
-        </span>
-        <h2 className={cn(DISPLAY_CLS, 'text-lg font-extrabold text-slate-900')}>
-          {title}
-        </h2>
-        <p className="text-xs leading-relaxed text-slate-600">{message}</p>
-      </div>
-      <div className="flex flex-wrap items-center justify-center gap-2.5">
-        {onRetry && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex items-center gap-1.5 rounded-2xl bg-[#0b5d3f] px-5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#084c33]"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Try Again
-          </button>
-        )}
-        <Link
-          href={homeHref}
-          className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50"
-        >
-          <Home className="h-3.5 w-3.5" aria-hidden="true" />
-          {homeLabel}
-        </Link>
-      </div>
-    </div>
+      icon={Icon}
+      tone="rose"
+      badge={`Status ${code}`}
+      title={title}
+      message={message}
+      actions={
+        <>
+          {onRetry && (
+            <button type="button" onClick={onRetry} className={PRIMARY_ACTION_CLS}>
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              Try Again
+            </button>
+          )}
+          <Link href={homeHref} className={SECONDARY_ACTION_CLS}>
+            <Home className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+            {homeLabel}
+          </Link>
+        </>
+      }
+    />
   );
 }
 
@@ -602,54 +623,32 @@ export function NotFoundState({
   portalHref?: string;
 }) {
   return (
-    <div
-      className={cn(
-        displayFont.variable,
-        SURFACE_CARD,
-        'mx-auto my-14 max-w-lg p-8 sm:p-10 text-center space-y-5 sab-page-enter'
-      )}
-    >
-      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-3xl bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">
-        <FileSearch className="h-7 w-7" aria-hidden="true" />
-      </div>
-      <div className="space-y-2">
-        <span className="inline-flex items-center gap-1 rounded-full bg-[#b6f23a] px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-emerald-950">
-          404 &bull; Page Not Found
-        </span>
-        <h1 className={cn(DISPLAY_CLS, 'text-2xl font-extrabold text-emerald-950')}>
-          We couldn&apos;t find that page
-        </h1>
-        <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">
-          The link may have moved or been mistyped. Choose a verified Barangay Sabang destination below.
-        </p>
-      </div>
-      <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-        <Link
-          href={homeHref}
-          className="inline-flex items-center gap-1.5 rounded-2xl bg-[#0b5d3f] px-5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#084c33]"
-        >
-          <Home className="h-4 w-4" aria-hidden="true" />
-          Go to Home
-        </Link>
-        {portalHref ? (
-          <Link
-            href={portalHref}
-            className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50"
-          >
-            <Compass className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-            Return to Portal
+    <StatusStateCard
+      icon={FileSearch}
+      tone="emerald"
+      badge="404 • Page Not Found"
+      title="We couldn't find that page"
+      message="The link may have moved or been mistyped. Choose a verified Barangay Sabang destination below."
+      actions={
+        <>
+          <Link href={homeHref} className={PRIMARY_ACTION_CLS}>
+            <Home className="h-4 w-4" aria-hidden="true" />
+            Go to Home
           </Link>
-        ) : (
-          <Link
-            href="/login"
-            className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50"
-          >
-            <LogIn className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-            Sign In
-          </Link>
-        )}
-      </div>
-    </div>
+          {portalHref ? (
+            <Link href={portalHref} className={SECONDARY_ACTION_CLS}>
+              <Compass className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+              Return to Portal
+            </Link>
+          ) : (
+            <Link href="/login" className={SECONDARY_ACTION_CLS}>
+              <LogIn className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+              Sign In
+            </Link>
+          )}
+        </>
+      }
+    />
   );
 }
 

@@ -15,6 +15,7 @@ vi.mock('next/navigation', () => ({
 describe('LoginPage Role-Based Redirection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     Object.defineProperty(navigator, 'mediaDevices', {
       writable: true,
       value: {
@@ -67,7 +68,7 @@ describe('LoginPage Role-Based Redirection', () => {
         email: 'staff.demo@sabtrack.local',
         password: 'SabtrackDevPass2026!',
       });
-      expect(mockPush).toHaveBeenCalledWith('/admin');
+      expect(mockPush).toHaveBeenCalledWith('/staff');
     });
   });
 
@@ -305,5 +306,110 @@ describe('LoginPage Role-Based Redirection', () => {
       expect(calledEmail).toBe('resident.face@sabtrack.local');
       expect(mockPush).toHaveBeenCalledWith('/resident');
     });
+  });
+
+  it('renders Forgot password link pointing to /forgot-password', () => {
+    vi.spyOn(authContext, 'useAuth').mockReturnValue({
+      user: null,
+      permissions: [],
+      loading: false,
+      error: null,
+      isAuthenticated: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+      hasPermission: vi.fn(),
+      hasRole: vi.fn(),
+      refreshSession: vi.fn(),
+    });
+
+    render(<LoginPage />);
+
+    const forgotLink = screen.getByRole('link', { name: /Forgot password\?/i });
+    expect(forgotLink).toHaveAttribute('href', '/forgot-password');
+  });
+
+  it('scopes the 15-minute lockout countdown to the locked account only so user can still sign in to another account', async () => {
+    vi.useFakeTimers();
+    const mockLogin = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error('Too many failed login attempts. Please wait 900 seconds before retrying.')
+      )
+      .mockResolvedValueOnce({
+        id: 2,
+        email: 'other.resident@sabtrack.local',
+        role: 'RESIDENT',
+        full_name: 'Other Resident',
+        is_active: true,
+        created_at: new Date().toISOString(),
+      });
+
+    vi.spyOn(authContext, 'useAuth').mockReturnValue({
+      user: null,
+      permissions: [],
+      loading: false,
+      error: null,
+      isAuthenticated: false,
+      login: mockLogin,
+      logout: vi.fn(),
+      hasPermission: vi.fn(),
+      hasRole: vi.fn(),
+      refreshSession: vi.fn(),
+    });
+
+    render(<LoginPage />);
+
+    // 1. Trigger 15-min (900s) lockout on first account
+    fireEvent.change(screen.getByLabelText(/Account Email/i), {
+      target: { value: 'locked.user@sabtrack.local' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'WrongPassword123!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(screen.getByText(/15m 00s/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Wait 900s/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Facial Verification Sign In/i })).toBeDisabled();
+
+    // 2. Switch to another account -> lockout clears and user can sign in
+    fireEvent.change(screen.getByLabelText(/Account Email/i), {
+      target: { value: 'other.resident@sabtrack.local' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'ValidSecret123!' },
+    });
+
+    expect(screen.queryByText(/Cooldown remaining:/i)).not.toBeInTheDocument();
+    const signInBtn = screen.getByRole('button', { name: /^Sign In$/i });
+    expect(signInBtn).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Facial Verification Sign In/i })).toBeEnabled();
+
+    // 3. Switch back to locked account -> its active countdown is preserved
+    await vi.advanceTimersByTimeAsync(5000);
+    fireEvent.change(screen.getByLabelText(/Account Email/i), {
+      target: { value: 'locked.user@sabtrack.local' },
+    });
+    expect(screen.getByText(/Cooldown remaining:/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Wait 895s/i })).toBeDisabled();
+
+    // 4. Switch to the other account again and sign in successfully
+    fireEvent.change(screen.getByLabelText(/Account Email/i), {
+      target: { value: 'other.resident@sabtrack.local' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'ValidSecret123!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(mockLogin).toHaveBeenLastCalledWith({
+      email: 'other.resident@sabtrack.local',
+      password: 'ValidSecret123!',
+    });
+    expect(mockPush).toHaveBeenCalledWith('/resident');
+
+    vi.useRealTimers();
   });
 });

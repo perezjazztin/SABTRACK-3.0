@@ -40,20 +40,8 @@ const STATUS_CONFIG: Record<ReportStatus, { label: string; badgeClass: string; i
 
 // Resident portal page for submitting waste incident reports and tracking resolution status.
 function ResidentReportsContent() {
-  let router: ReturnType<typeof useRouter> | null = null;
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    router = useRouter();
-  } catch {
-    router = null;
-  }
-  let searchParams: URLSearchParams | null = null;
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    searchParams = useSearchParams();
-  } catch {
-    searchParams = null;
-  }
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
   // State variables for submitted reports list, modal toggle, and filter criteria.
 const FLOW: { key: ReportStatus; label: string }[] = [

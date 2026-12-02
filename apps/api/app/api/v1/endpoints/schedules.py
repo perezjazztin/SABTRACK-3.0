@@ -5,6 +5,7 @@ from app.modules.notifications.service import email_service
 from app.modules.notifications.user_notifications import (
     create_notifications_for_users,
     get_active_user_ids_by_roles,
+    resolve_entity_notifications,
 )
 from sqlalchemy.orm import Session
 from sqlalchemy import select
@@ -36,6 +37,8 @@ from app.modules.schedules.service import (
     deactivate_schedule,
     create_advisory,
     get_advisories,
+    deactivate_advisory,
+    subscribe_schedule_reminder,
 )
 
 router = APIRouter()
@@ -101,6 +104,7 @@ def create_schedule_endpoint(
     response_model=ScheduleRead,
     status_code=status.HTTP_200_OK,
     summary="Update collection schedule (Admin only)",
+    dependencies=[Depends(verify_csrf)],
 )
 def update_schedule_endpoint(
     schedule_id: int,
@@ -194,16 +198,19 @@ def subscribe_schedule_notification_endpoint(
     db: Session = Depends(get_db),
 ):
     """Register an email address to receive collection day reminders for a schedule slot."""
-    target_email = payload.email.strip() if payload.email and payload.email.strip() else None
+    target_email = payload.email.strip().lower() if payload.email and payload.email.strip() else None
 
-    # Fallback to session user email if not explicitly provided
-    if not target_email:
-        raw_token = request.cookies.get(settings.SESSION_COOKIE_NAME)
-        if raw_token:
-            token_hash = hash_token(raw_token)
-            session = db.scalar(select(SessionModel).where(SessionModel.session_id_hash == token_hash))
-            if session and session.user and session.user.is_active:
-                target_email = session.user.email
+    # Resolve authenticated session user once for email fallback and subscription ownership
+    session_user = None
+    raw_token = request.cookies.get(settings.SESSION_COOKIE_NAME)
+    if raw_token:
+        token_hash = hash_token(raw_token)
+        sess = db.scalar(select(SessionModel).where(SessionModel.session_id_hash == token_hash))
+        if sess and sess.user and sess.user.is_active:
+            session_user = sess.user
+
+    if not target_email and session_user:
+        target_email = session_user.email.strip().lower()
 
     if not target_email:
         raise HTTPException(
@@ -226,24 +233,27 @@ def subscribe_schedule_notification_endpoint(
         )
 
     area_name = schedule.area.name if schedule.area else "All Barangay Sectors"
+    resident_name = session_user.full_name if session_user else None
+    user_id = session_user.id if session_user else None
+
+    _, reminder_stage, target_date = subscribe_schedule_reminder(
+        db=db,
+        schedule=schedule,
+        recipient_email=target_email,
+        user_id=user_id,
+        resident_name=resident_name,
+    )
 
     logger.info(
-        "Schedule reminder notification registered: Schedule #%s (%s, %s, %s) -> %s",
+        "Schedule reminder notification registered: Schedule #%s (%s, %s, %s) -> %s [stage=%s, next=%s]",
         schedule.id,
         schedule.day_of_week.value,
         schedule.waste_type.value,
         area_name,
         target_email,
+        reminder_stage,
+        target_date.isoformat(),
     )
-
-    # Queue automated email reminder in background
-    resident_name = None
-    raw_token = request.cookies.get(settings.SESSION_COOKIE_NAME)
-    if raw_token:
-        token_hash = hash_token(raw_token)
-        sess = db.scalar(select(SessionModel).where(SessionModel.session_id_hash == token_hash))
-        if sess and sess.user:
-            resident_name = sess.user.full_name
 
     background_tasks.add_task(
         email_service.send_schedule_reminder,
@@ -253,10 +263,15 @@ def subscribe_schedule_notification_endpoint(
         waste_type=schedule.waste_type.value,
         collection_time=f"{schedule.start_time} - {schedule.end_time}",
         area_name=area_name,
+        reminder_stage=reminder_stage,
+        collection_date_str=target_date.strftime("%B %d, %Y"),
     )
 
     return ScheduleNotificationResponse(
-        message=f"Reminder notification registered! Automated reminder will be sent to {target_email} prior to {schedule.day_of_week.value} {schedule.start_time} pickup.",
+        message=(
+            f"Reminder notification registered! Automated reminders will be sent to {target_email} "
+            f"the day before and on the day of {schedule.day_of_week.value} {schedule.start_time} pickup."
+        ),
         schedule_id=schedule.id,
         recipient_email=target_email,
         day_of_week=schedule.day_of_week.value,
@@ -280,6 +295,44 @@ def list_advisories_endpoint(
     return AdvisoryListResponse(items=items, total=len(items))
 
 
+def _queue_advisory_emails(
+    db: Session,
+    background_tasks: BackgroundTasks,
+    recipient_ids: List[int],
+    advisory: AdvisoryRead,
+    *,
+    is_cancelled: bool,
+) -> None:
+    """Snapshots active recipient emails and queues advisory email dispatch in background."""
+    if not recipient_ids:
+        return
+    recipients = [
+        (row.email, row.full_name)
+        for row in db.execute(
+            select(User.email, User.full_name).where(
+                User.id.in_(recipient_ids),
+                User.is_active == True,  # noqa: E712
+            )
+        ).all()
+        if row.email
+    ]
+    if not recipients:
+        return
+    advisory_type = getattr(advisory.advisory_type, "value", str(advisory.advisory_type))
+    background_tasks.add_task(
+        email_service.send_advisory_broadcast,
+        recipients=recipients,
+        advisory_id=advisory.id,
+        title=advisory.title,
+        message=advisory.message,
+        advisory_type=advisory_type,
+        area_name=advisory.area_name,
+        effective_date=advisory.effective_date,
+        author_name=advisory.created_by_name,
+        is_cancelled=is_cancelled,
+    )
+
+
 @router.post(
     "/advisories",
     response_model=AdvisoryRead,
@@ -289,6 +342,7 @@ def list_advisories_endpoint(
 )
 def create_advisory_endpoint(
     payload: AdvisoryCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.SCHEDULES_MANAGE)),
 ):
@@ -314,9 +368,58 @@ def create_advisory_endpoint(
             message=advisory.message[:240],
         )
         ws_manager.broadcast_sync({"type": "ADVISORY_BROADCAST", "entity": "schedules", "id": advisory.id})
+        _queue_advisory_emails(db, background_tasks, recipient_ids, advisory, is_cancelled=False)
         return advisory
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.delete(
+    "/advisories/{advisory_id}",
+    status_code=status.HTTP_200_OK,
+    summary="Delete/deactivate route advisory (Admin only)",
+    dependencies=[Depends(verify_csrf)],
+)
+def delete_advisory_endpoint(
+    advisory_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission(Permission.SCHEDULES_MANAGE)),
+):
+    """Deactivate an active route advisory and notify affected users via in-app alert and email."""
+    advisory = deactivate_advisory(db, advisory_id)
+    if not advisory:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Advisory with ID {advisory_id} not found.",
+        )
+
+    resolve_entity_notifications(
+        db,
+        entity_type="advisory",
+        entity_id=advisory_id,
+    )
+    recipient_ids = get_active_user_ids_by_roles(
+        db,
+        [UserRole.RESIDENT, UserRole.BARANGAY_STAFF],
+        exclude_user_id=current_user.id,
+        resident_area_id=advisory.area_id,
+    )
+    create_notifications_for_users(
+        db,
+        recipient_ids,
+        module="schedules",
+        sub_key=None,
+        event_type="ADVISORY_REMOVED",
+        entity_type="advisory",
+        entity_id=advisory.id,
+        dedup_key=f"advisory_removed:{advisory.id}",
+        title=f"Advisory Removed: {advisory.title}",
+        message=f"{advisory.area_name or 'Barangay-wide'} · This route advisory has been cleared.",
+    )
+    ws_manager.broadcast_sync({"type": "ADVISORY_DEACTIVATED", "entity": "schedules", "id": advisory_id})
+    _queue_advisory_emails(db, background_tasks, recipient_ids, advisory, is_cancelled=True)
+    return {"message": "Route advisory removed successfully", "id": advisory_id}
 
 
 @router.get("/areas", summary="List operational areas for scheduling")

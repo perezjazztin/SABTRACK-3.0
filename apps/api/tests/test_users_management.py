@@ -3,7 +3,7 @@ from starlette.testclient import TestClient
 
 from app.core.config import settings
 from app.modules.identity.models import User
-from tests.conftest import TestingSessionLocal
+from tests.conftest import TestingSessionLocal, TEST_PASSWORD
 
 
 def _login(client: TestClient, email: str, password: str = "TestSecretPassword123!"):
@@ -119,6 +119,14 @@ def test_admin_can_deactivate_and_reactivate_user(client: TestClient):
     assert patch_res.status_code == 200
     assert patch_res.json()["is_active"] is False
 
+    # Inactive resident cannot log in
+    blocked_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "resident@sabtrack.test", "password": TEST_PASSWORD},
+    )
+    assert blocked_login.status_code == 403
+    assert "Account is currently inactive" in blocked_login.json()["error"]["message"]
+
     # Reactivate
     reactivate_res = client.patch(
         f"/api/v1/users/{resident_id}/status",
@@ -128,6 +136,14 @@ def test_admin_can_deactivate_and_reactivate_user(client: TestClient):
     )
     assert reactivate_res.status_code == 200
     assert reactivate_res.json()["is_active"] is True
+
+    # Reactivated resident can log in again
+    restored_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "resident@sabtrack.test", "password": TEST_PASSWORD},
+    )
+    assert restored_login.status_code == 200
+    assert restored_login.json()["user"]["is_active"] is True
 
 
 def test_admin_cannot_deactivate_own_account(client: TestClient):
@@ -151,8 +167,8 @@ def test_admin_cannot_deactivate_own_account(client: TestClient):
     assert res.status_code == 400
 
 
-def test_staff_can_view_users_directory(client: TestClient):
-    """Verifies that barangay staff with USERS_READ can view user directory in view-only mode."""
+def test_staff_denied_users_directory(client: TestClient):
+    """Enforces least privilege: barangay staff cannot list other users' accounts (users:read is Admin-only)."""
     csrf_token, session_cookie = _login(client, "staff@sabtrack.test")
 
     res = client.get(
@@ -160,10 +176,7 @@ def test_staff_can_view_users_directory(client: TestClient):
         headers={"x-csrf-token": csrf_token},
         cookies={settings.SESSION_COOKIE_NAME: session_cookie},
     )
-    assert res.status_code == 200
-    data = res.json()
-    assert data["total"] >= 1
-    assert "items" in data
+    assert res.status_code == 403
 
 
 def test_staff_denied_user_mutations(client: TestClient):
@@ -201,6 +214,61 @@ def test_staff_denied_user_mutations(client: TestClient):
         cookies={settings.SESSION_COOKIE_NAME: session_cookie},
     )
     assert res_role.status_code == 403
+
+    # Denied: Delete user
+    res_delete = client.delete(
+        "/api/v1/users/1",
+        headers={"x-csrf-token": csrf_token},
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    assert res_delete.status_code == 403
+
+
+def test_admin_can_delete_user_and_cannot_delete_self(client: TestClient):
+    """Verifies admin can delete another user account, cannot delete self, and 404s on missing user."""
+    csrf_token, session_cookie = _login(client, "admin@sabtrack.test")
+
+    me_res = client.get(
+        "/api/v1/auth/me",
+        headers={"x-csrf-token": csrf_token},
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    admin_id = me_res.json()["user"]["id"]
+
+    self_del = client.delete(
+        f"/api/v1/users/{admin_id}",
+        headers={"x-csrf-token": csrf_token},
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    assert self_del.status_code == 400
+
+    res = client.get(
+        "/api/v1/users?search=resident@sabtrack.test",
+        headers={"x-csrf-token": csrf_token},
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    resident_id = res.json()["items"][0]["id"]
+
+    del_res = client.delete(
+        f"/api/v1/users/{resident_id}",
+        headers={"x-csrf-token": csrf_token},
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    assert del_res.status_code == 200
+    assert del_res.json()["id"] == resident_id
+
+    missing_res = client.delete(
+        f"/api/v1/users/{resident_id}",
+        headers={"x-csrf-token": csrf_token},
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    assert missing_res.status_code == 404
+
+    blocked_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "resident@sabtrack.test", "password": TEST_PASSWORD},
+    )
+    assert blocked_login.status_code == 401
 
 
 def test_resident_denied_user_management(client: TestClient):

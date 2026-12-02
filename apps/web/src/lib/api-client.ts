@@ -86,6 +86,25 @@ export function getCsrfToken(): string | null {
   return null;
 }
 
+const AUTH_PUBLIC_ENDPOINTS = new Set([
+  '/api/v1/auth/login',
+  '/api/v1/auth/login-face',
+  '/api/v1/auth/register',
+]);
+
+function handleUnauthorizedResponse(status: number, endpoint: string): void {
+  if (status !== 401 || AUTH_PUBLIC_ENDPOINTS.has(endpoint)) {
+    return;
+  }
+  setCsrfToken(null);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('sabtrack:unauthorized'));
+    if (endpoint !== '/api/v1/auth/me' && endpoint !== '/api/v1/auth/logout') {
+      window.dispatchEvent(new CustomEvent('sabtrack:session-expired'));
+    }
+  }
+}
+
 /**
  * Centralized fetch helper for FastAPI backend endpoints.
  * Automatically includes credentials (cookies) and CSRF header on mutating requests.
@@ -138,9 +157,20 @@ export async function apiFetch<T>(
     });
 
     if (!response.ok) {
-      let errorData: any;
+      interface ApiErrorDetail {
+        message?: string;
+        field?: string;
+        msg?: string;
+        loc?: Array<string | number>;
+      }
+      interface ApiErrorPayload {
+        error?: { message?: string; details?: ApiErrorDetail[] };
+        detail?: string | ApiErrorDetail[];
+        message?: string;
+      }
+      let errorData: ApiErrorPayload;
       try {
-        errorData = await response.json();
+        errorData = (await response.json()) as ApiErrorPayload;
       } catch {
         errorData = { message: response.statusText };
       }
@@ -148,7 +178,7 @@ export async function apiFetch<T>(
       let errorMessage = `Request failed with status ${response.status}`;
       if (errorData?.error?.details && Array.isArray(errorData.error.details)) {
         const detailMsgs = errorData.error.details
-          .map((d: any) => (d.message ? `${d.field ? `${d.field}: ` : ''}${d.message}` : JSON.stringify(d)))
+          .map((d) => (d.message ? `${d.field ? `${d.field}: ` : ''}${d.message}` : JSON.stringify(d)))
           .join(', ');
         errorMessage = `${errorData.error.message || 'Validation error'}: ${detailMsgs}`;
       } else if (typeof errorData?.error?.message === 'string') {
@@ -157,7 +187,7 @@ export async function apiFetch<T>(
         errorMessage = errorData.detail;
       } else if (Array.isArray(errorData?.detail)) {
         errorMessage = errorData.detail
-          .map((d: any) => (d.msg ? `${d.loc ? `${d.loc.slice(1).join('.')}: ` : ''}${d.msg}` : JSON.stringify(d)))
+          .map((d) => (d.msg ? `${d.loc ? `${d.loc.slice(1).join('.')}: ` : ''}${d.msg}` : JSON.stringify(d)))
           .join(', ');
       } else if (errorData?.message) {
         errorMessage = String(errorData.message);
@@ -182,20 +212,7 @@ export async function apiFetch<T>(
         }
       }
 
-      // Notify active auth sessions if a previously signed-in request returns 401 Unauthorized
-      if (
-        response.status === 401 &&
-        typeof window !== 'undefined' &&
-        ![
-          '/api/v1/auth/me',
-          '/api/v1/auth/login',
-          '/api/v1/auth/login-face',
-          '/api/v1/auth/register',
-          '/api/v1/auth/logout',
-        ].includes(endpoint)
-      ) {
-        window.dispatchEvent(new CustomEvent('sabtrack:session-expired'));
-      }
+      handleUnauthorizedResponse(response.status, endpoint);
 
       throw new ApiClientError(errorMessage, response.status, errorData);
     }
@@ -267,11 +284,17 @@ export async function scanGovernmentId(
  */
 export async function verifyFaceBiometrics(
   tempVerificationId: string,
-  liveFaceBlob: Blob
+  liveFaceBlob: Blob,
+  additionalFaces?: Blob[]
 ): Promise<VerifyFaceResponse> {
   const formData = new FormData();
   formData.append('temp_verification_id', tempVerificationId);
   formData.append('live_face', liveFaceBlob, 'live_face.jpg');
+  if (additionalFaces && additionalFaces.length > 0) {
+    additionalFaces.forEach((blob, idx) => {
+      formData.append('additional_faces', blob, `face_pose_${idx + 1}.jpg`);
+    });
+  }
 
   const res = await fetch(`${API_BASE_URL}/api/v1/identity-verification/verify-face`, {
     method: 'POST',
@@ -321,13 +344,39 @@ export async function loginWithFace(email: string, liveFaceBlob: Blob): Promise<
 }
 
 /**
+ * Request a password reset email link for a registered account.
+ */
+export async function requestPasswordReset(email: string): Promise<{ message: string }> {
+  return apiFetch<{ message: string }>('/api/v1/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+/**
+ * Reset account password using a valid single-use reset token.
+ */
+export async function confirmPasswordReset(
+  token: string,
+  newPassword: string
+): Promise<{ message: string }> {
+  return apiFetch<{ message: string }>('/api/v1/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ token, new_password: newPassword }),
+  });
+}
+
+/**
  * Terminate active session and clear cookies.
  */
 export async function logout(): Promise<void> {
-  await apiFetch<{ message: string }>('/api/v1/auth/logout', {
-    method: 'POST',
-  });
-  setCsrfToken(null);
+  try {
+    await apiFetch<{ message: string }>('/api/v1/auth/logout', {
+      method: 'POST',
+    });
+  } finally {
+    setCsrfToken(null);
+  }
 }
 
 /**
@@ -445,6 +494,14 @@ export async function createAdvisory(
   return apiFetch<AdvisoryItem>('/api/v1/schedules/advisories', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdvisory(
+  advisoryId: number
+): Promise<{ message: string; id: number }> {
+  return apiFetch<{ message: string; id: number }>(`/api/v1/schedules/advisories/${advisoryId}`, {
+    method: 'DELETE',
   });
 }
 
@@ -643,10 +700,12 @@ export async function simulatePrescriptiveScenario(
 }
 
 export async function getReportNarrativeSummary(
-  datasetMode: DatasetMode = 'all'
+  filtersOrMode: AnalyticsQueryFilters | DatasetMode = 'all'
 ): Promise<NarrativeSummaryResponse> {
+  const filters: AnalyticsQueryFilters =
+    typeof filtersOrMode === 'string' ? { dataset_mode: filtersOrMode } : filtersOrMode;
   return apiFetch<NarrativeSummaryResponse>(
-    `/api/v1/analytics/narrative-summary?dataset_mode=${encodeURIComponent(datasetMode)}`,
+    `/api/v1/analytics/narrative-summary${buildAnalyticsQuery(filters)}`,
     {
       method: 'POST',
     }
@@ -691,6 +750,12 @@ export async function updateUserRole(userId: number, role: string): Promise<Admi
   return apiFetch<AdminUserItem>(`/api/v1/users/${userId}/role`, {
     method: 'PATCH',
     body: JSON.stringify({ role }),
+  });
+}
+
+export async function deleteUser(userId: number): Promise<{ message: string; id: number }> {
+  return apiFetch<{ message: string; id: number }>(`/api/v1/users/${userId}`, {
+    method: 'DELETE',
   });
 }
 
@@ -755,6 +820,8 @@ export async function uploadEvidencePhoto(
         // Fall through
       }
     }
+
+    handleUnauthorizedResponse(response.status, '/api/v1/uploads');
 
     throw new ApiClientError(errorMessage, response.status, errorData);
   }
@@ -908,5 +975,27 @@ export async function markAllNotificationsRead(payload?: {
   return apiFetch<MarkReadResponse>('/api/v1/notifications/mark-all-read', {
     method: 'POST',
     body: JSON.stringify(payload || {}),
+  });
+}
+
+export interface EnvironmentalInquiryPayload {
+  name: string;
+  contact: string;
+  category: string;
+  message: string;
+}
+
+export interface EnvironmentalInquiryResponse {
+  success: boolean;
+  message: string;
+  recipient: string;
+}
+
+export async function submitEnvironmentalInquiry(
+  payload: EnvironmentalInquiryPayload
+): Promise<EnvironmentalInquiryResponse> {
+  return apiFetch<EnvironmentalInquiryResponse>('/api/v1/notifications/inquiry', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }

@@ -1,9 +1,15 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from app.core.database import get_db
 from app.core.deps import get_current_user, verify_csrf
+from app.core.security import UserRole
+from app.modules.gamification.models import ParticipationClaim
 from app.modules.identity.models import User as UserModel
+from app.modules.reports.models import Report
 from app.modules.storage.service import StorageService
 
 router = APIRouter()
@@ -32,8 +38,34 @@ async def upload_image(
     Automatically strips all EXIF metadata (GPS telemetry, timestamps, camera hardware serials)
     to ensure compliance with RA 10173 (Data Privacy Act of 2012).
     """
-    result = await StorageService.sanitize_and_save_image(file)
+    result = await StorageService.sanitize_and_save_image(file, owner_id=current_user.id)
     return UploadResponse(**result)
+
+
+def _user_can_access_upload(db: Session, user: UserModel, filename: str) -> bool:
+    """Allow Barangay personnel, the original uploader, or the owner of a linked report/claim."""
+    if user.role in (UserRole.BARANGAY_STAFF, UserRole.BARANGAY_ADMIN):
+        return True
+    if filename.startswith(f"u{user.id}_"):
+        return True
+
+    suffix = f"/{filename}"
+    owns_report = db.scalar(
+        select(Report.id).where(
+            Report.resident_id == user.id,
+            Report.photo_url.endswith(suffix),
+        )
+    )
+    if owns_report is not None:
+        return True
+
+    owns_claim = db.scalar(
+        select(ParticipationClaim.id).where(
+            ParticipationClaim.resident_id == user.id,
+            ParticipationClaim.evidence_url.endswith(suffix),
+        )
+    )
+    return owns_claim is not None
 
 
 @router.get(
@@ -42,13 +74,19 @@ async def upload_image(
 )
 def get_uploaded_image(
     filename: str,
+    db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user),
 ):
-    """Securely streams a stored photo to authenticated users.
+    """Securely streams a stored photo to its owner or authorized barangay personnel.
 
-    Guards against path traversal and blocks unauthenticated public access.
+    Guards against path traversal, unauthenticated access, and cross-user IDOR.
     """
     file_path = StorageService.resolve_upload_path(filename)
+    if not _user_can_access_upload(db, current_user, filename):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access forbidden: You do not have permission to view this file.",
+        )
     
     media_type = "image/jpeg"
     ext = file_path.suffix.lower()

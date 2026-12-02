@@ -27,7 +27,7 @@ class StorageService:
 
     # Validates image payload, strips EXIF metadata for privacy, and writes sanitized file with UUID filename.
     @staticmethod
-    async def sanitize_and_save_image(file: UploadFile) -> Dict[str, str]:
+    async def sanitize_and_save_image(file: UploadFile, owner_id: int | None = None) -> Dict[str, str]:
         """Validates, strips all EXIF metadata, and saves an uploaded image."""
         # 1. Content-Type check against allowed MIME list
         content_type = file.content_type or ""
@@ -80,9 +80,9 @@ class StorageService:
                 if save_format == "JPEG" and img.mode in ("RGBA", "P"):
                     clean_img = img.convert("RGB")
 
-                # Generate secure UUID filename to prevent collisions and overwrite attacks
+                # Generate secure UUID filename (scoped with uploader ID for ownership checks)
                 unique_id = uuid.uuid4()
-                filename = f"{unique_id}{ext}"
+                filename = f"u{owner_id}_{unique_id}{ext}" if owner_id is not None else f"{unique_id}{ext}"
                 target_path = settings.STORAGE_UPLOAD_DIR / filename
 
                 # Ensure directory exists

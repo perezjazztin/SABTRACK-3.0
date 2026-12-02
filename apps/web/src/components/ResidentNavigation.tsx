@@ -368,13 +368,7 @@ function ResidentNavMenuInner({
   ariaLabel?: string;
 }) {
   const pathname = usePathname() || '';
-  let searchParams: URLSearchParams | null = null;
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    searchParams = useSearchParams();
-  } catch {
-    searchParams = null;
-  }
+  const searchParams = useSearchParams();
 
   const { getModuleUnread, getSubUnread } = useOptionalNotifications();
 

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
+  AlertTriangle,
   Camera,
   Check,
   CheckCircle,
@@ -15,6 +16,7 @@ import {
   FileCheck2,
   Image as ImageIcon,
   Loader2,
+  Lock,
   Recycle,
   RefreshCw,
   ShieldCheck,
@@ -22,7 +24,7 @@ import {
   Upload,
   UserCheck,
 } from 'lucide-react';
-import { registerResident, scanGovernmentId, verifyFaceBiometrics } from '@/lib/api-client';
+import { ApiClientError, registerResident, scanGovernmentId, verifyFaceBiometrics } from '@/lib/api-client';
 import { SupportedIdType, ExtractedIdData } from '@/types/verification';
 import FaceCaptureModal from '@/components/verification/FaceCaptureModal';
 import IdCaptureModal from '@/components/verification/IdCaptureModal';
@@ -49,6 +51,9 @@ const SUPPORTED_IDS: { type: SupportedIdType; label: string }[] = [
 ];
 
 const MIN_PASSWORD_LENGTH = 8;
+
+const DEFAULT_LIMITATIONS_NOTICE =
+  'Automated OCR extraction and facial matching verify text readability and visual facial similarity only. They do not verify physical security features (holograms, microprint, embossed seals) or query official government registries, and therefore do not automatically guarantee that a government-issued ID is authentic.';
 
 /* ---------- Password helpers ---------- */
 
@@ -227,10 +232,13 @@ export default function RegisterPage() {
   const [activeCameraSide, setActiveCameraSide] = useState<'front' | 'back'>('front');
 
   // OCR extraction and temporary verification session state
+  const [biometricConsent, setBiometricConsent] = useState(false);
   const [isScanningId, setIsScanningId] = useState(false);
+  const [idScanError, setIdScanError] = useState<string | null>(null);
   const [tempVerificationId, setTempVerificationId] = useState<string | null>(null);
   const [extractedData, setExtractedData] = useState<ExtractedIdData | null>(null);
   const [scanSuccessBanner, setScanSuccessBanner] = useState<string | null>(null);
+  const [limitationsNotice, setLimitationsNotice] = useState<string>(DEFAULT_LIMITATIONS_NOTICE);
 
   // Camera modal and biometric match verification states
   const [isIdCameraModalOpen, setIsIdCameraModalOpen] = useState(false);
@@ -239,6 +247,12 @@ export default function RegisterPage() {
   const [verificationToken, setVerificationToken] = useState<string | null>(null);
   const [matchScore, setMatchScore] = useState<number | null>(null);
   const [verificationDetails, setVerificationDetails] = useState<string | null>(null);
+  const [faceNotification, setFaceNotification] = useState<{
+    type: 'match' | 'mismatch' | 'unclear';
+    title: string;
+    message: string;
+  } | null>(null);
+  const [finalVerificationStep, setFinalVerificationStep] = useState(false);
 
   // Form inputs
   const [fullName, setFullName] = useState('');
@@ -267,13 +281,17 @@ export default function RegisterPage() {
   const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const isVerified = Boolean(verificationToken);
 
-  const canSubmit =
+  const canProceedToFinal =
     isVerified &&
     fullName.trim().length > 0 &&
     residentIdNum.trim().length > 0 &&
-    email.trim().length > 0 &&
+    emailLooksValid &&
     checks.length &&
-    password === confirmPassword &&
+    password === confirmPassword;
+
+  const canSubmit =
+    canProceedToFinal &&
+    finalVerificationStep &&
     acceptedPrivacy;
 
   // Cleans up blob object URLs on unmount to release browser memory resources.
@@ -319,11 +337,14 @@ export default function RegisterPage() {
     }
 
     // Reset temporary session if front ID image is changed/deleted
+    setIdScanError(null);
     setTempVerificationId(null);
     setExtractedData(null);
     setVerificationToken(null);
     setMatchScore(null);
     setVerificationDetails(null);
+    setFaceNotification(null);
+    setFinalVerificationStep(false);
   };
 
   // Updates back ID file state and manages preview object URL lifecycle.
@@ -385,18 +406,26 @@ export default function RegisterPage() {
   // Scan & OCR Government ID
   // Sends ID documents to OCR service to extract citizen name, masked ID number, and address.
   const handleScanId = async () => {
+    if (!biometricConsent) {
+      setErrorMessage('Please acknowledge the RA 10173 biometric and ID processing consent before scanning your ID.');
+      return;
+    }
     if (!idFile) {
       setErrorMessage('Please select or capture the front of your government-issued ID.');
       return;
     }
     setErrorMessage(null);
+    setIdScanError(null);
     setIsScanningId(true);
     try {
       const res = await scanGovernmentId(idFile, selectedIdType, idBackFile);
       setTempVerificationId(res.temp_verification_id);
       setExtractedData(res.extracted_data);
+      if (res.limitations_notice) {
+        setLimitationsNotice(res.limitations_notice);
+      }
 
-      // Auto-populate extracted identity fields directly into form below
+      // Pre-populate extracted identity fields immediately upon ID scan
       if (res.extracted_data.full_name) {
         setFullName(res.extracted_data.full_name);
       }
@@ -415,15 +444,23 @@ export default function RegisterPage() {
         }
       }
 
+      const detectedLabel =
+        res.extracted_data.detected_id_label ||
+        SUPPORTED_IDS.find((id) => id.type === (res.extracted_data.detected_id_type || selectedIdType))?.label;
+
       setScanSuccessBanner(
-        `ID details extracted successfully! Legal name and ID number have been populated in the form below.`
+        detectedLabel
+          ? `ID scanned successfully (${detectedLabel}). Extracted Personal Information is shown below—complete Face Registration & Face Matching to verify.`
+          : `ID scanned successfully. Extracted Personal Information is shown below—complete Face Registration & Face Matching to verify.`
       );
+      setIsCameraModalOpen(true);
     } catch (err) {
-      setErrorMessage(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Failed to scan ID. Ensure the image is sharp, clear, and well-lit.'
-      );
+          : 'Failed to scan ID. Ensure the image is sharp, clear, and well-lit.';
+      setIdScanError(msg);
+      setErrorMessage(msg);
     } finally {
       setIsScanningId(false);
     }
@@ -431,7 +468,7 @@ export default function RegisterPage() {
 
   // Face biometrics captured from FaceCaptureModal
   // Verifies live webcam facial capture against the portrait extracted from the government ID.
-  const handleFaceCaptured = async (faceBlob: Blob) => {
+  const handleFaceCaptured = async (faceBlob: Blob, additionalBlobs: Blob[] = []) => {
     if (!tempVerificationId) {
       setErrorMessage('Verification session expired. Please scan your government ID again.');
       setIsCameraModalOpen(false);
@@ -441,20 +478,41 @@ export default function RegisterPage() {
     setIsCameraModalOpen(false);
     setIsMatchingFace(true);
     setErrorMessage(null);
+    setFaceNotification(null);
 
     try {
-      const res = await verifyFaceBiometrics(tempVerificationId, faceBlob);
+      const res = await verifyFaceBiometrics(tempVerificationId, faceBlob, additionalBlobs);
       setVerificationToken(res.verification_token);
       setMatchScore(res.match_score);
       if (res.details) {
         setVerificationDetails(res.details);
       }
+      if (res.limitations_notice) {
+        setLimitationsNotice(res.limitations_notice);
+      }
+      setFaceNotification({
+        type: 'match',
+        title: 'Face Matches ID Photograph',
+        message:
+          res.message ||
+          'Your captured facial image matches the person shown on your uploaded ID.',
+      });
     } catch (err) {
-      setErrorMessage(
+      const statusCode = err instanceof ApiClientError ? err.statusCode : undefined;
+      const errMsg =
         err instanceof Error
           ? err.message
-          : 'Facial recognition did not match the photo on your uploaded ID. Please try again with good lighting.'
-      );
+          : 'Facial recognition did not match the photo on your uploaded ID. Please try again with good lighting.';
+      const isUnclear =
+        statusCode === 422 ||
+        /unclear|blurry|too dark|overexposed|no face|unreadable|low resolution|blank/i.test(errMsg);
+
+      setFaceNotification({
+        type: isUnclear ? 'unclear' : 'mismatch',
+        title: isUnclear ? 'Captured Image Is Unclear' : 'Face Does Not Match ID Photograph',
+        message: errMsg,
+      });
+      setErrorMessage(errMsg);
     } finally {
       setIsMatchingFace(false);
     }
@@ -464,6 +522,12 @@ export default function RegisterPage() {
     handleSetIdFile(null);
     handleSetBackIdFile(null);
     setScanSuccessBanner(null);
+    setIdScanError(null);
+    setFinalVerificationStep(false);
+    setAcceptedPrivacy(false);
+    setFullName('');
+    setResidentIdNum('');
+    setAreaId('');
   };
 
   // Submits the finalized resident account registration payload with verification token.
@@ -603,7 +667,7 @@ export default function RegisterPage() {
 
           <form onSubmit={handleSubmit} className="space-y-6">
             {/* ========================================================= */}
-            {/* 2-Step Government ID & Facial Biometric Verification      */}
+            {/* Stages 1–4: Valid ID & Facial Biometric Verification      */}
             {/* ========================================================= */}
             <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/50 p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between">
@@ -616,7 +680,7 @@ export default function RegisterPage() {
                       Government ID &amp; Facial Biometric Verification
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      Two-step verification: Official ID OCR extraction &amp; Live Face Liveness Match
+                      Integrated open-source OCR extraction &amp; Live Face Liveness Match (no third-party APIs required)
                     </p>
                   </div>
                 </div>
@@ -631,19 +695,47 @@ export default function RegisterPage() {
 
               {!isVerified ? (
                 <div className="space-y-3.5 pt-1">
+                  {/* Consent-Based Biometric & ID Verification Gate (RA 10173) */}
+                  <div className="p-3.5 rounded-xl bg-white border border-emerald-200/90 shadow-sm space-y-2">
+                    <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        id="biometricConsent"
+                        name="biometricConsent"
+                        data-testid="biometric-consent-checkbox"
+                        type="checkbox"
+                        checked={biometricConsent}
+                        disabled={locked || isScanningId || isMatchingFace}
+                        onChange={(e) => {
+                          setBiometricConsent(e.target.checked);
+                          if (e.target.checked) setErrorMessage(null);
+                        }}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>
+                        <strong className="text-emerald-900">Consent-Based Verification (RA 10173):</strong>{' '}
+                        I consent to the temporary processing of my government ID image and live facial capture for identity matching. EXIF GPS metadata is stripped, ID numbers are SHA-256 hashed and masked, raw ID images are purged after verification, and sample or synthetic records may be used for testing and demonstrations.
+                      </span>
+                    </label>
+                    {!biometricConsent && (
+                      <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        Please check the consent box above to unlock ID Upload and Facial Recognition.
+                      </p>
+                    )}
+                  </div>
+
                   {/* ---------------------------------------------------- */}
-                  {/* Step 1: Government ID Document (Upload or Camera)    */}
+                  {/* Stages 1 & 2: ID Upload & ID Scanning                */}
                   {/* ---------------------------------------------------- */}
                   <div className="p-3.5 rounded-xl bg-white border border-emerald-200/90 shadow-sm space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
                         <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold flex items-center justify-center">1</span>
-                        Step 1: Government ID Document
+                        Step 1 &amp; 2: ID Upload &amp; ID Scanning
                       </span>
                       {tempVerificationId && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                           <Check className="w-3 h-3 text-emerald-600" />
-                          ID Scanned &amp; Details Extracted
+                          ID Scanned &amp; Processed
                         </span>
                       )}
                     </div>
@@ -657,8 +749,20 @@ export default function RegisterPage() {
                         id="idType"
                         name="idType"
                         value={selectedIdType}
-                        onChange={(e) => setSelectedIdType(e.target.value as SupportedIdType)}
-                        disabled={locked || isScanningId || isMatchingFace}
+                        onChange={(e) => {
+                          setSelectedIdType(e.target.value as SupportedIdType);
+                          setIdScanError(null);
+                          setTempVerificationId(null);
+                          setExtractedData(null);
+                          setScanSuccessBanner(null);
+                          setVerificationToken(null);
+                          setMatchScore(null);
+                          setVerificationDetails(null);
+                          setFaceNotification(null);
+                          setFinalVerificationStep(false);
+                          setErrorMessage(null);
+                        }}
+                        disabled={!biometricConsent || locked || isScanningId || isMatchingFace}
                         className={`${underlineInput} cursor-pointer text-xs`}
                       >
                         {SUPPORTED_IDS.map((id) => (
@@ -676,7 +780,7 @@ export default function RegisterPage() {
                           Government ID Images (Front &amp; Back)
                         </label>
                         <p className="text-[11px] text-slate-500">
-                          Provide both the front and back of your ID using your device camera or image upload.
+                          Provide the front (and optional back) of your ID or synthetic sample ID using camera or upload.
                         </p>
                       </div>
 
@@ -714,7 +818,7 @@ export default function RegisterPage() {
                             name="idUploadInput"
                             data-testid="id-upload-input"
                             accept="image/jpeg,image/png,image/webp"
-                            disabled={locked || isScanningId || isMatchingFace}
+                            disabled={!biometricConsent || locked || isScanningId || isMatchingFace}
                             onChange={handleIdFileChange}
                             className="sr-only"
                           />
@@ -755,17 +859,19 @@ export default function RegisterPage() {
                                       htmlFor="idUploadInput"
                                       title="Replace Front Image"
                                       aria-label="Replace Front Image"
-                                      className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer transition"
+                                      className={`p-1 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer transition ${
+                                        !biometricConsent ? 'opacity-40 pointer-events-none' : ''
+                                      }`}
                                     >
                                       <Upload className="w-3.5 h-3.5" />
                                     </label>
                                     <button
                                       type="button"
                                       onClick={() => handleOpenIdCamera('front')}
-                                      disabled={locked || isScanningId || isMatchingFace}
+                                      disabled={!biometricConsent || locked || isScanningId || isMatchingFace}
                                       title="Retake Front Photo"
                                       aria-label="Retake Front Photo"
-                                      className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                                      className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition disabled:opacity-40"
                                     >
                                       <Camera className="w-3.5 h-3.5" />
                                     </button>
@@ -786,7 +892,9 @@ export default function RegisterPage() {
                                 <div className="flex items-center gap-1.5 flex-wrap justify-center">
                                   <label
                                     htmlFor="idUploadInput"
-                                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 hover:border-emerald-500 cursor-pointer shadow-sm transition"
+                                    className={`inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 hover:border-emerald-500 cursor-pointer shadow-sm transition ${
+                                      !biometricConsent ? 'opacity-40 pointer-events-none' : ''
+                                    }`}
                                   >
                                     <Upload className="w-3 h-3 text-emerald-600" />
                                     <span>Choose ID File</span>
@@ -794,8 +902,8 @@ export default function RegisterPage() {
                                   <button
                                     type="button"
                                     onClick={() => handleOpenIdCamera('front')}
-                                    disabled={locked || isScanningId || isMatchingFace}
-                                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-sm transition"
+                                    disabled={!biometricConsent || locked || isScanningId || isMatchingFace}
+                                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-sm transition disabled:opacity-40"
                                   >
                                     <Camera className="w-3 h-3" />
                                     <span>Scan with Camera</span>
@@ -838,7 +946,7 @@ export default function RegisterPage() {
                             name="idUploadBackInput"
                             data-testid="id-upload-back-input"
                             accept="image/jpeg,image/png,image/webp"
-                            disabled={locked || isScanningId || isMatchingFace}
+                            disabled={!biometricConsent || locked || isScanningId || isMatchingFace}
                             onChange={handleBackIdFileChange}
                             className="sr-only"
                           />
@@ -879,17 +987,19 @@ export default function RegisterPage() {
                                       htmlFor="idUploadBackInput"
                                       title="Replace Back Image"
                                       aria-label="Replace Back Image"
-                                      className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer transition"
+                                      className={`p-1 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer transition ${
+                                        !biometricConsent ? 'opacity-40 pointer-events-none' : ''
+                                      }`}
                                     >
                                       <Upload className="w-3.5 h-3.5" />
                                     </label>
                                     <button
                                       type="button"
                                       onClick={() => handleOpenIdCamera('back')}
-                                      disabled={locked || isScanningId || isMatchingFace}
+                                      disabled={!biometricConsent || locked || isScanningId || isMatchingFace}
                                       title="Retake Back Photo"
                                       aria-label="Retake Back Photo"
-                                      className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                                      className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition disabled:opacity-40"
                                     >
                                       <Camera className="w-3.5 h-3.5" />
                                     </button>
@@ -910,7 +1020,9 @@ export default function RegisterPage() {
                                 <div className="flex items-center gap-1.5 flex-wrap justify-center">
                                   <label
                                     htmlFor="idUploadBackInput"
-                                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-300 hover:bg-slate-200 hover:border-slate-400 cursor-pointer shadow-sm transition"
+                                    className={`inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-300 hover:bg-slate-200 hover:border-slate-400 cursor-pointer shadow-sm transition ${
+                                      !biometricConsent ? 'opacity-40 pointer-events-none' : ''
+                                    }`}
                                   >
                                     <Upload className="w-3 h-3 text-slate-600" />
                                     <span>Upload Back</span>
@@ -918,9 +1030,9 @@ export default function RegisterPage() {
                                   <button
                                     type="button"
                                     onClick={() => handleOpenIdCamera('back')}
-                                    disabled={locked || isScanningId || isMatchingFace}
+                                    disabled={!biometricConsent || locked || isScanningId || isMatchingFace}
                                     aria-label="Take Back Photo"
-                                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold text-white bg-slate-700 hover:bg-slate-800 shadow-sm transition"
+                                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold text-white bg-slate-700 hover:bg-slate-800 shadow-sm transition disabled:opacity-40"
                                   >
                                     <Camera className="w-3 h-3" />
                                     <span>Take Back Photo</span>
@@ -937,18 +1049,18 @@ export default function RegisterPage() {
                         <button
                           type="button"
                           onClick={handleScanId}
-                          disabled={locked || !idFile || isScanningId || Boolean(tempVerificationId)}
+                          disabled={!biometricConsent || locked || !idFile || isScanningId || Boolean(tempVerificationId)}
                           className="inline-flex items-center justify-center rounded-full px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 transition"
                         >
                           {isScanningId ? (
                             <>
                               <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                              Extracting details…
+                              Scanning ID…
                             </>
                           ) : tempVerificationId ? (
                             <>
                               <Check className="w-3.5 h-3.5 mr-1.5" />
-                              Details Extracted
+                              ID Scanned
                             </>
                           ) : (
                             'Scan & Process ID'
@@ -957,7 +1069,7 @@ export default function RegisterPage() {
 
                         {tempVerificationId ? (
                           <span className="text-[11px] text-emerald-700 font-medium">
-                            ✓ ID processed. Extracted details pasted below.
+                            ✓ ID processed and Personal Information populated below. Complete Face Registration &amp; Matching to verify.
                           </span>
                         ) : idFile ? (
                           <span className="text-[11px] text-slate-500">
@@ -965,10 +1077,46 @@ export default function RegisterPage() {
                           </span>
                         ) : null}
                       </div>
+
+                      {/* ID Scan Failure & Retry Controls */}
+                      {idScanError && (
+                        <div
+                          role="alert"
+                          data-testid="id-scan-error"
+                          className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs space-y-2"
+                        >
+                          <div className="flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+                            <div>
+                              <p className="font-bold">ID Scan Unsuccessful</p>
+                              <p className="text-[11px] leading-relaxed">{idScanError}</p>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 pl-6">
+                            <button
+                              type="button"
+                              onClick={handleScanId}
+                              disabled={!biometricConsent || !idFile || isScanningId}
+                              className="inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[11px] font-bold bg-rose-600 text-white hover:bg-rose-700 transition disabled:opacity-50"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              Retry ID Scan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleDeleteIdImage}
+                              className="inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 transition"
+                            >
+                              <Upload className="w-3 h-3" />
+                              Upload Different ID
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  {/* Feedback banner when ID scan finishes and pastes details */}
+                  {/* Feedback banner when ID scan finishes */}
                   {scanSuccessBanner && (
                     <div className="p-3 rounded-xl bg-emerald-100/70 border border-emerald-300 text-emerald-900 text-xs flex items-center gap-2 animate-in fade-in">
                       <CheckCircle className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -977,10 +1125,10 @@ export default function RegisterPage() {
                   )}
 
                   {/* ---------------------------------------------------- */}
-                  {/* Step 2: Facial Biometric Verification (Always Visible)*/}
+                  {/* Stages 3 & 4: Face Registration & Face Matching       */}
                   {/* ---------------------------------------------------- */}
                   <div
-                    className={`p-3.5 rounded-xl border transition-all ${
+                    className={`p-3.5 rounded-xl border transition-all space-y-3 ${
                       tempVerificationId
                         ? 'bg-white border-emerald-300 shadow-sm ring-2 ring-emerald-500/10'
                         : 'bg-slate-50/80 border-slate-200/80 opacity-80'
@@ -999,13 +1147,13 @@ export default function RegisterPage() {
                             2
                           </span>
                           <p className="text-xs font-bold text-slate-800">
-                            Step 2: Live Facial Biometric Verification
+                            Step 3 &amp; 4: Face Registration &amp; Face Matching
                           </p>
                         </div>
                         <p className="text-[11px] text-slate-500 pl-7">
                           {tempVerificationId
                             ? 'Camera active liveness: Follow prompts (head turns & blink) to match your live face with the ID portrait.'
-                            : 'Complete Step 1 (Scan Government ID) above to unlock live facial recognition.'}
+                            : 'Complete ID Upload & ID Scanning above to unlock Face Registration & Matching.'}
                         </p>
                       </div>
 
@@ -1020,6 +1168,11 @@ export default function RegisterPage() {
                             <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
                             Matching Biometrics…
                           </>
+                        ) : faceNotification && faceNotification.type !== 'match' ? (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                            Repeat Face Capture
+                          </>
                         ) : (
                           <>
                             <Camera className="w-3.5 h-3.5 mr-1.5" />
@@ -1028,11 +1181,69 @@ export default function RegisterPage() {
                         )}
                       </button>
                     </div>
+
+                    {faceNotification && faceNotification.type !== 'match' && (
+                      <div
+                        role="alert"
+                        data-testid="face-match-notification"
+                        className={`p-3 rounded-xl border text-xs space-y-2 ${
+                          faceNotification.type === 'unclear'
+                            ? 'bg-amber-50 border-amber-300 text-amber-950'
+                            : 'bg-rose-50 border-rose-200 text-rose-900'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <AlertCircle
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              faceNotification.type === 'unclear' ? 'text-amber-600' : 'text-rose-600'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <div className="space-y-0.5">
+                            <p className="font-bold">{faceNotification.title}</p>
+                            <p className="text-[11px] leading-relaxed">{faceNotification.message}</p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 pl-6">
+                          <button
+                            type="button"
+                            onClick={() => setIsCameraModalOpen(true)}
+                            disabled={locked || isMatchingFace}
+                            className="inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[11px] font-bold bg-emerald-700 text-white hover:bg-emerald-800 transition"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            Retry Face Capture
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleResetVerification}
+                            disabled={locked || isMatchingFace}
+                            className="inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-100 transition"
+                          >
+                            <Upload className="w-3 h-3" />
+                            Re-upload / Rescan ID
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (
                 /* Verified Summary */
-                <div className="p-3.5 rounded-xl bg-white border border-emerald-200 shadow-sm space-y-2">
+                <div className="p-3.5 rounded-xl bg-white border border-emerald-200 shadow-sm space-y-2.5">
+                  {faceNotification?.type === 'match' && (
+                    <div
+                      role="status"
+                      data-testid="face-match-notification"
+                      className="p-2.5 rounded-lg bg-emerald-100/70 border border-emerald-300 text-emerald-950 text-xs flex items-start gap-2"
+                    >
+                      <CheckCircle className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+                      <div>
+                        <p className="font-bold">{faceNotification.title}</p>
+                        <p className="text-[11px] text-emerald-900">{faceNotification.message}</p>
+                      </div>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-600">
@@ -1068,241 +1279,395 @@ export default function RegisterPage() {
               )}
             </div>
 
-            {/* Full legal name */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label htmlFor="fullName" className={labelClass}>
-                  Full legal name
-                </label>
-                {tempVerificationId && (
+            {/* ========================================================= */}
+            {/* Stage 5 & 6: Personal Information & Final Verification    */}
+            {/* Personal Information is visible at registration and       */}
+            {/* auto-populated on Scan & Process ID. Final Verification   */}
+            {/* & submission remain gated until verification succeeds.    */}
+            {/* ========================================================= */}
+            {!(isVerified && finalVerificationStep) ? (
+              <div data-testid="personal-info-section" className="space-y-6">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Personal Information
+                  </h2>
                   <span className="text-[11px] font-semibold text-emerald-700">
-                    Extracted from ID (editable)
+                    {isVerified
+                      ? 'Identity & Biometrics Verified'
+                      : extractedData
+                        ? 'Populated from Scanned ID'
+                        : 'Auto-fills on Scan & Process ID'}
                   </span>
-                )}
-              </div>
-              <div className="relative">
-                <input
-                  id="fullName"
-                  name="fullName"
-                  type="text"
-                  autoComplete="name"
-                  required
-                  disabled={locked}
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="e.g. Juan Dela Cruz"
-                  className={underlineInput}
-                />
-                <ValidTick show={fullName.trim().length > 1} />
-              </div>
-            </div>
+                </div>
 
-            {/* Resident ID + Purok */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label htmlFor="residentIdNum" className={labelClass}>
-                    Resident ID number
+                {/* OCR Extracted Personal Information Summary (shown immediately after Scan & Process ID) */}
+                {extractedData && (
+                  <div
+                    data-testid="ocr-extracted-summary"
+                    className="rounded-xl bg-white border border-emerald-200/90 p-3.5 shadow-sm space-y-2"
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 uppercase tracking-wider">
+                        <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
+                        Extracted Personal Information (OCR)
+                      </span>
+                      <span className="text-[10px] font-medium text-slate-500">
+                        RA 10173 Protected
+                      </span>
+                    </div>
+                    <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                      <div>
+                        <dt className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+                          Full Name
+                        </dt>
+                        <dd className="font-bold text-slate-900 mt-0.5">
+                          {extractedData.full_name || 'Not detected'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+                          ID Number
+                        </dt>
+                        <dd className="font-mono font-bold text-slate-900 mt-0.5">
+                          {extractedData.id_number_masked || 'Not detected'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+                          Date of Birth
+                        </dt>
+                        <dd className="font-semibold text-slate-800 mt-0.5">
+                          {extractedData.dob
+                            ? `${extractedData.dob}${extractedData.age != null ? ` (${extractedData.age} yrs)` : ''}`
+                            : 'Not visible on ID'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+                          Address
+                        </dt>
+                        <dd className="font-semibold text-slate-800 mt-0.5">
+                          {extractedData.address || 'Not visible on ID'}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                )}
+
+                {/* Full legal name */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="fullName" className={labelClass}>
+                      Full legal name
+                    </label>
+                    {tempVerificationId && (
+                      <span className="text-[11px] font-semibold text-emerald-700">
+                        Extracted from ID (editable)
+                      </span>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="fullName"
+                      name="fullName"
+                      type="text"
+                      autoComplete="name"
+                      required
+                      disabled={locked}
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="e.g. Juan Dela Cruz"
+                      className={underlineInput}
+                    />
+                    <ValidTick show={fullName.trim().length > 1} />
+                  </div>
+                </div>
+
+                {/* Resident ID + Purok */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="residentIdNum" className={labelClass}>
+                        Resident ID number
+                      </label>
+                      {tempVerificationId && (
+                        <span className="text-[11px] font-semibold text-emerald-700">
+                          Extracted from ID
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <input
+                        id="residentIdNum"
+                        name="residentIdNum"
+                        type="text"
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        spellCheck={false}
+                        required
+                        disabled={locked}
+                        value={residentIdNum}
+                        onChange={(e) => setResidentIdNum(e.target.value.toUpperCase())}
+                        aria-describedby="residentIdHelp"
+                        placeholder="e.g. SAB-2026-0042"
+                        className={`${underlineInput} uppercase font-mono tracking-wide`}
+                      />
+                      <ValidTick show={residentIdNum.trim().length > 3} />
+                    </div>
+                    <p id="residentIdHelp" className="text-[11px] text-slate-500 mt-1">
+                      Your official Barangay Sabang or verified government ID number.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="purok" className={labelClass}>
+                      Purok / Barangay Zone{' '}
+                      <span className="font-medium text-slate-400 text-xs">(optional)</span>
+                    </label>
+                    <select
+                      id="purok"
+                      name="purok"
+                      disabled={locked}
+                      value={areaId}
+                      onChange={(e) => setAreaId(e.target.value ? Number(e.target.value) : '')}
+                      className={`${underlineInput} pr-0 cursor-pointer ${
+                        areaId === '' ? 'text-slate-400' : ''
+                      }`}
+                    >
+                      <option value="">Select your Purok</option>
+                      {PUROK_OPTIONS.map((purok) => (
+                        <option key={purok.id} value={purok.id} className="text-slate-900">
+                          {purok.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Email */}
+                <div>
+                  <label htmlFor="email" className={labelClass}>
+                    Email address
                   </label>
-                  {tempVerificationId && (
-                    <span className="text-[11px] font-semibold text-emerald-700">
-                      Extracted from ID
-                    </span>
+                  <div className="relative">
+                    <input
+                      id="email"
+                      name="email"
+                      type="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      required
+                      disabled={locked}
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      onBlur={() => setEmail((v) => v.trim().toLowerCase())}
+                      placeholder="e.g. resident@example.com"
+                      className={underlineInput}
+                    />
+                    <ValidTick show={emailLooksValid} />
+                  </div>
+                </div>
+
+                {/* Passwords */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5">
+                  <PasswordField
+                    id="password"
+                    label="Password"
+                    value={password}
+                    onChange={setPassword}
+                    placeholder={`Min ${MIN_PASSWORD_LENGTH} characters`}
+                    disabled={locked}
+                    describedBy={requirementsId}
+                  />
+                  <div>
+                    <PasswordField
+                      id="confirmPassword"
+                      label="Confirm password"
+                      value={confirmPassword}
+                      onChange={setConfirmPassword}
+                      placeholder="Re-enter password"
+                      disabled={locked}
+                      invalid={passwordsMismatch}
+                      describedBy={mismatchId}
+                    />
+                    <p
+                      id={mismatchId}
+                      role="status"
+                      className={`mt-1 text-[11px] min-h-[1rem] ${
+                        passwordsMismatch ? 'text-rose-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {passwordsMismatch && 'Passwords do not match'}
+                      {passwordsMatch && 'Passwords match'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Strength meter + requirements */}
+                {password.length > 0 && (
+                  <div id={requirementsId} className="space-y-2 -mt-2">
+                    <div className="flex items-center gap-2">
+                      <div className="flex flex-1 gap-1" aria-hidden="true">
+                        {[1, 2, 3, 4].map((segment) => (
+                          <div
+                            key={segment}
+                            className={`h-1.5 flex-1 rounded-full transition-colors ${
+                              segment <= strength.score ? strength.barClass : 'bg-slate-200'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold w-12 text-right ${strength.textClass}`}
+                        aria-live="polite"
+                      >
+                        {strength.label}
+                      </span>
+                    </div>
+                    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                      <Requirement met={checks.length}>At least {MIN_PASSWORD_LENGTH} characters</Requirement>
+                      <Requirement met={checks.mixedCase}>Upper &amp; lowercase letters</Requirement>
+                      <Requirement met={checks.number}>At least one number</Requirement>
+                      <Requirement met={checks.symbol}>At least one symbol</Requirement>
+                    </ul>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2 pt-2">
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={!canProceedToFinal || locked}
+                      onClick={() => {
+                        setErrorMessage(null);
+                        setFinalVerificationStep(true);
+                      }}
+                      className="inline-flex items-center justify-center rounded-full px-8 py-3 text-sm font-bold text-white
+                        bg-gradient-to-b from-emerald-500 to-emerald-700 shadow-lg shadow-emerald-700/30
+                        transition hover:from-emerald-500 hover:to-emerald-800
+                        disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
+                    >
+                      Proceed to Final Verification →
+                    </button>
+                  </div>
+                  {!isVerified && (
+                    <p
+                      data-testid="final-verification-locked-hint"
+                      className="text-[11px] text-slate-500 flex items-center gap-1.5"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                      <span>
+                        Complete Government ID scanning and Facial Matching above to unlock Final Verification and account creation.
+                      </span>
+                    </p>
                   )}
                 </div>
-                <div className="relative">
+              </div>
+            ) : (
+              /* Step 6: Final Verification & Submission */
+              <div data-testid="final-verification-section" className="space-y-5">
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Step 6: Final Verification Review
+                    </h3>
+                    <button
+                      type="button"
+                      disabled={locked}
+                      onClick={() => setFinalVerificationStep(false)}
+                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 underline disabled:opacity-50"
+                    >
+                      Edit Personal Info
+                    </button>
+                  </div>
+
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-white rounded-xl border border-emerald-200/80 p-3.5">
+                    <div>
+                      <dt className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Full Legal Name</dt>
+                      <dd className="font-bold text-slate-900 mt-0.5">{fullName}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Resident / Masked ID</dt>
+                      <dd className="font-mono font-bold text-slate-900 mt-0.5">{residentIdNum}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Email Address</dt>
+                      <dd className="font-semibold text-slate-800 mt-0.5">{email.trim().toLowerCase()}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Biometric Match Score</dt>
+                      <dd className="font-bold text-emerald-700 mt-0.5">
+                        {Math.round((matchScore || 0) * 100)}% Verified
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {/* Explicit Verification Limitations Notice (Requirement 8) */}
+                  <div
+                    data-testid="verification-limitations"
+                    className="rounded-xl border border-amber-200 bg-amber-50/90 p-3 text-xs text-amber-950 flex items-start gap-2.5"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="space-y-1">
+                      <p className="font-bold">Verification Process Limitations</p>
+                      <p className="text-[11px] leading-relaxed">{limitationsNotice}</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Final Privacy Consent */}
+                <label className="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer pt-1">
                   <input
-                    id="residentIdNum"
-                    name="residentIdNum"
-                    type="text"
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    spellCheck={false}
+                    type="checkbox"
                     required
                     disabled={locked}
-                    value={residentIdNum}
-                    onChange={(e) => setResidentIdNum(e.target.value.toUpperCase())}
-                    aria-describedby="residentIdHelp"
-                    placeholder="e.g. SAB-2026-0042"
-                    className={`${underlineInput} uppercase font-mono tracking-wide`}
+                    checked={acceptedPrivacy}
+                    onChange={(e) => setAcceptedPrivacy(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                   />
-                  <ValidTick show={residentIdNum.trim().length > 3} />
-                </div>
-                <p id="residentIdHelp" className="text-[11px] text-slate-500 mt-1">
-                  Your official Barangay Sabang or verified government ID number.
-                </p>
-              </div>
-
-              <div>
-                <label htmlFor="purok" className={labelClass}>
-                  Purok / Barangay Zone{' '}
-                  <span className="font-medium text-slate-400 text-xs">(optional)</span>
-                </label>
-                <select
-                  id="purok"
-                  name="purok"
-                  disabled={locked}
-                  value={areaId}
-                  onChange={(e) => setAreaId(e.target.value ? Number(e.target.value) : '')}
-                  className={`${underlineInput} pr-0 cursor-pointer ${
-                    areaId === '' ? 'text-slate-400' : ''
-                  }`}
-                >
-                  <option value="">Select your Purok</option>
-                  {PUROK_OPTIONS.map((purok) => (
-                    <option key={purok.id} value={purok.id} className="text-slate-900">
-                      {purok.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Email */}
-            <div>
-              <label htmlFor="email" className={labelClass}>
-                Email address
-              </label>
-              <div className="relative">
-                <input
-                  id="email"
-                  name="email"
-                  type="email"
-                  inputMode="email"
-                  autoComplete="email"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  required
-                  disabled={locked}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  onBlur={() => setEmail((v) => v.trim().toLowerCase())}
-                  placeholder="e.g. resident@example.com"
-                  className={underlineInput}
-                />
-                <ValidTick show={emailLooksValid} />
-              </div>
-            </div>
-
-            {/* Passwords */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5">
-              <PasswordField
-                id="password"
-                label="Password"
-                value={password}
-                onChange={setPassword}
-                placeholder={`Min ${MIN_PASSWORD_LENGTH} characters`}
-                disabled={locked}
-                describedBy={requirementsId}
-              />
-              <div>
-                <PasswordField
-                  id="confirmPassword"
-                  label="Confirm password"
-                  value={confirmPassword}
-                  onChange={setConfirmPassword}
-                  placeholder="Re-enter password"
-                  disabled={locked}
-                  invalid={passwordsMismatch}
-                  describedBy={mismatchId}
-                />
-                <p
-                  id={mismatchId}
-                  role="status"
-                  className={`mt-1 text-[11px] min-h-[1rem] ${
-                    passwordsMismatch ? 'text-rose-700' : 'text-emerald-700'
-                  }`}
-                >
-                  {passwordsMismatch && 'Passwords do not match'}
-                  {passwordsMatch && 'Passwords match'}
-                </p>
-              </div>
-            </div>
-
-            {/* Strength meter + requirements */}
-            {password.length > 0 && (
-              <div id={requirementsId} className="space-y-2 -mt-2">
-                <div className="flex items-center gap-2">
-                  <div className="flex flex-1 gap-1" aria-hidden="true">
-                    {[1, 2, 3, 4].map((segment) => (
-                      <div
-                        key={segment}
-                        className={`h-1.5 flex-1 rounded-full transition-colors ${
-                          segment <= strength.score ? strength.barClass : 'bg-slate-200'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                  <span
-                    className={`text-[11px] font-bold w-12 text-right ${strength.textClass}`}
-                    aria-live="polite"
-                  >
-                    {strength.label}
+                  <span>
+                    I confirm the accuracy of my details, acknowledge the verification limitations above, and agree to the processing of my civic data under the{' '}
+                    <strong className="text-emerald-800">Philippine Data Privacy Act (RA 10173)</strong>{' '}
+                    and Ecological Solid Waste Management guidelines.
                   </span>
-                </div>
-                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-                  <Requirement met={checks.length}>At least {MIN_PASSWORD_LENGTH} characters</Requirement>
-                  <Requirement met={checks.mixedCase}>Upper &amp; lowercase letters</Requirement>
-                  <Requirement met={checks.number}>At least one number</Requirement>
-                  <Requirement met={checks.symbol}>At least one symbol</Requirement>
-                </ul>
+                </label>
               </div>
-            )}
-
-            {/* Privacy consent */}
-            <label className="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                required
-                disabled={locked}
-                checked={acceptedPrivacy}
-                onChange={(e) => setAcceptedPrivacy(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-              />
-              <span>
-                I agree to the processing of my civic data under the{' '}
-                <strong className="text-emerald-800">Philippine Data Privacy Act (RA 10173)</strong>{' '}
-                and Ecological Solid Waste Management guidelines.
-              </span>
-            </label>
-
-            {/* Verification Status Guidance */}
-            {!isVerified && (
-              <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200/60 rounded-xl p-2.5 text-center">
-                Please complete the Government ID and Face Biometrics verification above to enable account creation.
-              </p>
             )}
 
             {/* Actions */}
             <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-3 pt-2">
-              <button
-                type="submit"
-                onClick={
-                  isDone
-                    ? (e) => {
-                        e.preventDefault();
-                        router.push(
-                          `/login?email=${encodeURIComponent(email.trim().toLowerCase())}&registered=true`
-                        );
-                      }
-                    : undefined
-                }
-                disabled={isSubmitting || (!isDone && !canSubmit)}
-                aria-label="Create Resident Account"
-                aria-busy={isSubmitting}
-                className="inline-flex items-center justify-center rounded-full px-8 py-3 text-sm font-bold text-white
-                  bg-gradient-to-b from-emerald-500 to-emerald-700 shadow-lg shadow-emerald-700/30
-                  transition hover:from-emerald-500 hover:to-emerald-800 hover:shadow-emerald-700/40
-                  focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2
-                  disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
-              >
-                {isDone ? (
-                  <CheckCircle className="w-4 h-4 mr-2" aria-hidden="true" />
-                ) : isSubmitting ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden="true" />
-                ) : null}
-                {isDone ? 'Proceed to Sign In →' : isSubmitting ? 'Creating account…' : 'Create Resident Account'}
-              </button>
+              {isVerified && finalVerificationStep && (
+                <button
+                  type="submit"
+                  onClick={
+                    isDone
+                      ? (e) => {
+                          e.preventDefault();
+                          router.push(
+                            `/login?email=${encodeURIComponent(email.trim().toLowerCase())}&registered=true`
+                          );
+                        }
+                      : undefined
+                  }
+                  disabled={isSubmitting || (!isDone && !canSubmit)}
+                  aria-label="Create Resident Account"
+                  aria-busy={isSubmitting}
+                  className="inline-flex items-center justify-center rounded-full px-8 py-3 text-sm font-bold text-white
+                    bg-gradient-to-b from-emerald-500 to-emerald-700 shadow-lg shadow-emerald-700/30
+                    transition hover:from-emerald-500 hover:to-emerald-800 hover:shadow-emerald-700/40
+                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2
+                    disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
+                >
+                  {isDone ? (
+                    <CheckCircle className="w-4 h-4 mr-2" aria-hidden="true" />
+                  ) : isSubmitting ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden="true" />
+                  ) : null}
+                  {isDone ? 'Proceed to Sign In →' : isSubmitting ? 'Creating account…' : 'Create Resident Account'}
+                </button>
+              )}
 
               <Link
                 href={`/login${email.trim() ? `?email=${encodeURIComponent(email.trim().toLowerCase())}` : ''}`}

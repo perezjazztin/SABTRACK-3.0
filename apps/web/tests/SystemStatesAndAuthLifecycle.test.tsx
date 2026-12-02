@@ -197,7 +197,7 @@ describe('SystemStates & Auth Lifecycle', () => {
       expect(screen.getByText('analytics:read')).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Return to Authorized Dashboard/i })).toHaveAttribute(
         'href',
-        '/admin'
+        '/staff'
       );
     });
   });

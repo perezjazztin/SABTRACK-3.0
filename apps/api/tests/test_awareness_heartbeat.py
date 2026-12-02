@@ -85,3 +85,19 @@ def test_heartbeat_caps_at_5_points(client):
     assert last_response["points_awarded"] == 0
     assert last_response["points_earned"] == 5
     assert last_response["max_points"] == 5
+
+
+def test_heartbeat_supports_custom_resource_ids(client):
+    auth = _login(client)
+
+    for res_id in ("article-custom-guide-1001", "video-custom-guide-2002"):
+        response = client.post(
+            HEARTBEAT_URL,
+            json={"resource_id": res_id},
+            headers={"x-csrf-token": auth},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["resource_id"] == res_id
+        assert data["status"] == "AWARDED"
+        assert data["points_awarded"] == 1

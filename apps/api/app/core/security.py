@@ -56,7 +56,6 @@ ROLE_PERMISSIONS: dict[UserRole, Set[Permission]] = {
         Permission.PARTICIPATION_REVIEW,
         Permission.ANNOUNCEMENTS_MANAGE,
         Permission.ANALYTICS_READ,
-        Permission.USERS_READ,
     },
     UserRole.BARANGAY_ADMIN: {
         Permission.PROFILE_READ_SELF,

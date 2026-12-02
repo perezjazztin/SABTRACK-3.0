@@ -106,6 +106,7 @@ describe('AdminSchedulesPage Component Role & View-Only Mode', () => {
     expect(screen.queryByText('Broadcast Advisory')).not.toBeInTheDocument();
     expect(screen.queryByTitle('Edit schedule')).not.toBeInTheDocument();
     expect(screen.queryByTitle('Deactivate schedule')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Delete advisory')).not.toBeInTheDocument();
 
     // Verify table has "View Only" access chip in the action column
     expect(screen.getByText('Access')).toBeInTheDocument();
@@ -152,6 +153,7 @@ describe('AdminSchedulesPage Component Role & View-Only Mode', () => {
     expect(screen.getByText('Broadcast Advisory')).toBeInTheDocument();
     expect(screen.getByTitle('Edit schedule')).toBeInTheDocument();
     expect(screen.getByTitle('Deactivate schedule')).toBeInTheDocument();
+    expect(screen.getByTitle('Delete advisory')).toBeInTheDocument();
     expect(screen.getByText('Actions')).toBeInTheDocument();
   });
 
@@ -218,6 +220,50 @@ describe('AdminSchedulesPage Component Role & View-Only Mode', () => {
           waste_type: 'BIODEGRADABLE',
         })
       );
+    });
+  });
+
+  it('allows BARANGAY_ADMIN to delete an active route advisory via confirmation dialog', async () => {
+    const deleteAdvSpy = vi.spyOn(apiClient, 'deleteAdvisory').mockResolvedValue({
+      message: 'Route advisory removed successfully',
+      id: 201,
+    });
+
+    vi.spyOn(authContext, 'useAuth').mockReturnValue({
+      user: {
+        id: 'admin-1',
+        email: 'admin.demo@sabtrack.local',
+        full_name: 'Barangay Captain Admin',
+        role: 'BARANGAY_ADMIN',
+        is_active: true,
+      },
+      permissions: ['schedules:manage'],
+      isAuthenticated: true,
+      loading: false,
+      isLoggingOut: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+      hasRole: (roles) => {
+        const list = Array.isArray(roles) ? roles : [roles];
+        return list.includes('BARANGAY_ADMIN');
+      },
+      hasPermission: () => true,
+      refreshSession: vi.fn(),
+    });
+
+    render(<AdminSchedulesPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Truck 1 Hydraulic Maintenance Delay')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTitle('Delete advisory'));
+    expect(screen.getByText('Delete Route Advisory?')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Advisory' }));
+
+    await waitFor(() => {
+      expect(deleteAdvSpy).toHaveBeenCalledWith(201);
     });
   });
 

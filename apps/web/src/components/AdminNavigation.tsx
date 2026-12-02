@@ -35,6 +35,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth-context';
 import { useOptionalNotifications } from '@/lib/notification-context';
 import { SidebarNav, SidebarNavItem, SidebarSubNavItem } from '@/components/dashboard/SidebarNav';
+import { PersonnelBasePath, getPersonnelBasePath } from '@/lib/portal-routes';
 
 export interface AdminSubNavItem {
   id: string;
@@ -302,8 +303,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
     label: 'User Management',
     href: '/admin/users',
     icon: Users,
-    minRole: 'BARANGAY_STAFF',
-    viewOnlyForStaff: true,
+    minRole: 'BARANGAY_ADMIN',
     adminOnlyChildren: true,
     badgeKey: 'users_total',
     children: [
@@ -347,11 +347,28 @@ export const ADMIN_NAV: AdminNavItem[] = [
   },
 ];
 
+export function getPersonnelNav(basePath: PersonnelBasePath = '/admin'): AdminNavItem[] {
+  if (basePath === '/admin') return ADMIN_NAV;
+  const rewriteHref = (href: string) =>
+    href === '/admin' ? basePath : href.replace(/^\/admin(?=\/|\?|$)/, basePath);
+  return ADMIN_NAV.map((item) => ({
+    ...item,
+    href: rewriteHref(item.href),
+    children: item.children?.map((sub) => ({
+      ...sub,
+      href: rewriteHref(sub.href),
+    })),
+  }));
+}
+
+export const STAFF_NAV: AdminNavItem[] = getPersonnelNav('/staff');
+
 interface AdminNavMenuProps {
   onNavigate?: () => void;
   className?: string;
   collapsed?: boolean;
   ariaLabel?: string;
+  basePath?: PersonnelBasePath;
 }
 
 function AdminNavMenuContent({
@@ -359,17 +376,14 @@ function AdminNavMenuContent({
   className,
   collapsed = false,
   ariaLabel = 'Administrative Portal Navigation',
+  basePath,
 }: AdminNavMenuProps) {
   const pathname = usePathname() || '';
-  let searchParams: URLSearchParams | null = null;
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    searchParams = useSearchParams();
-  } catch {
-    // Fallback for isolated test environments
-  }
+  const searchParams = useSearchParams();
 
   const { user } = useAuth();
+  const resolvedBasePath = basePath ?? getPersonnelBasePath(pathname, user?.role);
+  const navItems = useMemo(() => getPersonnelNav(resolvedBasePath), [resolvedBasePath]);
   const { getModuleUnread, getSubUnread } = useOptionalNotifications();
 
   const counts = useMemo<Record<string, number>>(() => {
@@ -403,8 +417,8 @@ function AdminNavMenuContent({
 
   // Filter navigation items based on user role:
   // - Awareness Hub is staff-only (hidden for BARANGAY_ADMIN)
-  // - User Management is view-only for staff, fully managed by admin
-  const visibleNavItems: SidebarNavItem[] = ADMIN_NAV.filter((item) => {
+  // - User Management is strictly BARANGAY_ADMIN only
+  const visibleNavItems: SidebarNavItem[] = navItems.filter((item) => {
     if (item.staffOnly && user?.role === 'BARANGAY_ADMIN') {
       return false;
     }
@@ -435,7 +449,7 @@ function AdminNavMenuContent({
 
   const isParentActive = (item: SidebarNavItem) => {
     if (pathname === item.href) return true;
-    if (item.href !== '/admin' && pathname.startsWith(item.href + '/')) return true;
+    if (item.href !== '/admin' && item.href !== '/staff' && pathname.startsWith(item.href + '/')) return true;
     return false;
   };
 
@@ -472,7 +486,9 @@ function AdminNavMenuContent({
 
 export function AdminNavMenu(props: AdminNavMenuProps) {
   const { user } = useAuth();
-  const fallbackItems = ADMIN_NAV.filter((item) => {
+  const pathname = usePathname() || '';
+  const resolvedBasePath = props.basePath ?? getPersonnelBasePath(pathname, user?.role);
+  const fallbackItems = getPersonnelNav(resolvedBasePath).filter((item) => {
     if (item.staffOnly && user?.role === 'BARANGAY_ADMIN') return false;
     if (item.minRole === 'BARANGAY_ADMIN' && user?.role !== 'BARANGAY_ADMIN') return false;
     return true;

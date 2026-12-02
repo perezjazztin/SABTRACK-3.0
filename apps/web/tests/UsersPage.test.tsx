@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import React from 'react';
+import * as nextNavigation from 'next/navigation';
 import AdminUsersPage from '@/app/admin/users/page';
 import * as authContext from '@/lib/auth-context';
 import * as apiClient from '@/lib/api-client';
@@ -59,7 +60,7 @@ describe('AdminUsersPage Component', () => {
       login: vi.fn(),
       logout: vi.fn(),
       hasPermission: vi.fn().mockReturnValue(true),
-      hasRole: (roles: any) => {
+      hasRole: (roles: string | string[]) => {
         const list = Array.isArray(roles) ? roles : [roles];
         return list.includes('BARANGAY_ADMIN');
       },
@@ -115,8 +116,8 @@ describe('AdminUsersPage Component', () => {
     });
   });
 
-  it('permits BARANGAY_STAFF access to Users page KPIs but hides the User / Role Assignment / Access Controls table', async () => {
-    vi.spyOn(apiClient, 'getUsers').mockResolvedValueOnce(mockUsersData);
+  it('blocks BARANGAY_STAFF from opening AdminUsersPage with 403 Access Forbidden', async () => {
+    const getUsersSpy = vi.spyOn(apiClient, 'getUsers').mockResolvedValueOnce(mockUsersData);
 
     vi.spyOn(authContext, 'useAuth').mockReturnValue({
       user: {
@@ -127,14 +128,14 @@ describe('AdminUsersPage Component', () => {
         is_active: true,
         created_at: new Date().toISOString(),
       },
-      permissions: ['reports:review', 'users:read'],
+      permissions: ['reports:review'],
       loading: false,
       error: null,
       isAuthenticated: true,
       login: vi.fn(),
       logout: vi.fn(),
-      hasPermission: vi.fn().mockReturnValue(true),
-      hasRole: (roles: any) => {
+      hasPermission: (p: string) => ['reports:review'].includes(p),
+      hasRole: (roles: string | string[]) => {
         const list = Array.isArray(roles) ? roles : [roles];
         return list.includes('BARANGAY_STAFF');
       },
@@ -143,24 +144,82 @@ describe('AdminUsersPage Component', () => {
 
     render(<AdminUsersPage />);
 
-    // Staff has legitimate access to the page and KPI metrics (no 403 Forbidden screen)
-    expect(screen.queryByText('403 — Access Forbidden')).not.toBeInTheDocument();
-    expect(screen.getByText(/User & Personnel Governance/i)).toBeInTheDocument();
-    expect(screen.getByText('Total Accounts')).toBeInTheDocument();
-    expect(screen.getByText('Barangay Personnel')).toBeInTheDocument();
-
-    // Provision button is hidden for staff
+    expect(screen.getByText('403 — Access Forbidden')).toBeInTheDocument();
+    expect(screen.queryByText(/User & Personnel Governance/i)).not.toBeInTheDocument();
     expect(screen.queryByText('Provision Account')).not.toBeInTheDocument();
+    expect(getUsersSpy).not.toHaveBeenCalled();
+  });
 
-    // The User / Role Assignment / Account Status / Access Controls table is strictly excluded for staff
-    expect(screen.queryByText('Role Assignment')).not.toBeInTheDocument();
-    expect(screen.queryByText('Access Controls')).not.toBeInTheDocument();
-    expect(screen.queryByText('Reactivate')).not.toBeInTheDocument();
-    expect(screen.queryByText('Deactivate')).not.toBeInTheDocument();
+  it('allows Admin to deactivate and delete user accounts with confirmation', async () => {
+    vi.spyOn(apiClient, 'getUsers').mockResolvedValue(mockUsersData);
+    const mockUpdateStatus = vi.spyOn(apiClient, 'updateUserStatus').mockResolvedValue({
+      ...mockUsersData.items[1],
+      is_active: false,
+    });
+    const mockDeleteUser = vi.spyOn(apiClient, 'deleteUser').mockResolvedValue({
+      message: 'User account deleted successfully.',
+      id: 1,
+    });
 
-    // Restricted notice is rendered
-    expect(
-      screen.getByText(/User Roster & Access Controls Restricted/i)
-    ).toBeInTheDocument();
+    render(<AdminUsersPage />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Deactivate').length).toBe(2);
+    });
+
+    // Deactivate active staff account (first Deactivate belongs to self and is disabled)
+    const deactivateButtons = screen.getAllByRole('button', { name: 'Deactivate' });
+    expect(deactivateButtons[0]).toBeDisabled();
+    fireEvent.click(deactivateButtons[1]);
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Deactivate Account' }));
+    await waitFor(() => {
+      expect(mockUpdateStatus).toHaveBeenCalledWith(2, false);
+    });
+
+    // Delete resident account
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Citizen Resident' }));
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Account' }));
+    await waitFor(() => {
+      expect(mockDeleteUser).toHaveBeenCalledWith(1);
+    });
+
+    // Self-delete button is disabled for the signed-in admin
+    expect(screen.getByRole('button', { name: 'Delete Barangay Captain Admin' })).toBeDisabled();
+  });
+
+  it('resets role filter to ALL when navigating from ?role=RESIDENT to /admin/users (All Accounts)', async () => {
+    const getUsersSpy = vi.spyOn(apiClient, 'getUsers').mockResolvedValue(mockUsersData);
+    const searchSpy = vi
+      .spyOn(nextNavigation, 'useSearchParams')
+      .mockReturnValue(new URLSearchParams('role=RESIDENT') as unknown as ReturnType<typeof nextNavigation.useSearchParams>);
+
+    const { rerender } = render(<AdminUsersPage />);
+
+    await waitFor(() => {
+      expect(getUsersSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ role: 'RESIDENT' })
+      );
+    });
+
+    // Simulate clicking "All Accounts" (/admin/users without ?role param)
+    searchSpy.mockReturnValue(
+      new URLSearchParams() as unknown as ReturnType<typeof nextNavigation.useSearchParams>
+    );
+    rerender(<AdminUsersPage />);
+
+    await waitFor(() => {
+      expect(
+        (screen.getByRole('combobox', { name: 'Filter by account role' }) as HTMLSelectElement).value
+      ).toBe('ALL');
+      expect(getUsersSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ role: undefined })
+      );
+    });
   });
 });

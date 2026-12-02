@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef } from 'react';
-import { Camera, Upload, X, CheckCircle2, AlertCircle, ShieldCheck } from 'lucide-react';
+import { Camera, Upload, CheckCircle2, AlertCircle, ShieldCheck } from 'lucide-react';
 import { uploadEvidencePhoto, resolveImageUrl } from '@/lib/api-client';
 
 interface ImageUploadProps {

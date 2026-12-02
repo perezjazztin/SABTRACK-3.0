@@ -335,5 +335,29 @@ describe('EcoBotWidget Component', () => {
     expect(container.style.left).toBe('');
     expect(container.style.top).toBe('');
   });
+
+  it('escapes raw HTML and script payloads in bot messages as plaintext', async () => {
+    vi.spyOn(apiClient, 'queryEcoBot').mockResolvedValue({
+      reply: '<script>alert(1)</script> and <img src=x onerror=alert(1)> and **bold**',
+      is_from_cache: false,
+      is_fallback: false,
+      model_used: 'test',
+    });
+
+    const { container } = render(<EcoBotWidget />);
+    fireEvent.click(screen.getByRole('button', { name: /Open EcoBot Chat Assistant/i }));
+
+    const input = screen.getByPlaceholderText(/Tanungin si EcoBot/i);
+    fireEvent.change(input, { target: { value: '<script>alert(1)</script>' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to EcoBot/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/<script>alert\(1\)<\/script>/)).toBeInTheDocument();
+    });
+
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByText('bold').tagName).toBe('STRONG');
+  });
 });
 

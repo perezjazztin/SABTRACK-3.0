@@ -83,7 +83,7 @@ describe('IdCaptureModal Component', () => {
   });
 
   it('calls onClose when close icon or Cancel button is clicked', () => {
-    const { rerender } = render(
+    render(
       <IdCaptureModal
         isOpen={true}
         onCapture={mockOnCapture}

@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { getPersonnelBasePath } from '@/lib/portal-routes';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
   AlertCircle,
@@ -89,7 +90,9 @@ const STATUS_ORDER: Record<ReportStatus, number> = {
 
 function AdminReportsContent() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
+  const basePath = getPersonnelBasePath(pathname);
 
   const [reports, setReports] = useState<WasteReport[]>([]);
   const [loading, setLoading] = useState(true);
@@ -108,7 +111,7 @@ function AdminReportsContent() {
 
   const handleStatusFilterChange = (status: string) => {
     setSelectedStatus(status);
-    const url = status === 'ALL' ? '/admin/reports' : `/admin/reports?status=${status}`;
+    const url = status === 'ALL' ? `${basePath}/reports` : `${basePath}/reports?status=${status}`;
     router.replace(url, { scroll: false });
   };
 

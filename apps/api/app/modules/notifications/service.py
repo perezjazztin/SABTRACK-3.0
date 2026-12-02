@@ -4,6 +4,7 @@ import smtplib
 import ssl
 from datetime import datetime, timezone
 from email.message import EmailMessage
+from html import escape
 from pathlib import Path
 from typing import Optional
 
@@ -241,6 +242,7 @@ class EmailService:
         subject: str,
         html_body: str,
         text_body: Optional[str] = None,
+        reply_to: Optional[str] = None,
     ) -> bool:
         """Sends an email via live SMTP if enabled/configured, or saves offline HTML preview in dev mode."""
         clean_to = to_email.strip().lower()
@@ -262,6 +264,8 @@ class EmailService:
                 msg["Subject"] = subject
                 msg["From"] = self._get_sender()
                 msg["To"] = clean_to
+                if reply_to and "@" in reply_to:
+                    msg["Reply-To"] = reply_to.strip()
 
                 plain_fallback = text_body or re.sub(r"<[^>]+>", " ", html_body)
                 plain_fallback = " ".join(plain_fallback.split())
@@ -325,16 +329,48 @@ class EmailService:
         waste_type: str,
         collection_time: str,
         area_name: str,
+        reminder_stage: str = "CONFIRMED",
+        collection_date_str: Optional[str] = None,
     ) -> bool:
-        """Dispatches collection schedule advisory / reminder memorandum."""
+        """Dispatches collection schedule confirmation, day-before, or on-day reminder memorandum."""
         greeting_name = resident_name or "Concerned Resident"
-        subject = f"[MEMORANDUM] Waste Collection Schedule Notice: {day_of_week} ({waste_type})"
-        preheader = f"Official Memorandum: Scheduled {waste_type} pickup on {day_of_week} for {area_name}."
+        date_display = f"{day_of_week} ({collection_date_str})" if collection_date_str else day_of_week
+        stage_key = (reminder_stage or "CONFIRMED").upper()
+
+        stage_meta = {
+            "DAY_BEFORE": (
+                f"[REMINDER: TOMORROW] Waste Collection Notice: {day_of_week} ({waste_type})",
+                f"Advance Reminder: {waste_type} pickup is scheduled TOMORROW ({date_display}) for {area_name}.",
+                (
+                    f"<strong>Advance Collection Reminder (Tomorrow):</strong> Please be advised that garbage collection "
+                    f"for your designated sector in <strong>{area_name}</strong> is scheduled <strong>tomorrow, {date_display}</strong> "
+                    f"({collection_time}). Kindly prepare and segregate your waste tonight."
+                ),
+            ),
+            "ON_DAY": (
+                f"[REMINDER: TODAY] Waste Collection Notice: {day_of_week} ({waste_type})",
+                f"Collection Day Reminder: {waste_type} pickup is TODAY ({date_display}, {collection_time}) for {area_name}.",
+                (
+                    f"<strong>Collection Day Reminder (Today):</strong> Garbage collection for your designated sector in "
+                    f"<strong>{area_name}</strong> is scheduled <strong>today, {date_display}</strong> from "
+                    f"<strong>{collection_time}</strong>. Please place properly segregated bags curbside before pickup begins."
+                ),
+            ),
+            "CONFIRMED": (
+                f"[MEMORANDUM] Waste Collection Reminder Registered: {day_of_week} ({waste_type})",
+                f"Official Memorandum: Scheduled {waste_type} pickup on {date_display} for {area_name}.",
+                (
+                    f"Please be formally advised that your automated collection reminder for <strong>{area_name}</strong> is active. "
+                    f"You will automatically receive reminders <strong>the day before</strong> and <strong>on the day of collection</strong> "
+                    f"(next scheduled pickup: <strong>{date_display}</strong>)."
+                ),
+            ),
+        }
+        subject, preheader, intro_html = stage_meta.get(stage_key, stage_meta["CONFIRMED"])
         memo_ref = f"SB-SWM-SCHED-{day_of_week[:3].upper()}"
 
         body_html = f"""
-          <p>Please be formally advised that the Barangay Solid Waste Management Committee has scheduled regular 
-          garbage collection operations for your designated sector in <strong>{area_name}</strong>.</p>
+          <p>{intro_html}</p>
           
           <table class="table-details">
             <thead>
@@ -349,7 +385,7 @@ class EmailService:
               </tr>
               <tr>
                 <td style="font-weight: bold; background: #fafafa;">Collection Day:</td>
-                <td><strong>{day_of_week}</strong></td>
+                <td><strong>{date_display}</strong></td>
               </tr>
               <tr>
                 <td style="font-weight: bold; background: #fafafa;">Pickup Hours:</td>
@@ -531,6 +567,417 @@ class EmailService:
             memo_ref=memo_ref,
             memo_to=f"{full_name} ({to_email})",
             memo_subject="Citizen Account Accreditation &amp; Solid Waste Governance Participation",
+        )
+        return self.send_email(to_email, subject, full_html)
+
+    def send_announcement_notification(
+        self,
+        to_email: str,
+        recipient_name: Optional[str],
+        announcement_id: int,
+        title: str,
+        content: str,
+        category: str,
+        author_name: Optional[str] = None,
+        is_pinned: bool = False,
+    ) -> bool:
+        """Dispatches official barangay announcement memorandum to a registered user."""
+        greeting_name = escape(recipient_name or "Concerned Resident")
+        clean_title = title.strip()
+        safe_title = escape(clean_title)
+        safe_content = escape(content.strip()).replace("\n", "<br>")
+        safe_author = escape(author_name or "Barangay Official")
+        cat_upper = category.upper()
+
+        category_styles = {
+            "GENERAL": ("#e0f2fe", "#0369a1", "General Advisory"),
+            "CLEANUP_DRIVE": ("#dcfce7", "#15803d", "Community Clean-Up Drive"),
+            "HOLIDAY_SCHEDULE": ("#fef3c7", "#b45309", "Holiday Collection Shift"),
+            "EMERGENCY": ("#ffe4e6", "#be123c", "Urgent Public Emergency"),
+            "POLICY_UPDATE": ("#ede9fe", "#6d28d9", "RA 9003 Policy / Ordinance"),
+        }
+        bg_col, text_col, cat_label = category_styles.get(
+            cat_upper, ("#f1f5f9", "#334155", escape(category))
+        )
+
+        prefix = "[URGENT ANNOUNCEMENT]" if cat_upper == "EMERGENCY" else "[ANNOUNCEMENT]"
+        subject = f"{prefix} {clean_title}"
+        preheader = f"Official Barangay Sabang Notice ({cat_label}): {clean_title}"
+        memo_ref = f"SB-SWM-ANN-{announcement_id}"
+        pinned_badge = (
+            ' <span style="background: #fef3c7; color: #92400e; padding: 2px 8px; '
+            'border-radius: 4px; font-weight: bold; font-size: 11px;">PINNED</span>'
+            if is_pinned
+            else ""
+        )
+
+        body_html = f"""
+          <p>Greetings in good governance.</p>
+          <p>Please be officially informed of a newly published announcement from <strong>Barangay Sabang</strong>:</p>
+
+          <table class="table-details">
+            <thead>
+              <tr>
+                <th colspan="2">Official Barangay Bulletin &bull; Notice #{announcement_id}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style="width: 30%; font-weight: bold; background: #fafafa;">Headline:</td>
+                <td><strong>{safe_title}</strong>{pinned_badge}</td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa;">Category:</td>
+                <td>
+                  <span style="background: {bg_col}; color: {text_col}; padding: 3px 10px; border-radius: 4px; font-weight: bold; font-size: 12px; display: inline-block;">
+                    {cat_label}
+                  </span>
+                </td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa;">Published By:</td>
+                <td>{safe_author}</td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa; vertical-align: top;">Details:</td>
+                <td style="color: #1e293b; line-height: 1.7;">{safe_content}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <p style="margin-top: 20px; font-size: 13px; color: #475569;">
+            You may view this bulletin and related waste collection advisories anytime in the
+            <strong>SABTRACK Resident Portal</strong>.
+          </p>
+        """
+
+        full_html = self.render_base_email(
+            title=f"Barangay Announcement: {safe_title}",
+            preheader=escape(preheader),
+            body_html=body_html,
+            memo_ref=memo_ref,
+            memo_to=f"{greeting_name} ({escape(to_email)})",
+            memo_subject=f"{cat_label} &bull; {safe_title}",
+        )
+        return self.send_email(to_email, subject, full_html)
+
+    def send_announcement_broadcast(
+        self,
+        recipients: list[tuple[str, Optional[str]]],
+        announcement_id: int,
+        title: str,
+        content: str,
+        category: str,
+        author_name: Optional[str] = None,
+        is_pinned: bool = False,
+    ) -> int:
+        """Broadcasts an announcement notification email to all active recipients."""
+        sent_count = 0
+        for to_email, full_name in recipients:
+            try:
+                if self.send_announcement_notification(
+                    to_email=to_email,
+                    recipient_name=full_name,
+                    announcement_id=announcement_id,
+                    title=title,
+                    content=content,
+                    category=category,
+                    author_name=author_name,
+                    is_pinned=is_pinned,
+                ):
+                    sent_count += 1
+            except Exception as exc:
+                logger.warning(
+                    "Failed to dispatch announcement #%s email to %s: %s",
+                    announcement_id,
+                    to_email,
+                    exc,
+                )
+        return sent_count
+
+    def send_advisory_notification(
+        self,
+        to_email: str,
+        recipient_name: Optional[str],
+        advisory_id: int,
+        title: str,
+        message: str,
+        advisory_type: str,
+        area_name: Optional[str] = None,
+        effective_date: Optional[str] = None,
+        author_name: Optional[str] = None,
+        is_cancelled: bool = False,
+    ) -> bool:
+        """Dispatches a route advisory broadcast or cancellation notice to a registered user."""
+        greeting_name = escape(recipient_name or "Concerned Resident")
+        clean_title = title.strip()
+        safe_title = escape(clean_title)
+        safe_message = escape(message.strip()).replace("\n", "<br>")
+        safe_area = escape(area_name or "All Barangay Areas")
+        safe_effective = escape(effective_date or "Effective immediately")
+        safe_author = escape(author_name or "Barangay Official")
+        type_upper = advisory_type.upper()
+
+        advisory_styles = {
+            "DELAY": ("#fef3c7", "#b45309", "Collection Delay"),
+            "ROUTE_CHANGE": ("#ffe4e6", "#be123c", "Route Change"),
+            "HOLIDAY_SUSPENSION": ("#e0f2fe", "#0369a1", "Holiday Suspension"),
+            "SPECIAL_COLLECTION": ("#dcfce7", "#15803d", "Special Collection"),
+        }
+        bg_col, text_col, type_label = advisory_styles.get(
+            type_upper, ("#f1f5f9", "#334155", escape(advisory_type.replace("_", " ")))
+        )
+
+        if is_cancelled:
+            subject = f"[ADVISORY LIFTED] {clean_title}"
+            preheader = f"Barangay Sabang route advisory removed ({type_label}): {clean_title}"
+            intro_html = (
+                "<p>Please be informed that the following <strong>Barangay Sabang</strong> "
+                "route advisory has been <strong>removed / lifted</strong>:</p>"
+            )
+            closing_html = (
+                "Standard waste collection guidance applies unless another active notice is posted "
+                "in the <strong>SABTRACK Resident Portal</strong>."
+            )
+            header_label = f"Route Advisory Cleared &bull; Ref #{advisory_id}"
+        else:
+            subject = f"[ROUTE ADVISORY] {clean_title}"
+            preheader = f"Barangay Sabang Route Advisory ({type_label}): {clean_title}"
+            intro_html = (
+                "<p>Please be officially informed of an active waste collection route advisory "
+                "from <strong>Barangay Sabang</strong>:</p>"
+            )
+            closing_html = (
+                "You may check live route advisories and collection timetables anytime in the "
+                "<strong>SABTRACK Resident Portal</strong>."
+            )
+            header_label = f"Active Route Advisory &bull; Ref #{advisory_id}"
+
+        memo_ref = f"SB-SWM-ADV-{advisory_id}"
+        body_html = f"""
+          <p>Greetings in good governance.</p>
+          {intro_html}
+
+          <table class="table-details">
+            <thead>
+              <tr>
+                <th colspan="2">{header_label}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style="width: 30%; font-weight: bold; background: #fafafa;">Headline:</td>
+                <td><strong>{safe_title}</strong></td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa;">Advisory Type:</td>
+                <td>
+                  <span style="background: {bg_col}; color: {text_col}; padding: 3px 10px; border-radius: 4px; font-weight: bold; font-size: 12px; display: inline-block;">
+                    {type_label}
+                  </span>
+                </td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa;">Affected Area:</td>
+                <td>{safe_area}</td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa;">Effective Date:</td>
+                <td>{safe_effective}</td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa;">Issued By:</td>
+                <td>{safe_author}</td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa; vertical-align: top;">Details:</td>
+                <td style="color: #1e293b; line-height: 1.7;">{safe_message}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <p style="margin-top: 20px; font-size: 13px; color: #475569;">
+            {closing_html}
+          </p>
+        """
+
+        full_html = self.render_base_email(
+            title=f"Route Advisory: {safe_title}",
+            preheader=escape(preheader),
+            body_html=body_html,
+            memo_ref=memo_ref,
+            memo_to=f"{greeting_name} ({escape(to_email)})",
+            memo_subject=f"{type_label} &bull; {safe_title}",
+        )
+        return self.send_email(to_email, subject, full_html)
+
+    def send_advisory_broadcast(
+        self,
+        recipients: list[tuple[str, Optional[str]]],
+        advisory_id: int,
+        title: str,
+        message: str,
+        advisory_type: str,
+        area_name: Optional[str] = None,
+        effective_date: Optional[str] = None,
+        author_name: Optional[str] = None,
+        is_cancelled: bool = False,
+    ) -> int:
+        """Broadcasts a route advisory (or cancellation) email to affected active users."""
+        sent_count = 0
+        for to_email, full_name in recipients:
+            try:
+                if self.send_advisory_notification(
+                    to_email=to_email,
+                    recipient_name=full_name,
+                    advisory_id=advisory_id,
+                    title=title,
+                    message=message,
+                    advisory_type=advisory_type,
+                    area_name=area_name,
+                    effective_date=effective_date,
+                    author_name=author_name,
+                    is_cancelled=is_cancelled,
+                ):
+                    sent_count += 1
+            except Exception as exc:
+                logger.warning(
+                    "Failed to dispatch advisory #%s email to %s: %s",
+                    advisory_id,
+                    to_email,
+                    exc,
+                )
+        return sent_count
+
+    def send_environmental_desk_inquiry(
+        self,
+        sender_name: str,
+        sender_contact: str,
+        category: str,
+        message: str,
+    ) -> tuple[bool, str]:
+        """Forwards a citizen inquiry from the public Environmental Desk form to the website email."""
+        desk_email = (settings.SMTP_FROM_EMAIL or settings.SMTP_USER or "sabtrack.system@gmail.com").strip().lower()
+        clean_name = sender_name.strip()
+        clean_contact = sender_contact.strip()
+        clean_category = category.strip()
+        clean_message = message.strip()
+
+        safe_name = escape(clean_name)
+        safe_contact = escape(clean_contact)
+        safe_category = escape(clean_category)
+        safe_message = escape(clean_message).replace("\n", "<br>")
+
+        subject = f"[ENVIRONMENTAL DESK INQUIRY] {clean_category} — {clean_name}"
+        preheader = f"New Environmental Desk inquiry from {clean_name} ({clean_category})."
+        now_code = datetime.now(timezone.utc).strftime("%y%m%d%H%M")
+        memo_ref = f"SB-SWM-INQ-{now_code}"
+
+        body_html = f"""
+          <p>A resident or visitor has submitted an inquiry through the public <strong>SABTRACK Environmental Desk</strong> contact form.</p>
+
+          <table class="table-details">
+            <thead>
+              <tr>
+                <th colspan="2">Citizen Environmental Desk Inquiry Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style="width: 30%; font-weight: bold; background: #fafafa;">Sender Name:</td>
+                <td><strong>{safe_name}</strong></td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa;">Contact Info:</td>
+                <td>{safe_contact}</td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa;">Topic Category:</td>
+                <td>
+                  <span style="background: #dcfce7; color: #15803d; padding: 3px 10px; border-radius: 4px; font-weight: bold; font-size: 12px; display: inline-block;">
+                    {safe_category}
+                  </span>
+                </td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa; vertical-align: top;">Inquiry Message:</td>
+                <td style="color: #1e293b; line-height: 1.7;">{safe_message}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <p style="margin-top: 18px; font-size: 13px; color: #475569;">
+            Please respond directly to <strong>{safe_contact}</strong> during Barangay Sabang Environmental Desk office hours.
+          </p>
+        """
+
+        full_html = self.render_base_email(
+            title=f"Environmental Desk Inquiry: {safe_category}",
+            preheader=escape(preheader),
+            body_html=body_html,
+            memo_ref=memo_ref,
+            memo_to=f"Barangay Sabang Environmental Desk ({escape(desk_email)})",
+            memo_subject=f"Environmental Desk Inquiry &bull; {safe_category}",
+        )
+        reply_to = clean_contact if ("@" in clean_contact and "." in clean_contact) else None
+        sent = self.send_email(desk_email, subject, full_html, reply_to=reply_to)
+        return sent, desk_email
+
+    def send_password_reset_email(
+        self,
+        to_email: str,
+        full_name: Optional[str],
+        reset_url: str,
+        reset_token: str,
+        expires_minutes: int = 30,
+    ) -> bool:
+        """Dispatches a password reset memorandum containing a single-use link and token."""
+        safe_name = escape((full_name or "Registered Resident").strip())
+        safe_url = escape(reset_url, quote=True)
+        safe_token = escape(reset_token)
+        subject = "[SECURITY NOTICE] SABTRACK Password Reset Request"
+        preheader = f"Reset your SABTRACK password. Link expires in {expires_minutes} minutes."
+        memo_ref = f"SB-SEC-PWD-{datetime.now(timezone.utc).strftime('%y%m%d%H%M')}"
+
+        body_html = f"""
+          <p>Dear <strong>{safe_name}</strong>,</p>
+          <p>We received a request to reset the password for your <strong>SABTRACK 3.0</strong> account.</p>
+
+          <div style="margin: 22px 0; text-align: center;">
+            <a href="{safe_url}" style="display: inline-block; background: #047857; color: #ffffff; text-decoration: none; font-weight: bold; font-size: 14px; padding: 12px 28px; border-radius: 9999px;">
+              Reset Account Password
+            </a>
+          </div>
+
+          <table class="table-details">
+            <tbody>
+              <tr>
+                <td style="width: 30%; font-weight: bold; background: #fafafa;">Reset Link:</td>
+                <td style="word-break: break-all; font-size: 12px;"><a href="{safe_url}">{safe_url}</a></td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa;">Reset Token:</td>
+                <td style="font-family: monospace; font-size: 12px; word-break: break-all;">{safe_token}</td>
+              </tr>
+              <tr>
+                <td style="font-weight: bold; background: #fafafa;">Valid For:</td>
+                <td>{expires_minutes} minutes (single use)</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <p style="margin-top: 16px; font-size: 13px; color: #475569;">
+            If you did not request a password reset, you can safely ignore this notice. Your existing password will remain unchanged.
+          </p>
+        """
+
+        full_html = self.render_base_email(
+            title="SABTRACK Password Reset",
+            preheader=escape(preheader),
+            body_html=body_html,
+            memo_ref=memo_ref,
+            memo_to=f"{safe_name} ({escape(to_email)})",
+            memo_subject="Account Password Reset Request",
         )
         return self.send_email(to_email, subject, full_html)
 
