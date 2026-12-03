@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 import re
-import shutil
 import threading
 from typing import Dict, Tuple
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
@@ -258,23 +257,6 @@ def register(
         )
         db.commit()
 
-        # Persist biometric template(s) for facial biometric sign-in
-        try:
-            template_dir = settings.STORAGE_UPLOAD_DIR / "biometric_templates"
-            temp_template = template_dir / f"temp_{verification_record.id}.jpg"
-            if temp_template.is_file():
-                user_template = template_dir / f"user_{new_user.id}.jpg"
-                email_template = template_dir / f"email_{clean_email}.jpg"
-                shutil.copy2(temp_template, user_template)
-                shutil.copy2(temp_template, email_template)
-            for idx, pose_file in enumerate(
-                sorted(template_dir.glob(f"temp_{verification_record.id}_pose_*.jpg")),
-                start=1,
-            ):
-                shutil.copy2(pose_file, template_dir / f"user_{new_user.id}_pose_{idx}.jpg")
-        except Exception as err:
-            logger.warning("Failed to link biometric template to registered user: %s", err)
-
     audit_entry = SecurityAuditLog(
         actor_id=new_user.id,
         event_type="RESIDENT_REGISTERED",
@@ -453,15 +435,6 @@ async def login_with_face(
             detail="Captured live face image is empty.",
         )
 
-    template_dir = settings.STORAGE_UPLOAD_DIR / "biometric_templates"
-    user_template = template_dir / f"user_{user.id}.jpg"
-    email_template = template_dir / f"email_{clean_email}.jpg"
-
-    if user_template.is_file():
-        ref_bytes = user_template.read_bytes()
-    elif email_template.is_file():
-        ref_bytes = email_template.read_bytes()
-    else:
     verification = db.scalars(
         select(IdentityVerification)
         .where(
@@ -478,23 +451,12 @@ async def login_with_face(
     if not ref_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "No enrolled facial biometric profile found for this account. "
-                "Please complete identity verification or sign in with your password."
-            ),
             detail="No enrolled facial biometric profile found for this account. Sign in with your password.",
         )
 
     matcher = FaceMatchingService()
     result = matcher.compare_faces(ref_bytes, live_bytes, is_id_comparison=False)
-
-    # Only fall back to the straight-on pose template if the primary reference image itself was unclear
     if not result.is_match and result.is_unclear:
-        straight_pose = template_dir / f"user_{user.id}_pose_1.jpg"
-        if straight_pose.is_file():
-            result = matcher.compare_faces(
-                straight_pose.read_bytes(), live_bytes, is_id_comparison=False
-            )
         straight_pose = read_template(
             template_key(verification.id, verification.verification_token_hash, 1)
         )
