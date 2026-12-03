@@ -1,8 +1,11 @@
 import io
+import os
 import re
 import uuid
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict
+
+import httpx
 from fastapi import HTTPException, UploadFile, status
 from PIL import Image, UnidentifiedImageError
 
@@ -83,24 +86,12 @@ class StorageService:
                 # Generate secure UUID filename (scoped with uploader ID for ownership checks)
                 unique_id = uuid.uuid4()
                 filename = f"u{owner_id}_{unique_id}{ext}" if owner_id is not None else f"{unique_id}{ext}"
-                target_path = settings.STORAGE_UPLOAD_DIR / filename
-
-                # Ensure directory exists
-                settings.STORAGE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-
-                # Save without EXIF metadata (strips GPS, timestamps, camera serials)
-                # Setting exif=b"" ensures zero EXIF bytes are written
+                # Re-encode in memory before writing to the storage backend.
+                buffer = io.BytesIO()
                 if save_format in ("JPEG", "WEBP"):
-                    clean_img.save(target_path, format=save_format, quality=85, exif=b"")
+                    clean_img.save(buffer, format=save_format, quality=85, exif=b"")
                 else:
-                    clean_img.save(target_path, format=save_format)
-
-                logger.info("Successfully sanitized and stored image: %s", filename)
-
-                return {
-                    "file_url": f"{settings.API_V1_STR}/uploads/{filename}",
-                    "filename": filename,
-                }
+                    clean_img.save(buffer, format=save_format)
 
         except (UnidentifiedImageError, OSError, ValueError) as err:
             logger.warning("Rejected invalid image upload: %s", err)
@@ -108,6 +99,58 @@ class StorageService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Uploaded file is corrupt or not a valid image.",
             )
+
+        image_bytes = buffer.getvalue()
+        media_type = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}[ext]
+        if StorageService._use_remote_storage():
+            StorageService._request_object("POST", filename, image_bytes, media_type)
+        else:
+            try:
+                settings.STORAGE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+                (settings.STORAGE_UPLOAD_DIR / filename).write_bytes(image_bytes)
+            except OSError:
+                logger.exception("Could not write sanitized evidence photo")
+                raise HTTPException(503, "Evidence photo storage is unavailable.")
+
+        return {"file_url": f"{settings.API_V1_STR}/uploads/{filename}", "filename": filename}
+
+    @staticmethod
+    def _use_remote_storage() -> bool:
+        return bool(os.getenv("VERCEL") or os.getenv("EVIDENCE_STORAGE_BUCKET"))
+
+    @staticmethod
+    def _request_object(
+        method: str, filename: str, data: bytes | None = None, media_type: str = "image/jpeg"
+    ) -> httpx.Response:
+        if not filename or not SAFE_FILENAME_REGEX.fullmatch(filename):
+            raise HTTPException(400, "Invalid filename format.")
+        base = os.getenv("SUPABASE_URL", "").rstrip("/")
+        key = os.getenv("SUPABASE_STORAGE_SERVICE_ROLE_KEY", "")
+        bucket = os.getenv("EVIDENCE_STORAGE_BUCKET", "report-evidence")
+        if not base.startswith("https://") or not key:
+            raise HTTPException(503, "Evidence photo storage is not configured.")
+        headers = {"apikey": key, "Authorization": f"Bearer {key}"}
+        if data is not None:
+            headers["Content-Type"] = media_type
+        try:
+            response = httpx.request(
+                method, f"{base}/storage/v1/object/{bucket}/{filename}",
+                headers=headers, content=data, timeout=15,
+            )
+        except httpx.RequestError:
+            logger.warning("Evidence storage request failed")
+            raise HTTPException(503, "Evidence photo storage is unavailable.") from None
+        if response.is_success or (method == "GET" and response.status_code == 404):
+            return response
+        logger.warning("Evidence storage returned status %s", response.status_code)
+        raise HTTPException(503, "Evidence photo storage is unavailable.")
+
+    @staticmethod
+    def read_remote_upload(filename: str) -> bytes | None:
+        if not StorageService._use_remote_storage():
+            return None
+        response = StorageService._request_object("GET", filename)
+        return response.content if response.is_success else None
 
     # Resolves and validates local upload file path, blocking directory traversal attempts.
     @staticmethod
