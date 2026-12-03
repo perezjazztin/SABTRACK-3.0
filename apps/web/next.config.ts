@@ -16,9 +16,16 @@ const NO_CACHE_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
-  /* config options here */
   experimental: {
     agentUpgrade: false,
+  },
+  async rewrites() {
+    return [
+      {
+        source: "/api/v1/:path*",
+        destination: "https://sabtrack-api.onrender.com/api/v1/:path*",
+      },
+    ];
   },
   async headers() {
     return [
