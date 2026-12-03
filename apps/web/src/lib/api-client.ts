@@ -1,5 +1,5 @@
 import { ChatQueryRequest, ChatQueryResponse, QuickPromptItem } from '@/types/chatbot';
-import { API_BASE_URL } from './config';
+import { API_BASE_URL as CONFIGURED_API_BASE_URL } from './config';
 import { HealthResponse } from '@/types/api';
 import { LoginCredentials, SessionUserResponse, RegisterPayload, User } from '@/types/auth';
 import {
@@ -22,6 +22,10 @@ import {
   ScanIdResponse,
   VerifyFaceResponse,
 } from '@/types/verification';
+const API_BASE_URL =
+  typeof window !== 'undefined' && process.env.NODE_ENV === 'production'
+    ? ''
+    : CONFIGURED_API_BASE_URL;
 
 // Custom error class capturing HTTP status codes and structured validation errors from backend.
 export class ApiClientError extends Error {
