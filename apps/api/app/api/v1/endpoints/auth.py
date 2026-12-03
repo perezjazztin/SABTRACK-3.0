@@ -452,25 +452,20 @@ async def login_with_face(
         )
 
     template_dir = settings.STORAGE_UPLOAD_DIR / "biometric_templates"
-    template_dir.mkdir(parents=True, exist_ok=True)
     user_template = template_dir / f"user_{user.id}.jpg"
     email_template = template_dir / f"email_{clean_email}.jpg"
 
-    ref_bytes = None
     if user_template.is_file():
         ref_bytes = user_template.read_bytes()
     elif email_template.is_file():
         ref_bytes = email_template.read_bytes()
-    elif clean_email == "resident@sabtrack.test":
-        # Seeded demo test account only: enroll on first test fixture login
-        user_template.write_bytes(live_bytes)
-        email_template.write_bytes(live_bytes)
-        ref_bytes = live_bytes
-        logger.info("Enrolled initial biometric template for demo resident user %s", user.id)
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No enrolled facial biometric profile found for this account. Please complete identity verification or sign in with your password.",
+            detail=(
+                "No enrolled facial biometric profile found for this account. "
+                "Please complete identity verification or sign in with your password."
+            ),
         )
 
     matcher = FaceMatchingService()
