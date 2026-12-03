@@ -289,10 +289,12 @@ export async function scanGovernmentId(
 export async function verifyFaceBiometrics(
   tempVerificationId: string,
   liveFaceBlob: Blob,
-  additionalFaces?: Blob[]
+  additionalFaces: Blob[] | undefined,
+  originalId: File
 ): Promise<VerifyFaceResponse> {
   const formData = new FormData();
   formData.append('temp_verification_id', tempVerificationId);
+  formData.append('original_id', originalId);
   formData.append('live_face', liveFaceBlob, 'live_face.jpg');
   if (additionalFaces && additionalFaces.length > 0) {
     additionalFaces.forEach((blob, idx) => {

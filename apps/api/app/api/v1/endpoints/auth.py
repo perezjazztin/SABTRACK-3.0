@@ -54,6 +54,8 @@ from app.modules.identity.schemas import (
     UserCreate,
 )
 
+from app.modules.identity_verification.services.biometric_storage import read_template, template_key
+
 router = APIRouter()
 
 
@@ -460,12 +462,27 @@ async def login_with_face(
     elif email_template.is_file():
         ref_bytes = email_template.read_bytes()
     else:
+    verification = db.scalars(
+        select(IdentityVerification)
+        .where(
+            IdentityVerification.user_id == user.id,
+            IdentityVerification.status == VerificationStatus.VERIFIED,
+        )
+        .order_by(IdentityVerification.id.desc())
+    ).first()
+    ref_bytes = None
+    if verification and verification.verification_token_hash:
+        ref_bytes = read_template(
+            template_key(verification.id, verification.verification_token_hash)
+        )
+    if not ref_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 "No enrolled facial biometric profile found for this account. "
                 "Please complete identity verification or sign in with your password."
             ),
+            detail="No enrolled facial biometric profile found for this account. Sign in with your password.",
         )
 
     matcher = FaceMatchingService()
@@ -478,6 +495,11 @@ async def login_with_face(
             result = matcher.compare_faces(
                 straight_pose.read_bytes(), live_bytes, is_id_comparison=False
             )
+        straight_pose = read_template(
+            template_key(verification.id, verification.verification_token_hash, 1)
+        )
+        if straight_pose:
+            result = matcher.compare_faces(straight_pose, live_bytes, is_id_comparison=False)
 
     if not result.is_match:
         lockout_secs = _record_login_failure(db, client_ip, clean_email)

@@ -481,7 +481,17 @@ export default function RegisterPage() {
     setFaceNotification(null);
 
     try {
-      const res = await verifyFaceBiometrics(tempVerificationId, faceBlob, additionalBlobs);
+      if (!idFile) {
+        throw new Error('Please rescan the front of your government ID.');
+      }
+
+      const res = await verifyFaceBiometrics(
+        tempVerificationId,
+        faceBlob,
+        additionalBlobs,
+        idFile
+      );
+
       setVerificationToken(res.verification_token);
       setMatchScore(res.match_score);
       if (res.details) {
