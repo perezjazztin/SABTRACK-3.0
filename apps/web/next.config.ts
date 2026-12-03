@@ -23,7 +23,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/api/v1/:path*",
-        destination: "https://sabtrack-api.onrender.com/api/v1/:path*",
+        destination: "https://sabtrack-api.vercel.app/api/v1/:path*",
       },
     ];
   },
