@@ -81,22 +81,28 @@ def get_uploaded_image(
 
     Guards against path traversal, unauthenticated access, and cross-user IDOR.
     """
-    file_path = StorageService.resolve_upload_path(filename)
     if not _user_can_access_upload(db, current_user, filename):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access forbidden: You do not have permission to view this file.",
         )
-    
-    media_type = "image/jpeg"
-    ext = file_path.suffix.lower()
-    if ext == ".png":
-        media_type = "image/png"
-    elif ext == ".webp":
-        media_type = "image/webp"
+
+    extension = filename.rsplit(".", 1)[-1].lower()
+    media_type = {
+        "png": "image/png",
+        "webp": "image/webp",
+    }.get(extension, "image/jpeg")
+
+    image_bytes = StorageService.read_remote_upload(filename)
+    if image_bytes is not None:
+        return Response(
+            content=image_bytes,
+            media_type=media_type,
+            headers={"Cache-Control": "private, no-store"},
+        )
 
     return FileResponse(
-        path=file_path,
+        path=StorageService.resolve_upload_path(filename),
         media_type=media_type,
         filename=filename,
         content_disposition_type="inline",
