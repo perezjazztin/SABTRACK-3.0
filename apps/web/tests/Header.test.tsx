@@ -144,7 +144,7 @@ describe('Header Component Navigation & Role Isolation', () => {
     expect(screen.getByRole('button', { name: /SIGN OUT/i })).toBeInTheDocument();
   });
 
-  it('navigates automatically to the home page (/) upon signing out', async () => {
+  it('calls the shared logout flow when signing out', async () => {
     const mockLogout = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(authContext, 'useAuth').mockReturnValue({
       user: {
@@ -173,7 +173,6 @@ describe('Header Component Navigation & Role Isolation', () => {
 
     await waitFor(() => {
       expect(mockLogout).toHaveBeenCalledTimes(1);
-      expect(mockPush).toHaveBeenCalledWith('/');
     });
   });
 

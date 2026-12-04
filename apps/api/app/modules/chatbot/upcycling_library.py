@@ -1,3 +1,4 @@
+import re
 from typing import List, Optional
 from app.modules.chatbot.schemas import UpcyclingProject, UpcyclingStep
 
@@ -190,8 +191,8 @@ def find_matching_upcycling_project(query: str) -> Optional[UpcyclingProject]:
     if any(k in q for k in ["carton", "karton", "cardboard", "papel", "seedling", "punla"]):
         return CURATED_UPCYCLING_PROJECTS[4]
         
-    # Default to plastic planter if generic "upcycle" or "useful" or "gamit"
-    if any(k in q for k in ["upcycle", "useful", "kapaki-pakinabang", "diy", "repurpose", "gamit", "project"]):
+    # Default to plastic planter if generic upcycling intent (word boundaries prevent "paggamit" matching "gamit")
+    if re.search(r'\b(upcycle|useful|kapaki-pakinabang|diy|repurpose|gamit|project)\b', q):
         return CURATED_UPCYCLING_PROJECTS[0]
         
     return None

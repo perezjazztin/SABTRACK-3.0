@@ -477,3 +477,49 @@ def test_usual_panel_and_resident_queries_allowed_and_answered(client, usual_que
         assert expected_substring.lower() in data["reply"].lower()
 
 
+def test_gemini_multipart_response_preserves_words_and_suppresses_stale_blueprint(client, monkeypatch):
+    """Verify multi-part Gemini chunks join without mid-word newlines and prior upcycling history doesn't leak blueprints."""
+    reset_chatbot_cache()
+    monkeypatch.setattr("app.modules.chatbot.service._SEARCH_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-gemini-key")
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {"text": "You can view your details in the Profile tab, where your data is pro"},
+                        {"text": "tected under RA 10173."},
+                    ]
+                }
+            }
+        ]
+    }
+    mock_client = MagicMock()
+    mock_client.__enter__.return_value.post.return_value = mock_resp
+
+    with patch("app.modules.chatbot.service.httpx.Client", return_value=mock_client):
+        res = client.post(
+            "/api/v1/chatbot/query",
+            json={
+                "message": "where can i view my information?",
+                "history": [
+                    {"role": "user", "content": "How to make a self-watering vertical planter from plastic bottles?"},
+                    {"role": "assistant", "content": "Here are the DIY steps for paggamit ng plastic bottle."},
+                ],
+            },
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert "protected under RA 10173" in data["reply"]
+        assert "pro\ntected" not in data["reply"]
+        assert data["featured_project"] is None
+
+        sent_instruction = mock_client.__enter__.return_value.post.call_args.kwargs["json"]["system_instruction"]["parts"][0]["text"]
+        assert "Profile Tab:" in sent_instruction
+        assert "LATEST message" in sent_instruction
+
+
+

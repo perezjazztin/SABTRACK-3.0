@@ -296,3 +296,47 @@ def test_login_with_face_never_auto_enrolls_untemplated_verified_user(client, tm
     )
     assert res.status_code == 400
     assert list((tmp_path / "biometric_templates").glob("user_*.jpg")) == []
+
+
+def test_login_with_face_returns_400_when_remote_biometric_bucket_unavailable(client, tmp_path, monkeypatch):
+    """Ensures missing/unavailable legacy remote biometric bucket does not cause a 503 during face login."""
+    import httpx
+    from datetime import datetime, timezone, timedelta
+    from app.core.config import settings
+    from app.modules.identity.models import User
+    from app.modules.identity_verification.models import IdentityVerification, VerificationStatus, SupportedIdType
+    from app.modules.identity_verification.services.face_matching_service import FaceMatchingService
+    from tests.conftest import TestingSessionLocal
+
+    monkeypatch.setattr(settings, "STORAGE_UPLOAD_DIR", tmp_path)
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_STORAGE_SERVICE_ROLE_KEY", "test-role-key")
+    monkeypatch.setattr(httpx, "request", lambda *args, **kwargs: httpx.Response(400, json={"error": "Bucket not found"}))
+
+    db = TestingSessionLocal()
+    try:
+        user = db.query(User).filter(User.email == "staff@sabtrack.test").first()
+        ver = IdentityVerification(
+            user_id=user.id,
+            id_type=SupportedIdType.PHILIPPINE_NATIONAL_ID,
+            id_number_hash="hash_remote_missing_bucket",
+            id_number_masked="****-****-5678",
+            ocr_full_name=user.full_name,
+            submitted_full_name=user.full_name,
+            status=VerificationStatus.VERIFIED,
+            verification_token_hash="dummy_hash_remote_400",
+            token_expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        )
+        db.add(ver)
+        db.commit()
+    finally:
+        db.close()
+
+    face_a, _, _ = FaceMatchingService().generate_test_face_fixtures()
+    res = client.post(
+        "/api/v1/auth/login-face",
+        data={"email": "staff@sabtrack.test"},
+        files={"live_face": ("live.png", face_a, "image/png")},
+    )
+    assert res.status_code == 400
+    assert "No face is enrolled" in res.json()["error"]["message"]

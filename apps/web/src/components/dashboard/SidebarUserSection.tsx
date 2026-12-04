@@ -2,9 +2,8 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { Bricolage_Grotesque } from 'next/font/google';
-import { LogOut, CheckCircle2 } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { cn } from '@/lib/utils';
 
@@ -35,9 +34,7 @@ export function SidebarUserSection({
   onNavigate,
 }: SidebarUserSectionProps) {
   const { user, logout, loading } = useAuth();
-  const router = useRouter();
   const [isSigningOut, setIsSigningOut] = useState(false);
-  const [signOutStep, setSignOutStep] = useState<'closing' | 'done'>('closing');
   const [tooltip, setTooltip] = useState<{ label: string; top: number; left: number } | null>(null);
 
   const roleLabel = ROLE_LABELS[user?.role ?? ''] ?? 'Account';
@@ -57,35 +54,11 @@ export function SidebarUserSection({
 
   const handleLogout = async () => {
     setIsSigningOut(true);
-    setSignOutStep('closing');
-    const isTest = typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
-
     try {
       await logout();
-    } catch (err) {
-      console.warn('Logout error:', err);
+    } finally {
+      setIsSigningOut(false);
     }
-
-    if (!isTest) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
-
-    setSignOutStep('done');
-    router.push('/');
-    if (typeof router.refresh === 'function') {
-      router.refresh();
-    }
-
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-      window.scrollTo(0, 0);
-    }
-
-    if (!isTest) {
-      await new Promise((resolve) => setTimeout(resolve, 180));
-    }
-
-    setIsSigningOut(false);
-    setSignOutStep('closing');
   };
 
   const showFloatingTooltip = (e: React.SyntheticEvent<HTMLElement>, label: string) => {
@@ -268,15 +241,11 @@ export function SidebarUserSection({
         >
           <div className="flex max-w-xs animate-in fade-in flex-col items-center justify-center space-y-4 text-center duration-100">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl rounded-tr-md bg-gradient-to-br from-lime-300 to-emerald-500 text-emerald-950 shadow-lg shadow-emerald-900/20">
-              {signOutStep === 'done' ? (
-                <CheckCircle2 className="h-7 w-7 animate-in zoom-in-75 duration-100" />
-              ) : (
-                <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-950 border-t-transparent" />
-              )}
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-950 border-t-transparent" />
             </div>
             <div className="space-y-1">
               <h3 className={`${D} text-base font-extrabold tracking-tight text-slate-900`}>
-                {signOutStep === 'done' ? 'Signed out' : 'Signing out…'}
+                Signing out…
               </h3>
               <p className="text-xs text-slate-400">Barangay Sabang Civic Portal</p>
             </div>

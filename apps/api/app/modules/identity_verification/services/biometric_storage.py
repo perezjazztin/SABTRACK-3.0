@@ -45,5 +45,9 @@ def save_template(key: str, image: bytes) -> None:
 
 
 def read_template(key: str) -> bytes | None:
-    response = _request("GET", key)
+    # Legacy remote fallback must not turn missing/unavailable buckets into a 503 on login.
+    try:
+        response = _request("GET", key)
+    except HTTPException:
+        return None
     return response.content if response.is_success else None

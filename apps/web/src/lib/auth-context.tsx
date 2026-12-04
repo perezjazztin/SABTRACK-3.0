@@ -108,8 +108,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleExpired = () => {
+      if (authMutation.current) return;
       sessionRequest.current++;
-      if (!authMutation.current) setLoading(false);
+      setLoading(false);
       setSessionUnavailable(false);
       setUser((prevUser) => {
         if (prevUser) {
@@ -221,7 +222,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!confirmed && requireConfirmation) throw err;
       if (!confirmed && process.env.NODE_ENV === 'development') console.warn('Logout failed:', err);
     } finally {
-      authMutation.current = false;
       if (confirmed || !requireConfirmation) {
         setUser(null);
         setPermissions([]);
@@ -229,10 +229,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         broadcastAuthSync();
       }
       setLoading(false);
-      const isTest = typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
-      setTimeout(() => {
+      if (!requireConfirmation) {
+        // Keep protected-route guards in the signing-out state until the page unloads.
+        window.location.replace('/');
+      } else if (!confirmed) {
+        authMutation.current = false;
         setIsLoggingOut(false);
-      }, isTest ? 0 : 500);
+      }
     }
   };
 
