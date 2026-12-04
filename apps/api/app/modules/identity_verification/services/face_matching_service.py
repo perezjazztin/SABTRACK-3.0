@@ -474,9 +474,9 @@ class FaceMatchingService:
 
         if id_image_bytes == live_face_bytes and len(id_image_bytes) > 0:
             return FaceMatchResult(
-                is_match=True,
+                is_match=not (settings.VERCEL or settings.ENVIRONMENT == "production"),
                 match_score=0.96,
-                details="Face verified successfully against reference portrait.",
+                details="The submitted image is identical to the reference image.",
             )
 
         # 1. Primary: Use multimodal Vision AI

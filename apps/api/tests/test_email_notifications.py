@@ -415,3 +415,27 @@ def test_public_environmental_inquiry_rejects_blank_fields(client):
         },
     )
     assert res.status_code == 400
+
+
+def test_resend_uses_verified_sender_and_reply_to(monkeypatch):
+    import httpx
+
+    from app.core.config import settings
+    from app.modules.notifications.service import EmailService
+
+    monkeypatch.setattr(settings, "VERCEL", True)
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "SMTP_FROM_EMAIL", "notifications@sabtrack.test")
+
+    def post(url, *, headers, json, timeout):
+        assert url == "https://api.resend.com/emails"
+        assert headers["Authorization"] == "Bearer test-key"
+        assert json["from"].endswith("<notifications@sabtrack.test>")
+        assert json["to"] == ["resident@sabtrack.ph"]
+        assert json["reply_to"] == "desk@sabtrack.ph"
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    assert EmailService().send_email(
+        "resident@sabtrack.ph", "Test", "<p>Test</p>", reply_to="desk@sabtrack.ph"
+    )

@@ -19,7 +19,7 @@ function resolveServerApiBaseUrl(): string {
   const configured =
     process.env.INTERNAL_API_URL ||
     process.env.NEXT_PUBLIC_API_URL ||
-    'http://127.0.0.1:8000';
+    (process.env.VERCEL ? 'https://sabtrack-api.vercel.app' : 'http://127.0.0.1:8000');
   return configured.replace(/\/+$/, '');
 }
 

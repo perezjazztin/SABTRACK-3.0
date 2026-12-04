@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 import re
-import threading
 from typing import Dict, Tuple
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from app.modules.notifications.service import email_service
@@ -10,6 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from app.core.config import settings
+from app.modules.storage.models import StoredImage
 from app.core.database import get_db
 from app.core.security import (
     ROLE_PERMISSIONS,
@@ -53,7 +53,7 @@ from app.modules.identity.schemas import (
     UserCreate,
 )
 
-from app.modules.identity_verification.services.biometric_storage import read_template, template_key
+from app.modules.identity_verification.services.biometric_storage import read_template, remote_biometric_storage_configured, template_key
 
 router = APIRouter()
 
@@ -166,7 +166,7 @@ def register(
             )
         token_hash = hash_token(payload.verification_token)
         verification_record = db.execute(
-            select(IdentityVerification).where(IdentityVerification.verification_token_hash == token_hash)
+            select(IdentityVerification).where(IdentityVerification.verification_token_hash == token_hash).with_for_update()
         ).scalar_one_or_none()
 
         if not verification_record:
@@ -219,6 +219,18 @@ def register(
         is_active=True,
     )
     db.add(new_user)
+    db.flush()
+    if verification_record:
+        verification_record.user_id = new_user.id
+        verification_record.submitted_full_name = new_user.full_name
+        verification_record.is_user_corrected = (
+            new_user.full_name.upper() != verification_record.ocr_full_name.strip().upper()
+        )
+        for kind in ("face", "pose"):
+            pending = db.get(StoredImage, f"pending-{kind}/{token_hash}")
+            if pending:
+                db.add(StoredImage(key=f"{kind}/{new_user.id}", content=pending.content))
+                db.delete(pending)
     db.commit()
     db.refresh(new_user)
 
@@ -249,14 +261,6 @@ def register(
         message=new_user.email,
     )
 
-    if verification_record:
-        verification_record.user_id = new_user.id
-        verification_record.submitted_full_name = payload.full_name.strip()
-        verification_record.is_user_corrected = (
-            payload.full_name.strip().upper() != verification_record.ocr_full_name.strip().upper()
-        )
-        db.commit()
-
     audit_entry = SecurityAuditLog(
         actor_id=new_user.id,
         event_type="RESIDENT_REGISTERED",
@@ -266,18 +270,11 @@ def register(
     db.add(audit_entry)
     db.commit()
 
-    # Queue welcome email to resident asynchronously in background thread so HTTP response is instant
-    def _send_welcome_email_worker(recipient: str, recipient_name: str) -> None:
-        try:
-            email_service.send_welcome_email(to_email=recipient, full_name=recipient_name)
-        except Exception as err:
-            logger.warning("Background welcome email dispatch failed: %s", err)
-
-    threading.Thread(
-        target=_send_welcome_email_worker,
-        args=(clean_email, new_user.full_name),
-        daemon=True,
-    ).start()
+    send_welcome = email_service.send_welcome_email
+    if settings.VERCEL:
+        send_welcome(to_email=clean_email, full_name=new_user.full_name)
+    else:
+        background_tasks.add_task(send_welcome, to_email=clean_email, full_name=new_user.full_name)
 
     return new_user
 
@@ -435,19 +432,26 @@ async def login_with_face(
             detail="Captured live face image is empty.",
         )
 
-    verification = db.scalars(
-        select(IdentityVerification)
-        .where(
-            IdentityVerification.user_id == user.id,
-            IdentityVerification.status == VerificationStatus.VERIFIED,
-        )
-        .order_by(IdentityVerification.id.desc())
-    ).first()
-    ref_bytes = None
-    if verification and verification.verification_token_hash:
-        ref_bytes = read_template(
-            template_key(verification.id, verification.verification_token_hash)
-        )
+    template_dir = settings.STORAGE_UPLOAD_DIR / "biometric_templates"
+    template = db.get(StoredImage, f"face/{user.id}")
+    legacy_template = template_dir / f"user_{user.id}.jpg"
+    ref_bytes = template.content if template else None
+    if ref_bytes is None and legacy_template.is_file():
+        ref_bytes = legacy_template.read_bytes()
+    remote_key = None
+    if ref_bytes is None and remote_biometric_storage_configured():
+        verification = db.scalars(
+            select(IdentityVerification)
+            .where(
+                IdentityVerification.user_id == user.id,
+                IdentityVerification.status == VerificationStatus.VERIFIED,
+                IdentityVerification.verification_token_hash.is_not(None),
+            )
+            .order_by(IdentityVerification.id.desc())
+        ).first()
+        if verification:
+            remote_key = (verification.id, verification.verification_token_hash)
+            ref_bytes = read_template(template_key(*remote_key))
     if not ref_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -457,11 +461,15 @@ async def login_with_face(
     matcher = FaceMatchingService()
     result = matcher.compare_faces(ref_bytes, live_bytes, is_id_comparison=False)
     if not result.is_match and result.is_unclear:
-        straight_pose = read_template(
-            template_key(verification.id, verification.verification_token_hash, 1)
-        )
-        if straight_pose:
-            result = matcher.compare_faces(straight_pose, live_bytes, is_id_comparison=False)
+        pose = db.get(StoredImage, f"pose/{user.id}")
+        legacy_pose = template_dir / f"user_{user.id}_pose_1.jpg"
+        pose_bytes = pose.content if pose else None
+        if pose_bytes is None and legacy_pose.is_file():
+            pose_bytes = legacy_pose.read_bytes()
+        if pose_bytes is None and remote_key:
+            pose_bytes = read_template(template_key(*remote_key, 1))
+        if pose_bytes:
+            result = matcher.compare_faces(pose_bytes, live_bytes, is_id_comparison=False)
 
     if not result.is_match:
         lockout_secs = _record_login_failure(db, client_ip, clean_email)
@@ -627,14 +635,18 @@ def forgot_password(
         db.commit()
 
         reset_url = f"{_resolve_frontend_base_url(request)}/forgot-password?token={raw_token}"
-        background_tasks.add_task(
-            email_service.send_password_reset_email,
+        send_reset = email_service.send_password_reset_email
+        email_details = dict(
             to_email=user.email,
             full_name=user.full_name,
             reset_url=reset_url,
             reset_token=raw_token,
             expires_minutes=PASSWORD_RESET_EXPIRE_MINUTES,
         )
+        if settings.VERCEL:
+            send_reset(**email_details)
+        else:
+            background_tasks.add_task(send_reset, **email_details)
 
     # Generic response prevents user enumeration
     return MessageResponse(

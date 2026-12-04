@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_
 
 from app.core.database import get_db
+from app.modules.storage.models import StoredImage
 from app.core.security import Permission, UserRole, hash_password
 from app.core.deps import require_permission, verify_csrf
 from app.modules.identity.models import User, Session as UserSession
@@ -241,6 +242,7 @@ def delete_user(
 
     resolve_entity_notifications(db, entity_type="user", entity_id=user.id)
     db.query(UserSession).filter(UserSession.user_id == user.id).delete()
+    db.query(StoredImage).filter(StoredImage.key.in_([f"face/{user.id}", f"pose/{user.id}"])).delete()
     db.delete(user)
     db.commit()
 

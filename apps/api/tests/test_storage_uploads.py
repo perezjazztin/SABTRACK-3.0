@@ -221,3 +221,20 @@ def test_download_image_blocks_other_resident_allows_personnel(client: TestClien
         )
         assert res_p.status_code == 200
 
+
+
+def test_vercel_upload_is_downloadable_without_local_files(client, monkeypatch, tmp_path):
+    csrf_token, _ = _login(client)
+    monkeypatch.setattr(settings, "VERCEL", True)
+    monkeypatch.setattr(settings, "STORAGE_UPLOAD_DIR", tmp_path / "missing")
+    uploaded = client.post(
+        "/api/v1/uploads",
+        files={"file": ("evidence.jpg", _create_image_with_exif(), "image/jpeg")},
+        headers={"x-csrf-token": csrf_token},
+    )
+    assert uploaded.status_code == 201
+    downloaded = client.get(uploaded.json()["file_url"])
+    assert downloaded.status_code == 200
+    assert downloaded.headers["cache-control"] == "private, no-store"
+    assert not Image.open(io.BytesIO(downloaded.content)).getexif()
+    assert not settings.STORAGE_UPLOAD_DIR.exists()

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { API_BASE_URL } from './config';
+import { API_BASE_URL, SAME_ORIGIN_API } from './config';
 
 export interface RealtimeSyncOptions {
   entity?: 'reports' | 'announcements' | 'schedules' | 'claims' | 'initiatives' | 'notifications' | '*';
@@ -75,9 +75,7 @@ export function useRealtimeSync(
       }
     };
 
-    if (process.env.NODE_ENV !== 'production') {
-      connectWs();
-    }
+    if (!SAME_ORIGIN_API) connectWs();
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {

@@ -13,6 +13,7 @@ import app.modules.areas.models  # noqa: F401
 import app.modules.identity.models  # noqa: F401
 import app.modules.reports.models  # noqa: F401
 import app.modules.notifications.models  # noqa: F401
+import app.modules.storage.models  # noqa: F401
 
 config = context.config
 

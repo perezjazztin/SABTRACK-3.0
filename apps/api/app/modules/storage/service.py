@@ -7,7 +7,10 @@ from typing import Dict
 
 import httpx
 from fastapi import HTTPException, UploadFile, status
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
+from sqlalchemy.orm import Session
+
+from app.modules.storage.models import StoredImage
 
 from app.core.config import settings
 from app.core.logging import logger
@@ -30,7 +33,7 @@ class StorageService:
 
     # Validates image payload, strips EXIF metadata for privacy, and writes sanitized file with UUID filename.
     @staticmethod
-    async def sanitize_and_save_image(file: UploadFile, owner_id: int | None = None) -> Dict[str, str]:
+    async def sanitize_and_save_image(file: UploadFile, owner_id: int | None = None, *, db: Session) -> Dict[str, str]:
         """Validates, strips all EXIF metadata, and saves an uploaded image."""
         # 1. Content-Type check against allowed MIME list
         content_type = file.content_type or ""
@@ -41,7 +44,7 @@ class StorageService:
             )
 
         # 2. Read bytes and enforce size limit (e.g. 30MB maximum)
-        contents = await file.read()
+        contents = await file.read(settings.MAX_UPLOAD_SIZE_BYTES + 1)
         if len(contents) > settings.MAX_UPLOAD_SIZE_BYTES:
             max_mb = settings.MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)
             raise HTTPException(
@@ -79,21 +82,19 @@ class StorageService:
                     save_format = "WEBP"
 
                 # Convert mode if necessary for JPEG
-                clean_img = img
+                clean_img = ImageOps.exif_transpose(img)
                 if save_format == "JPEG" and img.mode in ("RGBA", "P"):
-                    clean_img = img.convert("RGB")
+                    clean_img = clean_img.convert("RGB")
 
                 # Generate secure UUID filename (scoped with uploader ID for ownership checks)
                 unique_id = uuid.uuid4()
                 filename = f"u{owner_id}_{unique_id}{ext}" if owner_id is not None else f"{unique_id}{ext}"
-                # Re-encode in memory before writing to the storage backend.
+                if settings.VERCEL:
+                    clean_img.thumbnail((1600, 1600))
                 buffer = io.BytesIO()
-                if save_format in ("JPEG", "WEBP"):
-                    clean_img.save(buffer, format=save_format, quality=85, exif=b"")
-                else:
-                    clean_img.save(buffer, format=save_format)
+                clean_img.save(buffer, format=save_format, quality=85, exif=b"", icc_profile=None)
 
-        except (UnidentifiedImageError, OSError, ValueError) as err:
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as err:
             logger.warning("Rejected invalid image upload: %s", err)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -102,8 +103,13 @@ class StorageService:
 
         image_bytes = buffer.getvalue()
         media_type = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}[ext]
-        if StorageService._use_remote_storage():
+        if settings.VERCEL and len(image_bytes) > settings.MAX_UPLOAD_SIZE_BYTES:
+            raise HTTPException(413, "Please upload a smaller image.")
+        if StorageService.remote_storage_configured():
             StorageService._request_object("POST", filename, image_bytes, media_type)
+        elif settings.VERCEL:
+            db.add(StoredImage(key=f"upload/{filename}", content=image_bytes))
+            db.commit()
         else:
             try:
                 settings.STORAGE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -115,8 +121,12 @@ class StorageService:
         return {"file_url": f"{settings.API_V1_STR}/uploads/{filename}", "filename": filename}
 
     @staticmethod
-    def _use_remote_storage() -> bool:
-        return bool(os.getenv("VERCEL") or os.getenv("EVIDENCE_STORAGE_BUCKET"))
+    def remote_storage_configured() -> bool:
+        return bool(
+            os.getenv("SUPABASE_URL", "").startswith("https://")
+            and os.getenv("SUPABASE_STORAGE_SERVICE_ROLE_KEY")
+            and (settings.VERCEL or os.getenv("EVIDENCE_STORAGE_BUCKET"))
+        )
 
     @staticmethod
     def _request_object(
@@ -147,21 +157,24 @@ class StorageService:
 
     @staticmethod
     def read_remote_upload(filename: str) -> bytes | None:
-        if not StorageService._use_remote_storage():
+        if not StorageService.remote_storage_configured():
             return None
         response = StorageService._request_object("GET", filename)
         return response.content if response.is_success else None
 
     # Resolves and validates local upload file path, blocking directory traversal attempts.
     @staticmethod
-    def resolve_upload_path(filename: str) -> Path:
+    def validate_filename(filename: str) -> None:
         """Safely resolves file path and guards against path traversal."""
-        if not filename or not SAFE_FILENAME_REGEX.match(filename):
+        if not filename or not SAFE_FILENAME_REGEX.fullmatch(filename):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid filename format or potential directory traversal attempt.",
             )
 
+    @staticmethod
+    def resolve_upload_path(filename: str) -> Path:
+        StorageService.validate_filename(filename)
         storage_root = settings.STORAGE_UPLOAD_DIR.resolve()
         target_path = (storage_root / filename).resolve()
 

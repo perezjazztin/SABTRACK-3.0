@@ -163,7 +163,7 @@ class IdOcrService:
             with Image.open(io.BytesIO(image_bytes)) as img:
                 transposed = ImageOps.exif_transpose(img)
                 output = io.BytesIO()
-                format_to_save = transposed.format if transposed.format in ("PNG", "JPEG") else "PNG"
+                format_to_save = img.format if img.format in ("PNG", "JPEG") else "PNG"
                 
                 # Create a clean copy devoid of EXIF
                 clean_img = transposed.copy()
@@ -172,7 +172,7 @@ class IdOcrService:
                 if format_to_save == "PNG":
                     from PIL.PngImagePlugin import PngInfo
                     png_info = PngInfo()
-                    if "comment" in transposed.info:
+                    if "comment" in transposed.info and not (settings.VERCEL or settings.ENVIRONMENT == "production"):
                         png_info.add_text("comment", transposed.info["comment"])
                     clean_img.save(output, format="PNG", pnginfo=png_info)
                 else:
@@ -251,7 +251,7 @@ class IdOcrService:
         except Exception:
             pass
 
-        if comment_text:
+        if comment_text and not (settings.VERCEL or settings.ENVIRONMENT == "production"):
             extracted = self._parse_fields_from_text(comment_text, id_type)
 
         # 2. Production priority for real photos: Gemini Vision AI Extraction (when configured)
@@ -286,7 +286,7 @@ class IdOcrService:
                             back_comment = back_img.info.get("comment", "")
                     except Exception:
                         pass
-                    if back_comment:
+                    if back_comment and not (settings.VERCEL or settings.ENVIRONMENT == "production"):
                         back_data = self._parse_fields_from_text(back_comment, id_type, check_type=False)
                     if not back_data and has_gemini_key:
                         back_data = self._extract_with_gemini_vision(clean_back, id_type, is_back_side=True)
