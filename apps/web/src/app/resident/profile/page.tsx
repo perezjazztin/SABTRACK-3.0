@@ -31,6 +31,7 @@ import { getMyPointsSummary, getMyReports } from '@/lib/api-client';
 import { ResidentPointsSummary } from '@/types/gamification';
 import { ReportListResponse } from '@/types/reports';
 import { SkeletonBlock } from '@/components/ui/SystemStates';
+import FaceEnrollment from '@/components/verification/FaceEnrollment';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
 const D = 'font-[family-name:var(--font-display)]';
@@ -637,6 +638,8 @@ export default function ResidentProfilePage() {
             </div>
           ))}
         </div>
+
+        <FaceEnrollment />
 
         <div className="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-4 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between">
           <p>

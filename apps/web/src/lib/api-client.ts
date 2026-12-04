@@ -191,7 +191,7 @@ export async function apiFetch<T>(
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'Content-Type': 'application/json',
+    ...(!(options.body instanceof FormData) && { 'Content-Type': 'application/json' }),
     'Cache-Control': 'no-cache, no-store, must-revalidate',
     Pragma: 'no-cache',
   };
@@ -306,6 +306,23 @@ async function fitImageForUpload(file: File, maxBytes: number, reencode = false)
   } finally {
     bitmap.close();
   }
+}
+
+export async function enrollResidentFace(
+  password: string,
+  idType: SupportedIdType,
+  front: File,
+  liveFace: Blob,
+  back?: File,
+): Promise<{ message: string }> {
+  const form = new FormData();
+  const idPhotoBudget = 1536 * 1024;
+  form.append('password', password);
+  form.append('id_type', idType);
+  form.append('id_front', await fitImageForUpload(front, idPhotoBudget));
+  if (back) form.append('id_back', await fitImageForUpload(back, idPhotoBudget));
+  form.append('live_face', liveFace, 'live-face.jpg');
+  return apiFetch('/api/v1/auth/face-enrollment', { method: 'POST', body: form });
 }
 
 export async function scanGovernmentId(
