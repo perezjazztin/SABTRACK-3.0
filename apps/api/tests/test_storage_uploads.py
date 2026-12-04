@@ -1,4 +1,7 @@
 import io
+
+import httpx
+import pytest
 from pathlib import Path
 from PIL import Image
 from PIL.ExifTags import TAGS, GPSTAGS
@@ -223,17 +226,43 @@ def test_download_image_blocks_other_resident_allows_personnel(client: TestClien
 
 
 
-def test_vercel_upload_is_downloadable_without_local_files(client, monkeypatch, tmp_path):
+@pytest.mark.parametrize("remote_unavailable", [False, True])
+def test_vercel_upload_is_downloadable_without_local_files(client, monkeypatch, tmp_path, remote_unavailable):
     csrf_token, _ = _login(client)
     monkeypatch.setattr(settings, "VERCEL", True)
     monkeypatch.setattr(settings, "STORAGE_UPLOAD_DIR", tmp_path / "missing")
+    if remote_unavailable:
+        monkeypatch.setenv("SUPABASE_URL", "https://storage.example.test")
+        monkeypatch.setenv("SUPABASE_STORAGE_SERVICE_ROLE_KEY", "test-service-key")
+
+        def reject_storage_upload(method, url, **kwargs):
+            assert method == "POST"
+            assert url.startswith("https://storage.example.test/storage/v1/object/")
+            return httpx.Response(503)
+
+        monkeypatch.setattr(httpx, "request", reject_storage_upload)
+    else:
+        monkeypatch.delenv("SUPABASE_URL", raising=False)
+
     uploaded = client.post(
         "/api/v1/uploads",
         files={"file": ("evidence.jpg", _create_image_with_exif(), "image/jpeg")},
         headers={"x-csrf-token": csrf_token},
     )
     assert uploaded.status_code == 201
-    downloaded = client.get(uploaded.json()["file_url"])
+    report = client.post(
+        "/api/v1/reports",
+        json={
+            "category": "ILLEGAL_DUMPING",
+            "title": "Waste dumped beside the creek",
+            "description": "Several bags were left by the footbridge.",
+            "location_text": "Creek footbridge",
+            "photo_url": uploaded.json()["file_url"],
+        },
+        headers={"x-csrf-token": csrf_token},
+    )
+    assert report.status_code == 201
+    downloaded = client.get(report.json()["photo_url"])
     assert downloaded.status_code == 200
     assert downloaded.headers["cache-control"] == "private, no-store"
     assert not Image.open(io.BytesIO(downloaded.content)).getexif()
