@@ -285,7 +285,9 @@ export async function registerResident(payload: RegisterPayload): Promise<User> 
 async function fitImageForUpload(file: File, maxBytes: number): Promise<File> {
   if (!SAME_ORIGIN_API || file.size <= maxBytes) return file;
 
-  const bitmap = await createImageBitmap(file);
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new ApiClientError('Could not read the photo. Try a smaller JPEG, PNG, or WebP.');
+  });
   try {
     const canvas = document.createElement('canvas');
     const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
@@ -293,13 +295,13 @@ async function fitImageForUpload(file: File, maxBytes: number): Promise<File> {
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
 
     const context = canvas.getContext('2d');
-    if (!context) throw new Error('Could not resize the image. Please choose a smaller photo.');
+    if (!context) throw new ApiClientError('Could not resize the image. Please choose a smaller photo.');
     context.fillStyle = '#fff';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 
     const resized = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-    if (!resized || resized.size > maxBytes) throw new Error('Please choose a smaller photo.');
+    if (!resized || resized.size > maxBytes) throw new ApiClientError('Please choose a smaller photo.');
     return new File([resized], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
   } finally {
     bitmap.close();

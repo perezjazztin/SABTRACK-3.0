@@ -105,12 +105,20 @@ class StorageService:
         media_type = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}[ext]
         if settings.VERCEL and len(image_bytes) > settings.MAX_UPLOAD_SIZE_BYTES:
             raise HTTPException(413, "Please upload a smaller image.")
+        uploaded_remotely = False
         if StorageService.remote_storage_configured():
-            StorageService._request_object("POST", filename, image_bytes, media_type)
-        elif settings.VERCEL:
+            try:
+                StorageService._request_object("POST", filename, image_bytes, media_type)
+                uploaded_remotely = True
+            except HTTPException as exc:
+                if not settings.VERCEL or exc.status_code != 503:
+                    raise
+                logger.warning("Saving evidence in Postgres after object storage failed")
+
+        if not uploaded_remotely and settings.VERCEL:
             db.add(StoredImage(key=f"upload/{filename}", content=image_bytes))
             db.commit()
-        else:
+        elif not uploaded_remotely:
             try:
                 settings.STORAGE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
                 (settings.STORAGE_UPLOAD_DIR / filename).write_bytes(image_bytes)
