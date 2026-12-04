@@ -70,6 +70,7 @@ def create_notifications_for_users(
     sub_key: Optional[str] = None,
     sub_key_by_user: Optional[Dict[int, Optional[str]]] = None,
     supersede_existing_unread: bool = False,
+    commit: bool = True,
 ) -> List[int]:
     """Persist per-user notifications with deduplication and push real-time WS updates."""
     unique_ids = sorted({int(uid) for uid in recipient_ids if uid is not None})
@@ -125,7 +126,7 @@ def create_notifications_for_users(
         )
         created_recipient_ids.append(uid)
 
-    if created_recipient_ids or supersede_existing_unread:
+    if commit and (created_recipient_ids or supersede_existing_unread):
         db.commit()
         if created_recipient_ids:
             _emit_user_notifications_updated(
@@ -144,6 +145,7 @@ def resolve_entity_notifications(
     entity_id: Any,
     sub_key: Optional[str] = None,
     recipient_ids: Optional[Iterable[int]] = None,
+    commit: bool = True,
 ) -> int:
     """Mark matching unread notifications for an entity as read (e.g., on item triage/deletion)."""
     stmt = select(UserNotification).where(
@@ -170,11 +172,9 @@ def resolve_entity_notifications(
         row.read_at = now
         affected_users.add(row.recipient_id)
 
-    db.commit()
-    _emit_user_notifications_updated(
-        affected_users,
-        event_type="NOTIFICATION_READ",
-    )
+    if commit:
+        db.commit()
+        _emit_user_notifications_updated(affected_users, event_type="NOTIFICATION_READ")
     return len(rows)
 
 

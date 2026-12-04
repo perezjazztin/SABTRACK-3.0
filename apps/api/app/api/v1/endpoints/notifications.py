@@ -166,7 +166,7 @@ def send_test_email_endpoint(
             detail="A valid recipient email address is required.",
         )
 
-    mode = email_service.delivery_mode
+    mode = email_service.delivery_mode_for(target_email)
     subject = "[SABTRACK Test] Email Notification System Diagnostic"
     preheader = "Testing SABTRACK 3.0 notification dispatch system."
     body_html = f"""

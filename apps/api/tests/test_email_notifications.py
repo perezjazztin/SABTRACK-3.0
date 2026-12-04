@@ -147,7 +147,8 @@ def test_schedule_notification_endpoint_triggers_email(client, test_area, tmp_pa
     )
     assert res_notif.status_code == 200
     assert res_notif.json()["recipient_email"] == target_email
-    assert res_notif.json()["confirmation_sent"] is True
+    assert res_notif.json()["confirmation_sent"] is False
+    assert "local email preview only" in res_notif.json()["message"]
 
     # 3. Verify preview email was created in storage
     files = list(tmp_path.glob("*.html"))

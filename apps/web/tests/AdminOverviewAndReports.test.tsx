@@ -213,13 +213,13 @@ describe('Admin Overview & Reports Portals', () => {
     expect(screen.queryByText('Executive Governance Controls')).not.toBeInTheDocument();
   });
 
-  it('AdminReportsPage supports live search filtering and opens status update modal cleanly', async () => {
+  it.each(['BARANGAY_STAFF', 'BARANGAY_ADMIN'] as const)('Report Management offers authorized actions for %s', async (role) => {
     const authMock: ReturnType<typeof authContext.useAuth> = {
       user: {
         id: 102,
         email: 'staff@sabtrack.local',
         full_name: 'Kagawad Staff',
-        role: 'BARANGAY_STAFF',
+        role,
         is_active: true,
         area_id: null,
         created_at: '2026-01-01T00:00:00Z',
@@ -257,6 +257,13 @@ describe('Admin Overview & Reports Portals', () => {
     expect(screen.getByText('Blocked Drainage Near Market')).toBeInTheDocument();
     expect(screen.queryByText('Cleared Alley Trash Pile')).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByLabelText('Actions for report #101'));
+    if (role === 'BARANGAY_STAFF') {
+      expect(screen.queryByRole('button', { name: 'Archive report' })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Report queue')).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByRole('button', { name: 'Archive report' })).toBeInTheDocument();
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Update Status' }));
 
     await waitFor(() => {
@@ -281,5 +288,34 @@ describe('Admin Overview & Reports Portals', () => {
         })
       );
     });
+
+    if (role === 'BARANGAY_ADMIN') {
+      let archived = false;
+      const duplicate = { ...sampleReports[0], disposition: 'ARCHIVED' as const, disposition_reason: 'DUPLICATE', duplicate_of_id: 102 };
+      const change = vi.spyOn(apiClient, 'changeReportDisposition').mockImplementation(async (_id, action) => {
+        archived = action === 'archive';
+        return archived ? duplicate : sampleReports[0];
+      });
+      vi.spyOn(apiClient, 'getAllReports').mockImplementation(async (filters) => {
+        const items = filters?.scope === 'inactive' ? (archived ? [duplicate] : []) : (archived ? [sampleReports[1]] : sampleReports);
+        return { items, total: items.length };
+      });
+      fireEvent.click(screen.getByLabelText('Actions for report #101'));
+      fireEvent.click(screen.getByRole('button', { name: 'Mark as duplicate' }));
+      let dialog = screen.getByRole('dialog', { name: 'Mark as duplicate' });
+      expect(change).not.toHaveBeenCalled();
+      fireEvent.change(within(dialog).getByLabelText(/Original report ID/i), { target: { value: '102' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as duplicate' }));
+      expect(await screen.findByText('Report #101 archived.')).toBeInTheDocument();
+      expect(change).toHaveBeenLastCalledWith(101, 'archive', expect.objectContaining({ reason: 'DUPLICATE', duplicate_of_id: 102 }));
+      fireEvent.change(screen.getByLabelText('Report queue'), { target: { value: 'inactive' } });
+      fireEvent.click(await screen.findByLabelText('Actions for report #101'));
+      fireEvent.click(screen.getByRole('button', { name: 'Restore report' }));
+      dialog = screen.getByRole('dialog', { name: 'Restore report' });
+      fireEvent.change(within(dialog).getByLabelText('Reason for restoration'), { target: { value: 'Separate incident' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Restore report' }));
+      expect(await screen.findByText('Report #101 restored.')).toBeInTheDocument();
+      expect(change).toHaveBeenLastCalledWith(101, 'restore', expect.objectContaining({ reason: 'Separate incident' }));
+    }
   });
 });

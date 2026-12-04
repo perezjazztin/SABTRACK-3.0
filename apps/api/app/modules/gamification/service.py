@@ -730,7 +730,7 @@ def review_claim(
 
 
 def award_verified_report(db: Session, report: Report) -> None:
-    if not report.civic_task_eligible or report.status != ReportStatus.RESOLVED:
+    if report.disposition is not None or not report.civic_task_eligible or report.status != ReportStatus.RESOLVED:
         return
 
     db.scalar(select(User).where(User.id == report.resident_id).with_for_update())

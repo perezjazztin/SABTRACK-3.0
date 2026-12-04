@@ -21,6 +21,7 @@ export interface StatusHistoryItem {
   changed_by_name: string;
   changed_by_role: string;
   remarks: string | null;
+  action?: 'EDITED' | 'WITHDRAWN' | 'ARCHIVED' | 'RESTORED' | null;
   created_at: string;
 }
 
@@ -38,6 +39,11 @@ export interface WasteReport {
   longitude: number | null;
   photo_url: string | null;
   status: ReportStatus;
+  disposition?: 'WITHDRAWN' | 'ARCHIVED' | null;
+  disposition_reason?: string | null;
+  disposition_at?: string | null;
+  duplicate_of_id?: number | null;
+  can_edit?: boolean;
   admin_notes: string | null;
   is_demo_data: boolean;
   created_at: string;
@@ -62,7 +68,17 @@ export interface ReportStatusUpdatePayload {
   admin_notes?: string | null;
 }
 
+export type ReportEditPayload = Omit<ReportCreatePayload, 'area_id' | 'latitude' | 'longitude' | 'photo_url'> & { photo_url?: string };
+
+export interface ReportDispositionPayload {
+  reason: string;
+  details?: string;
+  duplicate_of_id?: number;
+}
+
 export interface ReportListResponse {
   items: WasteReport[];
   total: number;
+  valid_total?: number | null;
+  valid_resolved?: number | null;
 }

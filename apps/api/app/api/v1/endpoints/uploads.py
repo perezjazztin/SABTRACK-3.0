@@ -10,6 +10,7 @@ from app.core.deps import get_current_user, verify_csrf
 from app.core.security import UserRole
 from app.modules.gamification.models import ParticipationClaim
 from app.modules.identity.models import User as UserModel
+from app.modules.reports.demo_evidence import DEMO_EVIDENCE_PREFIX, UPLOAD_URL_PREFIX
 from app.modules.reports.models import Report
 from app.modules.storage.models import StoredImage
 from app.modules.storage.service import StorageService
@@ -49,6 +50,12 @@ def _user_can_access_upload(db: Session, user: UserModel, filename: str) -> bool
     """Allow Barangay personnel, the original uploader, or the owner of a linked report/claim."""
     if user.role in (UserRole.BARANGAY_STAFF, UserRole.BARANGAY_ADMIN):
         return True
+    if filename.startswith(DEMO_EVIDENCE_PREFIX):
+        return db.scalar(select(Report.id).where(
+            Report.resident_id == user.id,
+            Report.is_demo_data.is_(True),
+            Report.photo_url == f"{UPLOAD_URL_PREFIX}{filename}",
+        ).limit(1)) is not None
     if filename.startswith(f"u{user.id}_"):
         return True
 

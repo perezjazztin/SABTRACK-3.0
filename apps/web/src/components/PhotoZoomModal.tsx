@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   X,
   ZoomIn,
@@ -18,6 +18,7 @@ export interface PhotoZoomModalProps {
   altText?: string;
   title?: string;
   subtitle?: string;
+  sample?: boolean;
 }
 
 // Full-screen modal allowing staff and residents to inspect evidence photos with pan and zoom controls.
@@ -28,10 +29,12 @@ export function PhotoZoomModal({
   altText = 'Evidence Photo',
   title = 'Incident Evidence Photo',
   subtitle,
+  sample = false,
 }: PhotoZoomModalProps) {
   // Stores zoom magnification level between 1x and 3x.
   const [zoom, setZoom] = useState<number>(1);
   const [hasError, setHasError] = useState<boolean>(false);
+  const viewport = useRef<HTMLDivElement>(null);
 
   // Reset state whenever modal is opened with a new image
   useEffect(() => {
@@ -61,6 +64,10 @@ export function PhotoZoomModal({
 
   const handleResetZoom = useCallback(() => {
     setZoom(1);
+    if (viewport.current) {
+      viewport.current.scrollLeft = 0;
+      viewport.current.scrollTop = 0;
+    }
   }, []);
 
   const handleToggleZoom = useCallback(() => {
@@ -118,11 +125,11 @@ export function PhotoZoomModal({
                 </h3>
                 <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                   <ShieldCheck className="w-3 h-3" />
-                  RA 10173 Sanitized
+                  {sample ? 'Sample evidence' : 'RA 10173 Sanitized'}
                 </span>
               </div>
               {subtitle && (
-                <p className="text-xs text-slate-400 truncate">{subtitle}</p>
+                <p className="text-xs text-slate-400 truncate">{subtitle}{sample && ' • Illustrative demo image'}</p>
               )}
             </div>
           </div>
@@ -187,7 +194,7 @@ export function PhotoZoomModal({
         </div>
 
         {/* Image Stage Viewport */}
-        <div className="relative flex-1 min-h-[300px] max-h-[72vh] overflow-auto flex items-center justify-center bg-slate-950 p-4 select-none">
+        <div ref={viewport} role="region" aria-label="Evidence photo viewport" tabIndex={0} className="relative grid flex-1 min-h-[300px] max-h-[72vh] overflow-auto bg-slate-950 select-none [container-type:inline-size]">
           {hasError ? (
             <div className="text-center p-8 text-slate-400 space-y-2">
               <Camera className="w-10 h-10 mx-auto text-slate-600 mb-2" />
@@ -195,13 +202,7 @@ export function PhotoZoomModal({
               <p className="text-xs text-slate-500">The file might still be processing or unavailable.</p>
             </div>
           ) : (
-            <div
-              className="relative flex items-center justify-center transition-all duration-200"
-              style={{
-                transform: `scale(${zoom})`,
-                transformOrigin: 'center center',
-              }}
-            >
+            <div className="m-auto p-4">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={imageUrl}
@@ -209,7 +210,8 @@ export function PhotoZoomModal({
                 crossOrigin="use-credentials"
                 onError={() => setHasError(true)}
                 onClick={handleToggleZoom}
-                className={`max-h-[62vh] max-w-full w-auto object-contain rounded-xl shadow-2xl transition-all duration-150 ${
+                style={{ zoom, maxWidth: 'calc(100cqw - 2rem)' }}
+                className={`max-h-[62vh] w-auto object-contain rounded-xl shadow-2xl ${
                   zoom === 1 ? 'cursor-zoom-in' : 'cursor-zoom-out'
                 }`}
                 title={zoom === 1 ? 'Click photo to zoom in 2x' : 'Click photo to zoom out'}
@@ -223,7 +225,7 @@ export function PhotoZoomModal({
           <div className="flex items-center gap-2">
             <Maximize2 className="w-3.5 h-3.5 text-slate-400" />
             <span>
-              Click photo or use <span className="font-mono text-slate-300 font-bold">+</span> / <span className="font-mono text-slate-300 font-bold">-</span> controls to zoom. Scroll to inspect details.
+              Click the photo or use the zoom controls. Scroll or swipe to pan.
             </span>
           </div>
           <button

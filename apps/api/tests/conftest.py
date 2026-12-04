@@ -24,10 +24,11 @@ TEST_PASSWORD = "TestSecretPassword123!"
 
 
 @pytest.fixture(autouse=True)
-def disable_live_smtp_for_tests(monkeypatch):
-    """Hermetic test isolation: disable live external SMTP during all test runs."""
+def disable_live_email_for_tests(monkeypatch):
+    """Isolate tests from live credentials loaded from the developer environment."""
     from app.core.config import settings
     monkeypatch.setattr(settings, "SMTP_ENABLED", False)
+    monkeypatch.setattr(settings, "RESEND_API_KEY", None)
 
 
 @pytest.fixture(scope="session", autouse=True)

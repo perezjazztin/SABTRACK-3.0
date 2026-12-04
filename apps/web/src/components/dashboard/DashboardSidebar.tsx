@@ -3,8 +3,9 @@
 import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { Bricolage_Grotesque } from 'next/font/google';
-import { Leaf, Menu, X } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { SabtrackLogo } from '@/components/SabtrackLogo';
 import { SidebarUserSection } from './SidebarUserSection';
 
 const display = Bricolage_Grotesque({
@@ -47,6 +48,19 @@ function SidebarBackdropDecorations() {
   );
 }
 
+function SidebarBrandMark({ mobile = false }: { mobile?: boolean }) {
+  return (
+    <span className={cn(
+      'grid flex-shrink-0 place-items-center rounded-[39%_17%_40%_38%] bg-[#fdfdfb] shadow-sm shadow-emerald-950/20 transition-transform group-hover:-rotate-6 motion-reduce:transition-none',
+      mobile ? 'h-8 w-8' : 'h-10 w-10',
+    )}>
+      <span className="h-[78%] w-[78%]">
+        <SabtrackLogo transparent />
+      </span>
+    </span>
+  );
+}
+
 function BrandBlock({ homeHref, compact = false }: { homeHref: string; compact?: boolean }) {
   return (
     <Link
@@ -57,9 +71,7 @@ function BrandBlock({ homeHref, compact = false }: { homeHref: string; compact?:
         compact && 'justify-center'
       )}
     >
-      <span className="grid h-10 w-10 flex-shrink-0 place-items-center rounded-2xl rounded-tr-md bg-gradient-to-br from-lime-300 to-emerald-500 text-emerald-950 shadow-md shadow-black/20 ring-2 ring-white/20 transition-transform group-hover:-rotate-6 motion-reduce:transition-none">
-        <Leaf className="h-5 w-5" aria-hidden="true" />
-      </span>
+      <SidebarBrandMark />
       {!compact && (
         <span className="min-w-0 leading-none">
           <span className="flex items-center gap-1.5">
@@ -139,9 +151,7 @@ export function DashboardSidebar({
               aria-label="SABTRACK home"
               className="flex items-center gap-2 flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064e3b] rounded-lg"
             >
-              <span className="grid h-8 w-8 flex-shrink-0 place-items-center rounded-xl rounded-tr-md bg-gradient-to-br from-lime-300 to-emerald-500 text-emerald-950 shadow-sm">
-                <Leaf className="h-4 w-4" aria-hidden="true" />
-              </span>
+              <SidebarBrandMark mobile />
               <span className={`${D} text-sm font-extrabold tracking-tight text-[#064e3b]`}>
                 SABTRACK
               </span>
