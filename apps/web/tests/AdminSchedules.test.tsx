@@ -251,19 +251,22 @@ describe('AdminSchedulesPage Component Role & View-Only Mode', () => {
       refreshSession: vi.fn(),
     });
 
-    render(<AdminSchedulesPage />);
+    const { container } = render(<AdminSchedulesPage />);
 
     await waitFor(() => {
       expect(screen.getByText('Truck 1 Hydraulic Maintenance Delay')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByTitle('Delete advisory'));
-    expect(screen.getByText('Delete Route Advisory?')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'Delete Route Advisory?' });
+    expect(document.body).toContainElement(dialog);
+    expect(container).not.toContainElement(dialog);
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete Advisory' }));
 
     await waitFor(() => {
       expect(deleteAdvSpy).toHaveBeenCalledWith(201);
+      expect(dialog).not.toBeInTheDocument();
     });
   });
 
