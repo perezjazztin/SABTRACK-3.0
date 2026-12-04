@@ -261,7 +261,14 @@ def test_ols_modeling_leakage_prevention_and_validation_math():
     assert val_orig.train_size == 24
     assert val_orig.test_size == 6
     assert len(val_orig.cv_folds) >= 2
-    assert len(val_orig.baseline_comparisons) == 3
+    # Pre-holdout CV folds must remain strictly before the holdout split
+    assert all(f.test_end <= dates[val_orig.train_size - 1] for f in val_orig.cv_folds)
+    assert len(val_orig.baseline_comparisons) == 5
+    baseline_names = {b.model_name for b in val_orig.baseline_comparisons}
+    assert "Seasonal Naive (Prior Weekday, lag=7)" in baseline_names
+    assert "Multiple Linear Regression (Time + Weekday)" in baseline_names
+    assert len(val_orig.rolling_origin_comparisons) >= 4
+    assert val_orig.regression_diagnostics is not None
 
     mutated_counts = list(counts)
     mutated_counts[-1] = 999  # extreme perturbation strictly in test slice
@@ -486,3 +493,65 @@ def test_filtered_narrative_summary_and_simulator_consistency(client: TestClient
     ).json()
     assert empty_ov["total_reports"] == 0
     assert empty_ov["predictive"]["area_forecasts"][0]["area_name"] == "Purok 3 Empty"
+
+
+def test_observation_cutoff_stability_and_manual_what_if_influx(client: TestClient):
+    """Verifies synthetic series stops at confirmed observation cutoff (no trailing fake zeros) and manual influx works."""
+    db = TestingSessionLocal()
+    now = datetime.now(timezone.utc)
+    area1 = Area(code="PRK-CUTOFF", name="Purok Cutoff", is_active=True, is_demo_data=True)
+    db.add(area1)
+    db.commit()
+    db.refresh(area1)
+
+    # 20 consecutive demo days ending 5 days ago (days_ago 24..5)
+    reports = [
+        Report(
+            resident_id=1,
+            area_id=area1.id,
+            category=ReportCategory.UNCOLLECTED_GARBAGE,
+            title=f"Demo report {d_ago}",
+            description="Closed observation window test",
+            location_text="Main Road",
+            status=ReportStatus.SUBMITTED if d_ago < 8 else ReportStatus.RESOLVED,
+            is_demo_data=True,
+            created_at=now - timedelta(days=d_ago),
+        )
+        for d_ago in range(24, 4, -1)
+    ]
+    db.add_all(reports)
+    db.commit()
+    db.close()
+
+    csrf_admin, cookie_admin = _login(client, "admin@sabtrack.test")
+    ov_res = client.get(
+        "/api/v1/analytics/overview?dataset_mode=demo",
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
+    )
+    assert ov_res.status_code == 200
+    ov = ov_res.json()
+    assert ov["total_reports"] == 20
+    # Must be exactly 20 periods (not padded with 5 fake zeros up to today)
+    assert ov["dataset_profile"]["aggregated_periods_count"] == 20
+    assert ov["dataset_profile"]["observation_cutoff_date"] == ov["dataset_profile"]["data_end_date"]
+
+    # Manual daily influx override in What-If Simulator
+    sim_res = client.post(
+        "/api/v1/analytics/prescriptive/simulate?dataset_mode=demo",
+        json={
+            "assumed_daily_resolution_capacity": 6.0,
+            "influx_adjustment_pct": 0.0,
+            "backlog_focus_share_pct": 50.0,
+            "manual_daily_influx": 4.0,
+        },
+        headers={"x-csrf-token": csrf_admin},
+        cookies={settings.SESSION_COOKIE_NAME: cookie_admin},
+    )
+    assert sim_res.status_code == 200
+    sim = sim_res.json()
+    assert sim["uses_manual_influx"] is True
+    assert sim["forecast_source"] == "MANUAL_SCENARIO_INPUT"
+    assert sim["scenario_daily_influx"] == 4.0
+    assert sim["net_daily_backlog_change"] == -2.0
+    assert sim["backlog_trajectory_status"] == "CLEARING"

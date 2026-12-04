@@ -13,7 +13,9 @@ from app.modules.analytics.schemas import (
     ModelValidationAnalytics,
     OverfittingAssessment,
     PredictiveAnalytics,
+    RegressionDiagnostics,
     RegressionMetricsBundle,
+    RollingOriginModelResult,
     ValidationPoint,
 )
 
@@ -448,13 +450,139 @@ def build_area_forecasts(
     return results
 
 
+def fit_mlr_time_weekday(
+    dates_slice: List[str],
+    y_values: List[float],
+    start_t_index: int = 0,
+) -> Optional[List[float]]:
+    """Fits OLS Multiple Linear Regression with time index + day-of-week dummies (Monday=reference)."""
+    n = len(dates_slice)
+    p = 8
+    if n < 21 or len(y_values) != n:
+        return None
+
+    rows: List[List[float]] = []
+    for i, d_str in enumerate(dates_slice):
+        wd = date.fromisoformat(d_str).weekday()  # 0=Mon reference avoids dummy variable trap
+        rows.append([1.0, float(start_t_index + i)] + [1.0 if wd == k else 0.0 for k in range(1, 7)])
+
+    xtx = [[sum(rows[i][r] * rows[i][c] for i in range(n)) for c in range(p)] for r in range(p)]
+    xty = [sum(rows[i][r] * y_values[i] for i in range(n)) for r in range(p)]
+    aug = [xtx[r][:] + [xty[r]] for r in range(p)]
+
+    for col in range(p):
+        piv = max(range(col, p), key=lambda r: abs(aug[r][col]))
+        aug[col], aug[piv] = aug[piv], aug[col]
+        if abs(aug[col][col]) < 1e-10:
+            return None
+        div = aug[col][col]
+        for j in range(col, p + 1):
+            aug[col][j] /= div
+        for r in range(p):
+            if r != col:
+                factor = aug[r][col]
+                for j in range(col, p + 1):
+                    aug[r][j] -= factor * aug[col][j]
+
+    return [aug[r][p] for r in range(p)]
+
+
+def predict_mlr_time_weekday(
+    beta: List[float],
+    dates_slice: List[str],
+    start_t_index: int,
+) -> List[float]:
+    """Evaluates Time + Weekday MLR predictions with consistent non-negative clamping."""
+    preds: List[float] = []
+    for i, d_str in enumerate(dates_slice):
+        wd = date.fromisoformat(d_str).weekday()
+        row = [1.0, float(start_t_index + i)] + [1.0 if wd == k else 0.0 for k in range(1, 7)]
+        preds.append(_clamp_non_negative(sum(beta[j] * row[j] for j in range(len(beta)))))
+    return preds
+
+
+def _compute_regression_diagnostics(
+    residuals: List[float],
+    residual_se: float,
+) -> Optional[RegressionDiagnostics]:
+    """Computes residual distribution, autocorrelation, variance ratio, and assumption review notes."""
+    m = len(residuals)
+    if m < 4:
+        return None
+
+    r_mean = statistics.mean(residuals)
+    r_std = statistics.stdev(residuals) if m > 1 else 0.0
+    r_min = min(residuals)
+    r_max = max(residuals)
+
+    # Lag-1 autocorrelation checks temporal independence of residuals
+    lag1_r: Optional[float] = None
+    if m >= 6:
+        r_prev = residuals[:-1]
+        r_curr = residuals[1:]
+        m_p = statistics.mean(r_prev)
+        m_c = statistics.mean(r_curr)
+        denom_l = math.sqrt(sum((a - m_p) ** 2 for a in r_prev) * sum((b - m_c) ** 2 for b in r_curr))
+        if denom_l > 1e-12:
+            lag1_r = round(sum((r_prev[i] - m_p) * (r_curr[i] - m_c) for i in range(m - 1)) / denom_l, 4)
+
+    # Variance ratio (late half vs early half) checks homoscedasticity
+    var_ratio: Optional[float] = None
+    mid = m // 2
+    if mid >= 3 and (m - mid) >= 3:
+        v_early = statistics.variance(residuals[:mid])
+        v_late = statistics.variance(residuals[mid:])
+        if v_early > 1e-9:
+            var_ratio = round(v_late / v_early, 2)
+
+    outliers = sum(1 for e in residuals if residual_se > 1e-9 and abs(e) > 2.0 * residual_se)
+
+    notes: List[str] = []
+    if lag1_r is not None:
+        if abs(lag1_r) >= 0.25:
+            notes.append(
+                f"Autocorrelation: Lag-1 residual correlation is {lag1_r:+.3f}, indicating moderate temporal dependence not captured by a straight time line."
+            )
+        else:
+            notes.append(
+                f"Autocorrelation: Lag-1 residual correlation is {lag1_r:+.3f} (weak serial dependence)."
+            )
+    if var_ratio is not None:
+        if var_ratio > 2.0 or var_ratio < 0.5:
+            notes.append(
+                f"Error Variance (Homoscedasticity): Late-vs-early residual variance ratio is {var_ratio:.2f}x, showing changing spread over time (heteroscedasticity)."
+            )
+        else:
+            notes.append(
+                f"Error Variance: Late-vs-early variance ratio is {var_ratio:.2f}x across training halves."
+            )
+    notes.append(
+        f"Outlier Sensitivity: {outliers} of {m} training residuals exceed +/-2 residual standard errors (range {r_min:+.2f} to {r_max:+.2f})."
+    )
+    notes.append(
+        "Linearity & Normality: Daily incident counts are non-negative integers with spikes and weekday cycles, so strict linear-normal assumptions are only approximate."
+    )
+
+    return RegressionDiagnostics(
+        residual_mean=round(r_mean, 4),
+        residual_std=round(r_std, 4),
+        residual_min=round(r_min, 3),
+        residual_max=round(r_max, 3),
+        lag1_autocorrelation=lag1_r,
+        variance_ratio_late_vs_early=var_ratio,
+        outlier_count=outliers,
+        assumption_notes=notes,
+    )
+
+
 def build_model_validation(
     dates: List[str],
     counts: List[int],
     granularity: Literal["daily", "weekly"],
     is_synthetic_demo_data: bool,
+    horizon_days: int = 7,
 ) -> ModelValidationAnalytics:
-    """Performs leak-free chronological holdout validation, baseline comparisons, and expanding-window time-series CV."""
+    """Performs leak-free chronological holdout validation, pre-holdout expanding CV, rolling-origin horizon checks, and diagnostics."""
     n = len(counts)
     total_reports = sum(counts)
     active_periods = sum(1 for c in counts if c > 0)
@@ -464,24 +592,25 @@ def build_model_validation(
     min_train = WEEKLY_MIN_TRAIN if granularity == "weekly" else DAILY_MIN_TRAIN
     min_test = WEEKLY_MIN_TEST if granularity == "weekly" else DAILY_MIN_TEST
     min_active = 4 if granularity == "weekly" else 5
+    horizon_periods = max(1, math.ceil(horizon_days / 7.0)) if granularity == "weekly" else horizon_days
 
     data_checks = [
-        f"Chronological continuity check passed: {n} ordered {granularity} buckets.",
-        f"Zero-fill missing-day handling applied so calendar gaps are explicit 0-report days.",
+        f"Chronological continuity check passed: {n} ordered {granularity} buckets ({dates[0] if dates else 'N/A'} to {dates[-1] if dates else 'N/A'}).",
+        "Zero-fill missing-day handling applied strictly within confirmed observation bounds so calendar gaps are explicit 0-report periods.",
         f"Non-negative count validation: all observed counts >= 0 (min={min(counts) if counts else 0}, max={max(counts) if counts else 0}).",
-        "All personal identifiers stripped prior to aggregation (RA 10173).",
+        "All resident-identifying fields excluded prior to time-series aggregation (RA 10173 aligned).",
     ]
     leakage_notes = [
-        "Strict chronological split: training precedes testing with zero random shuffling.",
-        "OLS slope and intercept are estimated exclusively on the training split.",
-        "Baseline moving average and historical mean are computed solely from the training window (no test targets used).",
-        "Non-negative clamping max(0, y_hat) is applied identically during both test evaluation and future forecasting.",
+        "Strict chronological separation: training observations precede test observations with zero random shuffling.",
+        "OLS slope and intercept are estimated exclusively on the training split; test targets are never used for fitting.",
+        "Expanding-window cross-validation folds are restricted strictly to the pre-holdout training slice.",
+        "All baselines (Moving Average, Historical Mean, Naive, Seasonal Naive) and candidate MLR use strictly causal past data and identical >= 0 clamping.",
     ]
     limitations = [
-        "OLS fits a single global linear slope; sudden structural breaks or seasonal cycles require longer multi-month history.",
-        "R-squared can be negative out-of-sample if the trend shifts sharply between training and test windows; R-squared is NOT percentage accuracy.",
+        "OLS fits a single global linear slope; sudden structural shifts, spikes, or weekday cycles limit out-of-sample reliability.",
+        "Out-of-sample R-squared can be negative when recent volume shifts away from the earlier training mean; R-squared is NOT percentage accuracy.",
         "Report counts measure citizen submissions rather than physical waste tonnage.",
-        "Classification metrics (accuracy, precision, recall, F1) are intentionally omitted because forecasting targets continuous report counts.",
+        "Classification metrics (accuracy, precision, recall, F1, ROC-AUC) are omitted because the target is numerical report counts.",
     ]
 
     if is_synthetic_demo_data:
@@ -499,7 +628,8 @@ def build_model_validation(
                 f"(currently {n} periods, {total_reports} reports, {active_periods} active periods)."
             ),
             is_synthetic_demo_data=is_synthetic_demo_data,
-            evaluation_method="Chronological Holdout (80/20) + Expanding-Window Time-Series CV",
+            evaluation_method="Chronological Holdout (80/20) + Pre-Holdout Expanding-Window CV + Rolling-Origin Horizon Check",
+            rolling_origin_horizon_periods=horizon_periods,
             data_validation_checks=data_checks,
             leakage_prevention_notes=leakage_notes,
             model_limitations=limitations,
@@ -520,6 +650,11 @@ def build_model_validation(
 
     in_sample_metrics = compute_regression_metrics(train_y, train_preds)
     out_of_sample_metrics = compute_regression_metrics(test_y, test_preds)
+
+    train_residuals = [float(train_y[i]) - train_preds[i] for i in range(split_idx)]
+    sse_train = sum((float(train_y[i]) - (b0 + b1 * x_train[i])) ** 2 for i in range(split_idx))
+    res_se = math.sqrt(max(0.0, sse_train / (split_idx - 2))) if split_idx > 2 else 0.0
+    diagnostics = _compute_regression_diagnostics(train_residuals, res_se)
 
     # Baseline 1: Trailing Moving Average computed strictly from final training slice
     ma_window = min(len(train_y), 4 if granularity == "weekly" else 7)
@@ -564,6 +699,50 @@ def build_model_validation(
         ),
     ]
 
+    # Baseline 4: Seasonal Naive (Corresponding Prior Weekday, lag=7) for daily granularity
+    if granularity == "daily" and split_idx >= 7:
+        last_week_by_wd = {
+            date.fromisoformat(train_dates[i]).weekday(): float(train_y[i])
+            for i in range(split_idx - 7, split_idx)
+        }
+        snaive_test_preds = [
+            last_week_by_wd.get(date.fromisoformat(d_str).weekday(), train_ma_value)
+            for d_str in test_dates
+        ]
+        snaive_metrics = compute_regression_metrics(test_y, snaive_test_preds)
+        baseline_comparisons.append(
+            BaselineModelComparison(
+                model_name="Seasonal Naive (Prior Weekday, lag=7)",
+                description="Predicts each test day using the matching weekday observation from the final training week.",
+                mae=snaive_metrics.mae,
+                mse=snaive_metrics.mse,
+                rmse=snaive_metrics.rmse,
+                mae_improvement_vs_model=round(out_of_sample_metrics.mae - snaive_metrics.mae, 4),
+            )
+        )
+
+    # Candidate Model: Multiple Linear Regression (Time Index + Day-of-Week Indicators, Monday=reference)
+    if granularity == "daily" and split_idx >= 21:
+        mlr_beta = fit_mlr_time_weekday(train_dates, [float(y) for y in train_y], start_t_index=0)
+        if mlr_beta is not None:
+            mlr_test_preds = predict_mlr_time_weekday(mlr_beta, test_dates, start_t_index=split_idx)
+            mlr_metrics = compute_regression_metrics(test_y, mlr_test_preds)
+            baseline_comparisons.append(
+                BaselineModelComparison(
+                    model_name="Multiple Linear Regression (Time + Weekday)",
+                    description="Candidate OLS regression with chronological index plus 6 weekday indicators (Monday reference).",
+                    mae=mlr_metrics.mae,
+                    mse=mlr_metrics.mse,
+                    rmse=mlr_metrics.rmse,
+                    mae_improvement_vs_model=round(out_of_sample_metrics.mae - mlr_metrics.mae, 4),
+                )
+            )
+
+    holdout_candidates = [("OLS Simple Linear Regression", out_of_sample_metrics.rmse)] + [
+        (b.model_name, b.rmse) for b in baseline_comparisons
+    ]
+    best_holdout_model = min(holdout_candidates, key=lambda x: x[1])[0]
+
     actual_vs_predicted: List[ValidationPoint] = []
     for i in range(split_idx):
         actual_vs_predicted.append(
@@ -591,13 +770,13 @@ def build_model_validation(
             )
         )
 
-    # Expanding-Window Time-Series Cross-Validation
+    # Pre-Holdout Expanding-Window Time-Series Cross-Validation (strictly inside counts[:split_idx])
     cv_folds: List[CrossValidationFoldResult] = []
-    fold_step = max(3 if granularity == "weekly" else 5, (n - min_train) // 4)
+    fold_step = max(3 if granularity == "weekly" else 5, (split_idx - min_train) // 4)
     k = 1
     train_end = min_train
-    while train_end + fold_step <= n and k <= 5:
-        test_end = min(n, train_end + fold_step)
+    while train_end + fold_step <= split_idx and k <= 5:
+        test_end = min(split_idx, train_end + fold_step)
         if test_end - train_end < 2:
             break
         f_x_train = [float(i) for i in range(train_end)]
@@ -636,7 +815,88 @@ def build_model_validation(
     cv_base_mae = round(statistics.mean([f.baseline_mae for f in cv_folds]), 4) if cv_folds else None
     cv_base_rmse = round(statistics.mean([f.baseline_rmse for f in cv_folds]), 4) if cv_folds else None
 
-    # Overfitting / Underfitting assessment
+    # Horizon-Aligned Rolling-Origin Evaluation across the holdout test window
+    eval_block = min(horizon_periods, len(test_y))
+    origins = list(range(split_idx, n - eval_block + 1, eval_block))
+    rolling_comparisons: List[RollingOriginModelResult] = []
+    if origins and eval_block >= 1:
+        ro_actuals: List[int] = []
+        ro_preds: Dict[str, List[float]] = {
+            "OLS Simple Linear Regression": [],
+            f"{ma_window}-Period Trailing Moving Average": [],
+            "Training Historical Mean": [],
+            "Naive Persistence": [],
+        }
+        use_snaive = granularity == "daily" and split_idx >= 7
+        use_mlr = granularity == "daily" and split_idx >= 21
+        if use_snaive:
+            ro_preds["Seasonal Naive (Prior Weekday, lag=7)"] = []
+        if use_mlr:
+            ro_preds["Multiple Linear Regression (Time + Weekday)"] = []
+
+        for orig in origins:
+            hist_y = counts[:orig]
+            fut_y = counts[orig : orig + eval_block]
+            ro_actuals.extend(fut_y)
+
+            ob0, ob1 = fit_ols_linear_regression(
+                [float(i) for i in range(orig)], [float(v) for v in hist_y]
+            )
+            ro_preds["OLS Simple Linear Regression"].extend(
+                predict_ols_series(ob0, ob1, [float(i) for i in range(orig, orig + eval_block)])
+            )
+            ma_win_o = min(len(hist_y), 4 if granularity == "weekly" else 7)
+            ro_preds[f"{ma_window}-Period Trailing Moving Average"].extend(
+                [sum(hist_y[-ma_win_o:]) / ma_win_o] * eval_block
+            )
+            ro_preds["Training Historical Mean"].extend([sum(hist_y) / len(hist_y)] * eval_block)
+            ro_preds["Naive Persistence"].extend([float(hist_y[-1])] * eval_block)
+
+            if use_snaive:
+                wd_map = {
+                    date.fromisoformat(dates[i]).weekday(): float(counts[i])
+                    for i in range(orig - 7, orig)
+                }
+                ro_preds["Seasonal Naive (Prior Weekday, lag=7)"].extend(
+                    [wd_map.get(date.fromisoformat(dates[orig + j]).weekday(), float(hist_y[-1])) for j in range(eval_block)]
+                )
+            if use_mlr:
+                beta_o = fit_mlr_time_weekday(dates[:orig], [float(v) for v in hist_y], start_t_index=0)
+                if beta_o is not None:
+                    ro_preds["Multiple Linear Regression (Time + Weekday)"].extend(
+                        predict_mlr_time_weekday(
+                            beta_o, dates[orig : orig + eval_block], start_t_index=orig
+                        )
+                    )
+                else:
+                    ro_preds["Multiple Linear Regression (Time + Weekday)"].extend(
+                        predict_ols_series(ob0, ob1, [float(i) for i in range(orig, orig + eval_block)])
+                    )
+
+        for m_name, m_preds in ro_preds.items():
+            rm = compute_regression_metrics(ro_actuals, m_preds)
+            rolling_comparisons.append(
+                RollingOriginModelResult(
+                    model_name=m_name,
+                    origins_evaluated=len(origins),
+                    horizon_periods=eval_block,
+                    mae=rm.mae,
+                    mse=rm.mse,
+                    rmse=rm.rmse,
+                    r2=rm.r2,
+                )
+            )
+        rolling_comparisons.sort(key=lambda item: item.rmse)
+
+    best_validation_model: Optional[str] = None
+    if cv_mean_rmse is not None and cv_base_rmse is not None:
+        best_validation_model = (
+            "OLS Simple Linear Regression"
+            if cv_mean_rmse <= cv_base_rmse
+            else f"{ma_window}-Period Trailing Moving Average"
+        )
+
+    # Model Generalization & Fit Assessment (avoiding unsupported overfitting claims)
     train_rmse = in_sample_metrics.rmse
     test_rmse = out_of_sample_metrics.rmse
     rmse_ratio = round(test_rmse / train_rmse, 2) if train_rmse > 1e-6 else None
@@ -644,25 +904,27 @@ def build_model_validation(
     if rmse_ratio is not None and rmse_ratio >= 1.5 and (out_of_sample_metrics.r2 is None or out_of_sample_metrics.r2 < 0.0):
         diagnosis: Literal[
             "BALANCED_FIT",
+            "LIMITED_GENERALIZATION",
             "POTENTIAL_OVERFITTING",
             "HIGH_ERROR_UNDERFITTING",
             "INSUFFICIENT_FOR_DIAGNOSIS",
-        ] = "POTENTIAL_OVERFITTING"
+        ] = "LIMITED_GENERALIZATION"
         ov_summary = (
-            f"Out-of-sample RMSE ({test_rmse:.2f}) is {rmse_ratio}x higher than training RMSE ({train_rmse:.2f}), "
-            "indicating that the fitted linear slope over-extrapolated recent variance relative to the holdout window."
+            f"Out-of-sample RMSE ({test_rmse:.2f}) is {rmse_ratio}x training RMSE ({train_rmse:.2f}) with negative test R² "
+            f"({out_of_sample_metrics.r2}). Rather than complex-model overfitting, this reflects limited generalization from a "
+            "2-parameter time-only linear trend facing late-period volume shifts, reporting spikes, and unobserved weekday/operational drivers."
         )
     elif in_sample_metrics.r2 is not None and in_sample_metrics.r2 < 0.15 and (out_of_sample_metrics.r2 is None or out_of_sample_metrics.r2 < 0.15):
         diagnosis = "HIGH_ERROR_UNDERFITTING"
         ov_summary = (
             f"Both training R-squared ({in_sample_metrics.r2:.3f}) and test RMSE ({test_rmse:.2f}) show high unexplained variance; "
-            "a simple linear time trend alone cannot capture cyclical/event-driven spikes."
+            "a simple linear time trend alone underfits cyclical and event-driven reporting spikes."
         )
     else:
         diagnosis = "BALANCED_FIT"
         ov_summary = (
             f"Training RMSE ({train_rmse:.2f}) and out-of-sample test RMSE ({test_rmse:.2f}) remain comparable, "
-            "indicating minimal overfitting from the low-complexity 2-parameter linear model."
+            "indicating consistent generalization from the 2-parameter linear trend over the selected window."
         )
 
     overfitting = OverfittingAssessment(
@@ -676,10 +938,14 @@ def build_model_validation(
     return ModelValidationAnalytics(
         status="SUFFICIENT",
         sufficiency_message=(
-            f"Validated on {n} chronological {granularity} periods (Train={split_idx}, Test={len(test_y)}, CV Folds={len(cv_folds)})."
+            f"Validated on {n} chronological {granularity} periods (Train={split_idx}, Holdout Test={len(test_y)}, "
+            f"Pre-Holdout CV Folds={len(cv_folds)}, {eval_block}-Period Rolling Origins={len(origins)})."
         ),
         is_synthetic_demo_data=is_synthetic_demo_data,
-        evaluation_method=f"Chronological Holdout ({split_idx}/{len(test_y)}) & {len(cv_folds)}-Fold Expanding-Window Time-Series CV",
+        evaluation_method=(
+            f"Chronological Holdout ({split_idx}/{len(test_y)}), {len(cv_folds)}-Fold Pre-Holdout CV, "
+            f"& {eval_block}-Period Rolling-Origin Evaluation"
+        ),
         train_period=f"{train_dates[0]} to {train_dates[-1]}",
         test_period=f"{test_dates[0]} to {test_dates[-1]}",
         train_size=split_idx,
@@ -689,6 +955,11 @@ def build_model_validation(
         in_sample_metrics=in_sample_metrics,
         out_of_sample_metrics=out_of_sample_metrics,
         baseline_comparisons=baseline_comparisons,
+        rolling_origin_horizon_periods=eval_block,
+        rolling_origin_comparisons=rolling_comparisons,
+        best_validation_model=best_validation_model,
+        best_holdout_model=best_holdout_model,
+        regression_diagnostics=diagnostics,
         overfitting_assessment=overfitting,
         actual_vs_predicted=actual_vs_predicted,
         cv_folds=cv_folds,

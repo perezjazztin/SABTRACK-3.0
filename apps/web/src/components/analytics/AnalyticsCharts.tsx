@@ -4,11 +4,13 @@ import React, { useState } from 'react';
 import {
   AreaHotspotItem,
   BaselineModelComparison,
+  CategoryBreakdownItem,
   CrossValidationFoldResult,
   ForecastPoint,
   GeographicSummary,
   HeatmapCell,
   HistoricalFittedPoint,
+  RollingOriginModelResult,
   TrendDataPoint,
   ValidationPoint,
 } from '@/types/analytics';
@@ -35,12 +37,15 @@ export function DualTrendChart({
   data,
   mode = 'line',
   unitLabel = 'Reports',
+  granularity = 'daily',
 }: {
   data: TrendDataPoint[];
   mode?: 'line' | 'area';
   unitLabel?: string;
+  granularity?: 'daily' | 'weekly';
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [showMaOverlay, setShowMaOverlay] = useState(false);
 
   if (!data || data.length === 0) {
     return (
@@ -50,12 +55,12 @@ export function DualTrendChart({
     );
   }
 
-  const width = 640;
-  const height = 220;
-  const padL = 44;
+  const width = 660;
+  const height = 240;
+  const padL = 52;
   const padR = 16;
   const padT = 16;
-  const padB = 34;
+  const padB = 42;
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
 
@@ -66,6 +71,13 @@ export function DualTrendChart({
     mode === 'area' ? d.cumulative_resolved : d.resolved_count
   );
 
+  const maWin = granularity === 'weekly' ? 4 : 7;
+  const maSeries = seriesA.map((_, idx) => {
+    const start = Math.max(0, idx - maWin + 1);
+    const slice = seriesA.slice(start, idx + 1);
+    return slice.reduce((acc, v) => acc + v, 0) / slice.length;
+  });
+
   const yMax = niceMax(Math.max(...seriesA, ...seriesB, 1));
   const xAt = (idx: number) =>
     data.length === 1 ? padL + innerW / 2 : padL + (idx / (data.length - 1)) * innerW;
@@ -75,6 +87,9 @@ export function DualTrendChart({
     .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
     .join(' ');
   const pathB = seriesB
+    .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
+    .join(' ');
+  const pathMa = maSeries
     .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
     .join(' ');
 
@@ -94,7 +109,7 @@ export function DualTrendChart({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
             <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
             {mode === 'area' ? 'Cumulative Submitted' : 'Submitted Reports'}
@@ -103,6 +118,17 @@ export function DualTrendChart({
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
             {mode === 'area' ? 'Cumulative Resolved' : 'Resolved Reports'}
           </span>
+          {mode === 'line' && (
+            <label className="inline-flex items-center gap-1.5 font-semibold text-amber-800 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showMaOverlay}
+                onChange={(e) => setShowMaOverlay(e.target.checked)}
+                className="rounded border-slate-300 accent-amber-600"
+              />
+              <span>{maWin}-{granularity === 'weekly' ? 'wk' : 'd'} Moving Avg</span>
+            </label>
+          )}
         </div>
         <span className="font-mono text-[10px] text-slate-500">
           {activePoint
@@ -119,8 +145,26 @@ export function DualTrendChart({
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-auto overflow-visible select-none"
         role="img"
-        aria-label={mode === 'area' ? 'Cumulative waste report chart' : 'Historical report trend chart'}
+        aria-label={mode === 'area' ? 'Cumulative reports and resolutions chart' : 'Historical report trend chart'}
       >
+        <text
+          x={12}
+          y={padT + innerH / 2}
+          transform={`rotate(-90 12 ${padT + innerH / 2})`}
+          textAnchor="middle"
+          className="fill-slate-500 text-[9px] font-semibold"
+        >
+          Report Count
+        </text>
+        <text
+          x={padL + innerW / 2}
+          y={height - 4}
+          textAnchor="middle"
+          className="fill-slate-500 text-[9px] font-semibold"
+        >
+          Observation Period ({granularity === 'weekly' ? 'ISO Week Start' : 'Calendar Day, PHT'})
+        </text>
+
         {/* Horizontal Gridlines & Y-axis labels */}
         {yTicks.map((tick, idx) => {
           const y = yAt(tick);
@@ -155,8 +199,11 @@ export function DualTrendChart({
         )}
 
         {/* Lines */}
-        <path d={pathA} fill="none" stroke="#f43f5e" strokeWidth="2.2" strokeLinecap="round" />
-        <path d={pathB} fill="none" stroke="#059669" strokeWidth="2.4" strokeLinecap="round" />
+        <path d={pathA} fill="none" stroke="#f43f5e" strokeWidth="2.0" strokeLinecap="round" />
+        <path d={pathB} fill="none" stroke="#059669" strokeWidth="2.2" strokeLinecap="round" />
+        {mode === 'line' && showMaOverlay && (
+          <path d={pathMa} fill="none" stroke="#d97706" strokeWidth="2.0" strokeDasharray="4 3" />
+        )}
 
         {/* Interactive points + X-axis labels */}
         {data.map((d, i) => {
@@ -171,7 +218,7 @@ export function DualTrendChart({
               {showTick && (
                 <text
                   x={cx}
-                  y={height - 10}
+                  y={height - 20}
                   textAnchor="middle"
                   className="fill-slate-400 font-mono text-[9px]"
                 >
@@ -342,6 +389,61 @@ export function DoughnutChart({
 }
 
 /* ------------------------------------------------------------------ */
+/* 2b. Sorted Horizontal Category Bar Chart                           */
+/* ------------------------------------------------------------------ */
+export function HorizontalCategoryBarChart({ categories }: { categories: CategoryBreakdownItem[] }) {
+  if (!categories || categories.length === 0) {
+    return (
+      <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 text-xs text-slate-500">
+        No waste category records in the selected filter window.
+      </div>
+    );
+  }
+
+  const maxCnt = Math.max(...categories.map((c) => c.count), 1);
+
+  return (
+    <div className="space-y-3" role="region" aria-label="Waste category distribution bar chart">
+      {categories.map((cat, idx) => {
+        const isTop = idx === 0;
+        const barPct = (cat.count / maxCnt) * 100;
+        const label = cat.category
+          .replace(/_/g, ' ')
+          .toLowerCase()
+          .replace(/\b\w/g, (ch) => ch.toUpperCase());
+
+        return (
+          <div key={cat.category} className="space-y-1 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 font-bold text-slate-800 truncate">
+                <span>{label}</span>
+                {isTop && (
+                  <span className="rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[9px] font-extrabold uppercase text-emerald-900">
+                    Highest
+                  </span>
+                )}
+              </span>
+              <span className="font-mono text-[11px] font-bold text-slate-700 flex-shrink-0">
+                {cat.count} ({cat.percentage}%)
+              </span>
+            </div>
+            <div className="h-3 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  isTop ? 'bg-[#0b5d3f]' : 'bg-emerald-500/85'
+                }`}
+                style={{ width: `${Math.max(cat.count > 0 ? 4 : 0, barPct)}%` }}
+                title={`${label}: ${cat.count} reports (${cat.percentage}%)`}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* 3. Stacked Area Bar Chart (Open vs Resolved vs Rejected)           */
 /* ------------------------------------------------------------------ */
 export function StackedAreaBarChart({ areas }: { areas: AreaHotspotItem[] }) {
@@ -441,51 +543,66 @@ export function TemporalHeatmap({ cells }: { cells: HeatmapCell[] }) {
   cells.forEach((c) => lookup.set(`${c.area_name}|${c.day_index}`, c.count));
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-xs">
-        <thead>
-          <tr className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-            <th className="py-1.5 pr-3 text-left">Service Area</th>
-            {days.map((d) => (
-              <th key={d} className="px-1 py-1.5 text-center w-11">
-                {d}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">
-          {areaNames.map((area) => (
-            <tr key={area}>
-              <td className="py-1.5 pr-3 font-semibold text-slate-700 truncate max-w-[160px]">
-                {area}
-              </td>
-              {days.map((dayName, dIdx) => {
-                const val = lookup.get(`${area}|${dIdx}`) ?? 0;
-                const intensity = val / maxVal;
-                const cellBg =
-                  val === 0
-                    ? 'bg-slate-50 text-slate-400'
-                    : intensity >= 0.75
-                    ? 'bg-[#0b5d3f] text-white font-bold'
-                    : intensity >= 0.4
-                    ? 'bg-emerald-500/80 text-white font-semibold'
-                    : 'bg-[#b6f23a]/45 text-emerald-950 font-semibold';
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600">
+        <span>Cell values show exact report count by weekday and area.</span>
+        <div className="flex items-center gap-1.5">
+          <span className="font-semibold">Low</span>
+          <span className="h-3 w-5 rounded bg-slate-100 border border-slate-200" title="0 reports" />
+          <span className="h-3 w-5 rounded bg-[#b6f23a]/55" title="Low volume" />
+          <span className="h-3 w-5 rounded bg-emerald-500/85" title="Moderate volume" />
+          <span className="h-3 w-5 rounded bg-[#0b5d3f]" title="High volume" />
+          <span className="font-semibold">High</span>
+        </div>
+      </div>
 
-                return (
-                  <td key={dayName} className="p-0.5 text-center">
-                    <div
-                      title={`${area} on ${dayName}: ${val} reports`}
-                      className={`mx-auto flex h-7 w-10 items-center justify-center rounded-md font-mono text-[11px] ${cellBg}`}
-                    >
-                      {val}
-                    </div>
-                  </td>
-                );
-              })}
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[460px] border-collapse text-xs">
+          <thead>
+            <tr className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <th className="py-1.5 pr-3 text-left">Service Area</th>
+              {days.map((d) => (
+                <th key={d} className="px-1 py-1.5 text-center w-11">
+                  {d}
+                </th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {areaNames.map((area) => (
+              <tr key={area}>
+                <td className="py-1.5 pr-3 font-semibold text-slate-700 truncate max-w-[170px]">
+                  {area}
+                </td>
+                {days.map((dayName, dIdx) => {
+                  const val = lookup.get(`${area}|${dIdx}`) ?? 0;
+                  const intensity = val / maxVal;
+                  const cellBg =
+                    val === 0
+                      ? 'bg-slate-50 text-slate-500 border border-slate-100'
+                      : intensity >= 0.75
+                      ? 'bg-[#0b5d3f] text-white font-bold'
+                      : intensity >= 0.4
+                      ? 'bg-emerald-600 text-white font-semibold'
+                      : 'bg-[#b6f23a]/55 text-emerald-950 font-semibold';
+
+                  return (
+                    <td key={dayName} className="p-0.5 text-center">
+                      <div
+                        title={`${area} on ${dayName}: ${val} reports`}
+                        aria-label={`${area} on ${dayName}: ${val} reports`}
+                        className={`mx-auto flex h-7 w-10 items-center justify-center rounded-md font-mono text-[11px] ${cellBg}`}
+                      >
+                        {val}
+                      </div>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -494,6 +611,8 @@ export function TemporalHeatmap({ cells }: { cells: HeatmapCell[] }) {
 /* 5. Geographic Coordinate Scatter Visualization                     */
 /* ------------------------------------------------------------------ */
 export function GeographicScatterPlot({ summary }: { summary?: GeographicSummary | null }) {
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+
   if (!summary || summary.geocoded_reports_count === 0 || summary.points.length === 0) {
     return (
       <div className="flex h-52 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4 text-center">
@@ -506,7 +625,8 @@ export function GeographicScatterPlot({ summary }: { summary?: GeographicSummary
     );
   }
 
-  const pts = summary.points;
+  // Group into coarser area-grid clusters (~110m precision) or cap overlapping pins for readability
+  const pts = summary.points.slice(0, 60);
   const lats = pts.map((p) => p.latitude);
   const lngs = pts.map((p) => p.longitude);
   const minLat = Math.min(...lats) - 0.002;
@@ -514,9 +634,9 @@ export function GeographicScatterPlot({ summary }: { summary?: GeographicSummary
   const minLng = Math.min(...lngs) - 0.002;
   const maxLng = Math.max(...lngs) + 0.002;
 
-  const width = 460;
-  const height = 220;
-  const pad = 28;
+  const width = 480;
+  const height = 225;
+  const pad = 32;
   const maxReports = Math.max(...pts.map((p) => p.report_count), 1);
 
   const xOf = (lng: number) =>
@@ -528,29 +648,46 @@ export function GeographicScatterPlot({ summary }: { summary?: GeographicSummary
       ? height / 2
       : height - pad - ((lat - minLat) / (maxLat - minLat)) * (height - pad * 2);
 
+  const activeCluster = selectedIdx !== null ? pts[selectedIdx] : null;
+
   return (
     <div className="space-y-2">
-      <p className="text-[11px] text-slate-500">{summary.note}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Has Open Backlog
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" /> All Resolved/Closed
+          </span>
+        </div>
+        <span className="font-mono text-[10px] text-slate-500">
+          {activeCluster
+            ? `${activeCluster.area_name} (~${activeCluster.latitude.toFixed(3)}°N, ${activeCluster.longitude.toFixed(3)}°E): ${activeCluster.report_count} reports (${activeCluster.open_count} open)`
+            : `${summary.points.length} aggregated ~110m cluster(s) · Hover/focus bubble`}
+        </span>
+      </div>
+
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-auto rounded-xl border border-emerald-900/10 bg-emerald-50/40"
         role="img"
-        aria-label="Geographic report coordinate cluster scatter plot"
+        aria-label="Aggregated geographic report coordinate cluster scatter plot"
       >
         {/* Grid lines */}
         <line x1={pad} y1={height / 2} x2={width - pad} y2={height / 2} stroke="#cbd5e1" strokeDasharray="3 3" />
         <line x1={width / 2} y1={pad} x2={width / 2} y2={height - pad} stroke="#cbd5e1" strokeDasharray="3 3" />
-        <text x={width / 2} y={height - 6} textAnchor="middle" className="fill-slate-500 font-mono text-[9px]">
-          Longitude ({minLng.toFixed(4)}°E – {maxLng.toFixed(4)}°E)
+        <text x={width / 2} y={height - 8} textAnchor="middle" className="fill-slate-500 font-mono text-[9px]">
+          Longitude ({minLng.toFixed(3)}°E – {maxLng.toFixed(3)}°E)
         </text>
         <text
-          x={10}
+          x={12}
           y={height / 2}
-          transform={`rotate(-90 10 ${height / 2})`}
+          transform={`rotate(-90 12 ${height / 2})`}
           textAnchor="middle"
           className="fill-slate-500 font-mono text-[9px]"
         >
-          Latitude ({minLat.toFixed(4)}°N – {maxLat.toFixed(4)}°N)
+          Latitude ({minLat.toFixed(3)}°N – {maxLat.toFixed(3)}°N)
         </text>
 
         {pts.map((pt, idx) => {
@@ -558,11 +695,27 @@ export function GeographicScatterPlot({ summary }: { summary?: GeographicSummary
           const cy = yOf(pt.latitude);
           const r = 6 + (pt.report_count / maxReports) * 14;
           const color = pt.open_count > 0 ? '#f59e0b' : '#059669';
+          const isActive = selectedIdx === idx;
           return (
             <g key={`${pt.latitude}-${pt.longitude}-${idx}`}>
-              <circle cx={cx} cy={cy} r={r} fill={color} fillOpacity="0.45" stroke={color} strokeWidth="2">
+              <circle
+                cx={cx}
+                cy={cy}
+                r={isActive ? r + 2 : r}
+                fill={color}
+                fillOpacity={isActive ? '0.7' : '0.45'}
+                stroke={isActive ? '#0f172a' : color}
+                strokeWidth={isActive ? '2.5' : '1.8'}
+                tabIndex={0}
+                aria-label={`${pt.area_name} cluster: ${pt.report_count} reports, ${pt.open_count} open`}
+                onMouseEnter={() => setSelectedIdx(idx)}
+                onMouseLeave={() => setSelectedIdx(null)}
+                onFocus={() => setSelectedIdx(idx)}
+                onBlur={() => setSelectedIdx(null)}
+                className="outline-none cursor-pointer"
+              >
                 <title>
-                  {`${pt.area_name} (${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)}): ${pt.report_count} reports, ${pt.open_count} open`}
+                  {`${pt.area_name} (~${pt.latitude.toFixed(3)}, ${pt.longitude.toFixed(3)}): ${pt.report_count} reports, ${pt.open_count} open`}
                 </title>
               </circle>
               <text
@@ -930,90 +1083,321 @@ export function ResidualsBarChart({ points }: { points: ValidationPoint[] }) {
 export function CvFoldComparisonChart({
   folds,
   baselines,
+  rollingOrigins,
   olsTestRmse,
+  bestHoldoutModel,
 }: {
   folds: CrossValidationFoldResult[];
   baselines: BaselineModelComparison[];
+  rollingOrigins?: RollingOriginModelResult[];
   olsTestRmse?: number | null;
+  bestHoldoutModel?: string | null;
 }) {
-  if (!folds.length && !baselines.length) return null;
+  if (!folds.length && !baselines.length && !(rollingOrigins && rollingOrigins.length)) return null;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      {folds.length > 0 && (
-        <div className="space-y-2.5">
-          <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-            Expanding-Window CV Folds (RMSE)
-          </h4>
-          <div className="space-y-2">
-            {folds.map((f) => {
-              const foldMax = Math.max(f.ols_rmse, f.baseline_rmse, 0.1);
-              return (
-                <div key={f.fold} className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 text-xs space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-slate-800">
-                      Fold {f.fold} (Train {f.train_size} · Test {f.test_size})
-                    </span>
-                    <span className="font-mono text-[10px] text-slate-500">
-                      {shortDate(f.test_start)}–{shortDate(f.test_end)}
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 text-[10px]">
-                      <span className="w-16 font-semibold text-sky-800">OLS RMSE</span>
-                      <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
-                        <div className="h-full bg-sky-600 rounded-full" style={{ width: `${(f.ols_rmse / foldMax) * 100}%` }} />
-                      </div>
-                      <span className="w-10 text-right font-mono font-bold text-slate-800">{f.ols_rmse.toFixed(2)}</span>
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {folds.length > 0 && (
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Pre-Holdout Expanding-Window CV Folds (RMSE)
+            </h4>
+            <div className="space-y-2">
+              {folds.map((f) => {
+                const foldMax = Math.max(f.ols_rmse, f.baseline_rmse, 0.1);
+                return (
+                  <div key={f.fold} className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-slate-800">
+                        Fold {f.fold} (Train {f.train_size} · Val {f.test_size})
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {shortDate(f.test_start)}–{shortDate(f.test_end)}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-2 text-[10px]">
-                      <span className="w-16 font-semibold text-amber-800">MA Base</span>
-                      <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
-                        <div className="h-full bg-amber-500 rounded-full" style={{ width: `${(f.baseline_rmse / foldMax) * 100}%` }} />
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 font-semibold text-sky-800">OLS RMSE</span>
+                        <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
+                          <div className="h-full bg-sky-600 rounded-full" style={{ width: `${(f.ols_rmse / foldMax) * 100}%` }} />
+                        </div>
+                        <span className="w-10 text-right font-mono font-bold text-slate-800">{f.ols_rmse.toFixed(2)}</span>
                       </div>
-                      <span className="w-10 text-right font-mono font-bold text-slate-800">{f.baseline_rmse.toFixed(2)}</span>
+                      <div className="flex items-center gap-2 text-[10px]">
+                        <span className="w-16 font-semibold text-amber-800">MA Base</span>
+                        <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
+                          <div className="h-full bg-amber-500 rounded-full" style={{ width: `${(f.baseline_rmse / foldMax) * 100}%` }} />
+                        </div>
+                        <span className="w-10 text-right font-mono font-bold text-slate-800">{f.baseline_rmse.toFixed(2)}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {baselines.length > 0 && (
-        <div className="space-y-2.5">
-          <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-            Holdout Test Error vs Simple Baselines (Lower is Better)
-          </h4>
-          <div className="space-y-2">
-            {(() => {
-              const allErrs = [
-                ...(olsTestRmse != null ? [{ name: 'OLS Linear Regression', rmse: olsTestRmse, mae: null as number | null, accent: 'bg-sky-600' }] : []),
-                ...baselines.map((b) => ({ name: b.model_name, rmse: b.rmse, mae: b.mae, accent: 'bg-amber-500' })),
-              ];
-              const maxErr = Math.max(...allErrs.map((e) => e.rmse), 0.1);
-              return allErrs.map((entry) => (
-                <div key={entry.name} className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 text-xs space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-slate-800">{entry.name}</span>
-                    <span className="font-mono text-[11px] font-bold text-slate-700">
-                      RMSE {entry.rmse.toFixed(3)}
-                      {entry.mae !== null ? ` · MAE ${entry.mae.toFixed(3)}` : ''}
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full rounded-full bg-slate-200 overflow-hidden">
+        {baselines.length > 0 && (
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Holdout Test Error Comparison (Lower RMSE is Better)
+            </h4>
+            <div className="space-y-2">
+              {(() => {
+                const allErrs = [
+                  ...(olsTestRmse != null ? [{ name: 'OLS Simple Linear Regression', rmse: olsTestRmse, mae: null as number | null, accent: 'bg-sky-600' }] : []),
+                  ...baselines.map((b) => ({
+                    name: b.model_name,
+                    rmse: b.rmse,
+                    mae: b.mae,
+                    accent: b.model_name.includes('Multiple Linear') ? 'bg-emerald-600' : 'bg-amber-500',
+                  })),
+                ];
+                const maxErr = Math.max(...allErrs.map((e) => e.rmse), 0.1);
+                return allErrs.map((entry) => {
+                  const isBest = bestHoldoutModel === entry.name;
+                  return (
                     <div
-                      className={`h-full rounded-full ${entry.accent}`}
-                      style={{ width: `${Math.max(4, (entry.rmse / maxErr) * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              ));
-            })()}
+                      key={entry.name}
+                      className={`rounded-xl border p-3 text-xs space-y-1 ${
+                        isBest ? 'border-emerald-300 bg-emerald-50/60' : 'border-slate-200/80 bg-slate-50/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                          <span>{entry.name}</span>
+                          {isBest && (
+                            <span className="rounded-full bg-emerald-100 border border-emerald-300 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-900">
+                              Lowest Holdout RMSE
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-mono text-[11px] font-bold text-slate-700 flex-shrink-0">
+                          RMSE {entry.rmse.toFixed(3)}
+                          {entry.mae !== null ? ` · MAE ${entry.mae.toFixed(3)}` : ''}
+                        </span>
+                      </div>
+                      <div className="h-2.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${entry.accent}`}
+                          style={{ width: `${Math.max(4, (entry.rmse / maxErr) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {rollingOrigins && rollingOrigins.length > 0 && (
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Horizon-Aligned Rolling-Origin Evaluation ({rollingOrigins[0].horizon_periods}-Period Blocks Across {rollingOrigins[0].origins_evaluated} Origin(s))
+            </h4>
+            <span className="text-[10px] text-slate-500">
+              Matches actual operational forecast horizon without lookahead
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-white text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="px-3 py-2">Model / Baseline</th>
+                  <th className="px-3 py-2 text-right">MAE</th>
+                  <th className="px-3 py-2 text-right">MSE</th>
+                  <th className="px-3 py-2 text-right">RMSE</th>
+                  <th className="px-3 py-2 text-right">R²</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70">
+                {rollingOrigins.map((ro, idx) => (
+                  <tr key={ro.model_name} className={idx === 0 ? 'bg-emerald-50/60 font-semibold' : ''}>
+                    <td className="px-3 py-2 text-slate-800">
+                      {ro.model_name}
+                      {idx === 0 && (
+                        <span className="ml-2 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-900">
+                          Best
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono">{ro.mae.toFixed(3)}</td>
+                    <td className="px-3 py-2 text-right font-mono">{ro.mse.toFixed(3)}</td>
+                    <td className="px-3 py-2 text-right font-mono font-bold">{ro.rmse.toFixed(3)}</td>
+                    <td className="px-3 py-2 text-right font-mono">
+                      {ro.r2 != null ? ro.r2.toFixed(3) : 'N/A'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 8. Residuals vs Fitted Scatter Plot                                */
+/* ------------------------------------------------------------------ */
+export function ResidualsVsFittedChart({ points }: { points: ValidationPoint[] }) {
+  if (!points || points.length === 0) return null;
+
+  const width = 620;
+  const height = 210;
+  const padL = 48;
+  const padR = 18;
+  const padT = 18;
+  const padB = 38;
+  const innerW = width - padL - padR;
+  const innerH = height - padT - padB;
+
+  const minPred = Math.min(...points.map((p) => p.predicted_count));
+  const maxPred = Math.max(...points.map((p) => p.predicted_count), minPred + 1);
+  const absMaxRes = niceMax(Math.max(...points.map((p) => Math.abs(p.residual)), 1), 2);
+  const zeroY = padT + innerH / 2;
+
+  const xOf = (pred: number) => padL + ((pred - minPred) / (maxPred - minPred)) * innerW;
+  const yOf = (res: number) => zeroY - (res / absMaxRes) * (innerH / 2);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-600">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <span className="h-2.5 w-2.5 rounded-full bg-slate-500" /> Training Points
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <span className="h-2.5 w-2.5 rounded-full bg-sky-600" /> Test Points
+          </span>
+        </div>
+        <span className="font-mono text-[10px] text-slate-400">
+          Checks homoscedasticity &amp; non-linear residual patterns
+        </span>
+      </div>
+
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto" role="img" aria-label="Residuals versus fitted values scatter plot">
+        <line x1={padL} y1={zeroY} x2={width - padR} y2={zeroY} stroke="#475569" strokeWidth="1.2" strokeDasharray="4 3" />
+        <text x={padL - 8} y={padT + 8} textAnchor="end" className="fill-slate-400 font-mono text-[10px]">
+          +{absMaxRes}
+        </text>
+        <text x={padL - 8} y={zeroY + 3} textAnchor="end" className="fill-slate-500 font-mono text-[10px]">
+          0
+        </text>
+        <text x={padL - 8} y={padT + innerH} textAnchor="end" className="fill-slate-400 font-mono text-[10px]">
+          -{absMaxRes}
+        </text>
+        <text x={padL + innerW / 2} y={height - 6} textAnchor="middle" className="fill-slate-500 text-[9px] font-semibold">
+          Fitted / Predicted Report Count ({minPred.toFixed(1)} to {maxPred.toFixed(1)})
+        </text>
+
+        {points.map((p, idx) => (
+          <circle
+            key={`${p.date}-${idx}`}
+            cx={xOf(p.predicted_count)}
+            cy={yOf(p.residual)}
+            r={p.split === 'TEST' ? 3.5 : 2.6}
+            fill={p.split === 'TEST' ? '#0284c7' : '#64748b'}
+            fillOpacity="0.72"
+          >
+            <title>{`${p.date} (${p.split}): Fitted=${p.predicted_count}, Residual=${p.residual >= 0 ? '+' : ''}${p.residual}`}</title>
+          </circle>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 9. What-If Backlog Simulation Chart (Baseline vs Scenario 0-14d)   */
+/* ------------------------------------------------------------------ */
+export function BacklogSimulationChart({
+  openBacklog,
+  scenarioInflux,
+  scenarioCapacity,
+  baselineInflux,
+  historicalCapacity,
+}: {
+  openBacklog: number;
+  scenarioInflux: number;
+  scenarioCapacity: number;
+  baselineInflux: number;
+  historicalCapacity: number;
+}) {
+  const days = Array.from({ length: 15 }, (_, t) => t);
+  const scenarioSeries = days.map((t) => Math.max(0, openBacklog + (scenarioInflux - scenarioCapacity) * t));
+  const baselineSeries = days.map((t) => Math.max(0, openBacklog + (baselineInflux - historicalCapacity) * t));
+
+  const width = 620;
+  const height = 200;
+  const padL = 48;
+  const padR = 18;
+  const padT = 16;
+  const padB = 34;
+  const innerW = width - padL - padR;
+  const innerH = height - padT - padB;
+
+  const yMax = niceMax(Math.max(...scenarioSeries, ...baselineSeries, 10));
+  const xAt = (t: number) => padL + (t / 14) * innerW;
+  const yAt = (v: number) => padT + innerH - (v / yMax) * innerH;
+
+  const scenPath = scenarioSeries
+    .map((v, t) => `${t === 0 ? 'M' : 'L'} ${xAt(t).toFixed(1)} ${yAt(v).toFixed(1)}`)
+    .join(' ');
+  const basePath = baselineSeries
+    .map((v, t) => `${t === 0 ? 'M' : 'L'} ${xAt(t).toFixed(1)} ${yAt(v).toFixed(1)}`)
+    .join(' ');
+
+  const yTicks = [0, 0.5, 1].map((f) => Math.round(yMax * f));
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-900">
+            <span className="h-0.5 w-4 bg-emerald-600" /> Scenario Backlog ({scenarioCapacity}/d cap)
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-600">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-500" /> Historical Pace ({historicalCapacity}/d avg resolved)
+          </span>
+        </div>
+        <span className="font-mono text-[10px] text-slate-500">Hypothetical 14-day queue projection</span>
+      </div>
+
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto" role="img" aria-label="Baseline versus scenario projected backlog line chart">
+        {yTicks.map((t, idx) => (
+          <g key={idx}>
+            <line x1={padL} y1={yAt(t)} x2={width - padR} y2={yAt(t)} stroke="#e2e8f0" strokeDasharray="3 3" />
+            <text x={padL - 8} y={yAt(t) + 3} textAnchor="end" className="fill-slate-400 font-mono text-[10px]">
+              {t}
+            </text>
+          </g>
+        ))}
+
+        <path d={basePath} fill="none" stroke="#64748b" strokeWidth="2" strokeDasharray="5 4" />
+        <path d={scenPath} fill="none" stroke="#059669" strokeWidth="2.6" />
+
+        {[0, 7, 14].map((t) => (
+          <g key={t}>
+            <circle cx={xAt(t)} cy={yAt(scenarioSeries[t])} r="3.5" fill="#059669" stroke="#ffffff" strokeWidth="1.5">
+              <title>{`Day ${t}: Scenario=${scenarioSeries[t].toFixed(1)}, Historical Pace=${baselineSeries[t].toFixed(1)}`}</title>
+            </circle>
+            <text x={xAt(t)} y={height - 16} textAnchor="middle" className="fill-slate-500 font-mono text-[9px]">
+              Day {t}
+            </text>
+          </g>
+        ))}
+
+        <text x={padL + innerW / 2} y={height - 3} textAnchor="middle" className="fill-slate-500 text-[9px] font-semibold">
+          Simulation Horizon (Days Ahead)
+        </text>
+      </svg>
     </div>
   );
 }

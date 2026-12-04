@@ -29,6 +29,10 @@ class DatasetProfile(BaseModel):
     data_end_date: Optional[str] = None
     span_days: int = 0
     active_observation_days: int = 0
+    aggregated_periods_count: int = 0
+    observation_cutoff_date: Optional[str] = None
+    incomplete_periods_excluded: int = 0
+    timezone_label: str = "Asia/Manila (UTC+8)"
     geocoded_reports_count: int = 0
     scope_notice: str
 
@@ -63,6 +67,7 @@ class LocationFrequencyItem(BaseModel):
     location_text: str
     area_name: str
     count: int
+    open_count: int = 0
     percentage: float
 
 
@@ -128,8 +133,11 @@ class EngagementMetrics(BaseModel):
     total_claims_awarded: int
     total_claims_rejected: int = 0
     total_claims_pending: int = 0
+    unique_participants_count: int = 0
     claim_approval_rate_pct: Optional[float] = None
     claim_rejection_rate_pct: Optional[float] = None
+    total_points_awarded: int = 0
+    total_points_redeemed: int = 0
     total_points_distributed: int
     active_initiatives_count: int
     ledger_breakdown: List[PointsLedgerBreakdownItem] = Field(default_factory=list)
@@ -291,9 +299,31 @@ class CrossValidationFoldResult(BaseModel):
     baseline_rmse: float
 
 
+class RollingOriginModelResult(BaseModel):
+    model_name: str
+    origins_evaluated: int
+    horizon_periods: int
+    mae: float
+    mse: float
+    rmse: float
+    r2: Optional[float] = None
+
+
+class RegressionDiagnostics(BaseModel):
+    residual_mean: float
+    residual_std: float
+    residual_min: float
+    residual_max: float
+    lag1_autocorrelation: Optional[float] = None
+    variance_ratio_late_vs_early: Optional[float] = None
+    outlier_count: int = 0
+    assumption_notes: List[str] = Field(default_factory=list)
+
+
 class OverfittingAssessment(BaseModel):
     diagnosis: Literal[
         "BALANCED_FIT",
+        "LIMITED_GENERALIZATION",
         "POTENTIAL_OVERFITTING",
         "HIGH_ERROR_UNDERFITTING",
         "INSUFFICIENT_FOR_DIAGNOSIS",
@@ -318,6 +348,11 @@ class ModelValidationAnalytics(BaseModel):
     in_sample_metrics: Optional[RegressionMetricsBundle] = None
     out_of_sample_metrics: Optional[RegressionMetricsBundle] = None
     baseline_comparisons: List[BaselineModelComparison] = Field(default_factory=list)
+    rolling_origin_horizon_periods: int = 7
+    rolling_origin_comparisons: List[RollingOriginModelResult] = Field(default_factory=list)
+    best_validation_model: Optional[str] = None
+    best_holdout_model: Optional[str] = None
+    regression_diagnostics: Optional[RegressionDiagnostics] = None
     overfitting_assessment: Optional[OverfittingAssessment] = None
     actual_vs_predicted: List[ValidationPoint] = Field(default_factory=list)
     cv_folds: List[CrossValidationFoldResult] = Field(default_factory=list)
@@ -357,6 +392,7 @@ class WhatIfScenarioRequest(BaseModel):
     assumed_daily_resolution_capacity: float = Field(default=3.0, ge=0.1, le=100.0)
     influx_adjustment_pct: float = Field(default=0.0, ge=-75.0, le=200.0)
     backlog_focus_share_pct: float = Field(default=50.0, ge=10.0, le=90.0)
+    manual_daily_influx: Optional[float] = Field(default=None, ge=0.0, le=500.0)
 
 
 class WhatIfScenarioResult(BaseModel):
@@ -365,7 +401,8 @@ class WhatIfScenarioResult(BaseModel):
     actual_historical_daily_influx: float
     actual_historical_daily_resolution: float
     # Model Forecast or Fallback
-    forecast_source: str  # 'OLS_REGRESSION' | 'HISTORICAL_AVERAGE_FALLBACK'
+    forecast_source: str  # 'OLS_REGRESSION' | 'HISTORICAL_AVERAGE_FALLBACK' | 'MANUAL_SCENARIO_INPUT'
+    uses_manual_influx: bool = False
     baseline_projected_daily_influx: float
     # Scenario Assumptions (Admin Inputs)
     assumed_daily_resolution_capacity: float

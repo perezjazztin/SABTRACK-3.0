@@ -27,13 +27,16 @@ import {
 } from '@/types/analytics';
 import {
   ActualVsPredictedValidationChart,
+  BacklogSimulationChart,
   CvFoldComparisonChart,
   DoughnutChart,
   DoughnutSlice,
   DualTrendChart,
   ForecastTrajectoryChart,
   GeographicScatterPlot,
+  HorizontalCategoryBarChart,
   ResidualsBarChart,
+  ResidualsVsFittedChart,
   StackedAreaBarChart,
   TemporalHeatmap,
 } from '@/components/analytics/AnalyticsCharts';
@@ -71,15 +74,6 @@ const STATUS_COLORS: Record<string, string> = {
   SUBMITTED: '#f43f5e',
   REJECTED: '#64748b',
 };
-
-const CATEGORY_PALETTE = [
-  '#0b5d3f',
-  '#10b981',
-  '#84cc16',
-  '#f59e0b',
-  '#0284c7',
-  '#64748b',
-];
 
 const SEVERITY_BADGES = {
   CRITICAL: { label: 'Critical', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
@@ -141,6 +135,8 @@ function AdminAnalyticsContent() {
   const [datasetMode, setDatasetMode] = useState<DatasetMode>('all');
   const [trendMode, setTrendMode] = useState<'line' | 'area'>('line');
   const [showTechNotes, setShowTechNotes] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [showGeoDetail, setShowGeoDetail] = useState(true);
 
   const [areas, setAreas] = useState<AreaItem[]>([]);
   const [data, setData] = useState<AnalyticsOverviewResponse | null>(null);
@@ -152,6 +148,7 @@ function AdminAnalyticsContent() {
     assumed_daily_resolution_capacity: 5.0,
     influx_adjustment_pct: 0,
     backlog_focus_share_pct: 50,
+    manual_daily_influx: null,
   });
   const [scenarioResult, setScenarioResult] = useState<WhatIfScenarioResult | null>(null);
   const [scenarioBusy, setScenarioBusy] = useState(false);
@@ -216,6 +213,7 @@ function AdminAnalyticsContent() {
             res.prescriptive.default_scenario.assumed_daily_resolution_capacity,
           influx_adjustment_pct: res.prescriptive.default_scenario.influx_adjustment_pct,
           backlog_focus_share_pct: res.prescriptive.default_scenario.backlog_focus_share_pct,
+          manual_daily_influx: null,
         });
       } catch (err: unknown) {
         if (!silent) {
@@ -232,7 +230,7 @@ function AdminAnalyticsContent() {
     fetchAnalytics();
   }, [fetchAnalytics]);
 
-  useRealtimeSync(() => fetchAnalytics(true), { entity: '*' });
+  useRealtimeSync(() => fetchAnalytics(true), { entity: '*', intervalMs: 60000 });
 
   const handleRunScenario = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -291,13 +289,24 @@ function AdminAnalyticsContent() {
     color: STATUS_COLORS[s.status] || '#64748b',
   }));
 
-  const categorySlices: DoughnutSlice[] = (descriptive?.category_distribution || []).map(
-    (c, idx) => ({
-      label: c.category.replace(/_/g, ' '),
-      value: c.count,
-      color: CATEGORY_PALETTE[idx % CATEGORY_PALETTE.length],
-    })
-  );
+  const hasLimitedReliability =
+    validation?.status === 'SUFFICIENT' &&
+    (validation.overfitting_assessment?.diagnosis === 'LIMITED_GENERALIZATION' ||
+      validation.overfitting_assessment?.diagnosis === 'POTENTIAL_OVERFITTING' ||
+      validation.overfitting_assessment?.diagnosis === 'HIGH_ERROR_UNDERFITTING' ||
+      (validation.out_of_sample_metrics?.r2 != null && validation.out_of_sample_metrics.r2 < 0));
+
+  const diagnosisLabel = (diag?: string | null) => {
+    if (!diag) return 'N/A';
+    if (diag === 'LIMITED_GENERALIZATION' || diag === 'POTENTIAL_OVERFITTING') {
+      return 'LIMITED GENERALIZATION';
+    }
+    return diag.replace(/_/g, ' ');
+  };
+
+  const overdueBacklogCount = (descriptive?.backlog_aging || [])
+    .filter((b) => b.bucket === '8-14 days' || b.bucket === '15+ days')
+    .reduce((acc, b) => acc + b.count, 0);
 
   const tabs: { key: AnalyticsTab; label: string; icon: React.ElementType }[] = [
     { key: 'all', label: 'Unified Overview', icon: Layers },
@@ -345,7 +354,7 @@ function AdminAnalyticsContent() {
             <div className="space-y-1.5">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#b6f23a] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-950">
                 <ShieldCheck className="h-3 w-3" />
-                Zero Resident PII &bull; RA 10173 Compliant
+                Aggregated Telemetry &bull; No Resident PII Displayed (RA 10173 Aligned)
               </span>
               <h1 className="font-[family-name:var(--font-display)] text-2xl font-black tracking-tight sm:text-3xl">
                 Business Analytics &amp; Decision Intelligence
@@ -523,7 +532,8 @@ function AdminAnalyticsContent() {
                 {profile.scope_notice}
               </span>
               <span className="font-mono text-[10px]">
-                Span: {profile.data_start_date ?? 'N/A'} → {profile.data_end_date ?? 'N/A'} ({profile.active_observation_days} active days)
+                Span: {profile.data_start_date ?? 'N/A'} → {profile.data_end_date ?? 'N/A'} ({profile.active_observation_days} active days
+                {profile.aggregated_periods_count ? ` · ${profile.aggregated_periods_count} ${granularity} periods` : ''})
               </span>
             </div>
           )}
@@ -601,7 +611,7 @@ function AdminAnalyticsContent() {
 
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-1.5">
                 <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-xs font-bold uppercase tracking-wider">Verified Engagement</span>
+                  <span className="text-xs font-bold uppercase tracking-wider">Net SAB-Points</span>
                   <Award className="h-4 w-4 text-emerald-700" />
                 </div>
                 <div className="text-3xl font-black text-emerald-800">
@@ -610,8 +620,8 @@ function AdminAnalyticsContent() {
                 <p className="text-[11px] text-slate-500">
                   {data?.community_engagement.total_claims_awarded ?? 0} approved claims (
                   {data?.community_engagement.claim_approval_rate_pct != null
-                    ? `${data.community_engagement.claim_approval_rate_pct}% approval`
-                    : 'No decided claims'}
+                    ? `${data.community_engagement.claim_approval_rate_pct}% among reviewed`
+                    : 'No reviewed claims'}
                   )
                 </p>
               </div>
@@ -644,6 +654,11 @@ function AdminAnalyticsContent() {
                       </span>
                     </div>
                     <p className="text-xs font-mono text-slate-600">{predictive.coefficients?.equation}</p>
+                    {hasLimitedReliability && (
+                      <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        Reliability Warning: Limited out-of-sample generalization — treat forecast as a rough directional guide.
+                      </p>
+                    )}
                   </>
                 ) : (
                   <p className="text-xs text-amber-800 bg-amber-50 rounded-xl p-3 border border-amber-200">
@@ -758,7 +773,14 @@ function AdminAnalyticsContent() {
                     </button>
                   </div>
                 </div>
-                <DualTrendChart data={descriptive?.historical_trend_series || []} mode={trendMode} />
+                <DualTrendChart
+                  data={descriptive?.historical_trend_series || []}
+                  mode={trendMode}
+                  granularity={granularity}
+                />
+                <p className="text-[11px] text-slate-500">
+                  Compares newly submitted reports against resolved cases per {granularity === 'weekly' ? 'week' : 'day'}. Sustained periods where submissions exceed resolutions grow the open backlog.
+                </p>
               </div>
 
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
@@ -811,18 +833,32 @@ function AdminAnalyticsContent() {
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
                   Submitted vs Resolved Trajectory ({granularity})
                 </h2>
-                <DualTrendChart data={descriptive?.historical_trend_series || []} mode="line" />
+                <DualTrendChart
+                  data={descriptive?.historical_trend_series || []}
+                  mode="line"
+                  granularity={granularity}
+                />
+                <p className="text-[11px] text-slate-500">
+                  Tracks incoming submissions vs. completed resolutions per {granularity === 'weekly' ? 'ISO week' : 'day'}. Each resolved report is counted once using its earliest RESOLVED audit timestamp.
+                </p>
               </div>
 
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                  Cumulative Volume Curve
+                  Cumulative Reports and Resolutions
                 </h2>
-                <DualTrendChart data={descriptive?.historical_trend_series || []} mode="area" />
+                <DualTrendChart
+                  data={descriptive?.historical_trend_series || []}
+                  mode="area"
+                  granularity={granularity}
+                />
+                <p className="text-[11px] text-slate-500">
+                  Shows accumulated reporting and resolution activity over time. Note: Cumulative submitted minus cumulative resolved does not automatically equal open backlog because rejected or reopened tickets also affect queue counts.
+                </p>
               </div>
             </div>
 
-            {/* Doughnut Distributions */}
+            {/* Status Doughnut & Sorted Waste Category Horizontal Bars */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
@@ -833,26 +869,28 @@ function AdminAnalyticsContent() {
                   centerLabel="Total"
                   centerValue={descriptive?.total_reports ?? 0}
                 />
+                <p className="text-[11px] text-slate-500">
+                  Resolution Rate = Resolved ({descriptive?.resolved_reports ?? 0}) &divide; Total Eligible Reports ({descriptive?.total_reports ?? 0}). Measures ticket closure progress, not model accuracy or physical waste tonnage reduction.
+                </p>
               </div>
 
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                  Waste Category Distribution
+                  Waste Category Distribution (Sorted)
                 </h2>
-                <DoughnutChart
-                  slices={categorySlices}
-                  centerLabel="Categories"
-                  centerValue={descriptive?.category_distribution.length ?? 0}
-                />
+                <HorizontalCategoryBarChart categories={descriptive?.category_distribution || []} />
+                <p className="text-[11px] text-slate-500">
+                  Ranks reported waste complaint types by count and share of total eligible reports in scope.
+                </p>
               </div>
             </div>
 
             {/* Stacked Service Area Bar + Backlog Aging */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                    Reports Grouped by Service Area (Stacked)
+                    Reports by Service Area (Reporting Hotspots)
                   </h2>
                   {descriptive?.area_hotspots[0] && (
                     <span
@@ -860,21 +898,31 @@ function AdminAnalyticsContent() {
                         SEVERITY_BADGES[descriptive.area_hotspots[0].severity_level]?.cls
                       }`}
                     >
-                      Top: {descriptive.area_hotspots[0].area_name}
+                      Top Hotspot: {descriptive.area_hotspots[0].area_name}
                     </span>
                   )}
                 </div>
                 <StackedAreaBarChart areas={descriptive?.area_hotspots || []} />
+                <p className="text-[11px] text-slate-500">
+                  Limitation: High report counts indicate reporting hotspots, which may reflect population density or resident platform adoption rather than physical waste tonnage alone.
+                </p>
               </div>
 
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
                     Unresolved Backlog Aging
                   </h2>
-                  <span className="text-[11px] font-mono text-slate-500">
-                    {descriptive?.open_reports ?? 0} open reports
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {overdueBacklogCount > 0 && (
+                      <span className="rounded-full bg-rose-50 border border-rose-200 px-2.5 py-0.5 text-[10px] font-bold text-rose-800">
+                        {overdueBacklogCount} aged &gt; 7 days
+                      </span>
+                    )}
+                    <span className="text-[11px] font-mono text-slate-500">
+                      {descriptive?.open_reports ?? 0} open
+                    </span>
+                  </div>
                 </div>
                 <div className="space-y-3">
                   {(descriptive?.backlog_aging || []).map((b) => (
@@ -900,6 +948,9 @@ function AdminAnalyticsContent() {
                     </div>
                   ))}
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  Measured from each unresolved ticket&rsquo;s submission timestamp to the current evaluation clock (independent of the historical series cutoff date).
+                </p>
               </div>
             </div>
 
@@ -918,18 +969,35 @@ function AdminAnalyticsContent() {
                     </div>
                   ))}
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  Shows citizen report submission timing by weekday and service area; it does not directly measure physical garbage generated on that day.
+                </p>
               </div>
 
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                    Geographic Spatial Distribution
+                    Geographic Spatial Distribution (Aggregated Clusters)
                   </h2>
-                  <span className="text-[11px] font-mono text-slate-500">
-                    Coverage: {descriptive?.geographic_summary?.coverage_pct ?? 0}%
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono text-slate-500">
+                      Coverage: {descriptive?.geographic_summary?.coverage_pct ?? 0}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowGeoDetail((v) => !v)}
+                      className="text-[11px] font-bold text-emerald-700 hover:underline"
+                    >
+                      {showGeoDetail ? 'Hide Map Plot' : 'Show Map Plot'}
+                    </button>
+                  </div>
                 </div>
-                <GeographicScatterPlot summary={descriptive?.geographic_summary} />
+                {showGeoDetail && (
+                  <GeographicScatterPlot summary={descriptive?.geographic_summary} />
+                )}
+                <p className="text-[11px] text-slate-500">
+                  Coordinates are rounded (~110m clusters) to avoid exposing resident-identifying pins. {profile?.contains_demo_data ? 'Synthetic coordinates reflect seeded demonstration geometry, not real barangay incidents.' : ''}
+                </p>
               </div>
             </div>
 
@@ -947,18 +1015,24 @@ function AdminAnalyticsContent() {
                     <table className="w-full text-left text-xs">
                       <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-600">
                         <tr>
+                          <th className="px-2.5 py-2 text-center">#</th>
                           <th className="px-3 py-2">Location Description</th>
                           <th className="px-3 py-2">Service Area</th>
-                          <th className="px-3 py-2 text-right">Reports</th>
+                          <th className="px-3 py-2 text-right">Total</th>
+                          <th className="px-3 py-2 text-right">Open</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {descriptive.top_locations.map((loc, idx) => (
                           <tr key={idx}>
+                            <td className="px-2.5 py-2 text-center font-mono text-slate-400">{idx + 1}</td>
                             <td className="px-3 py-2 font-medium text-slate-800">{loc.location_text}</td>
                             <td className="px-3 py-2 text-slate-500">{loc.area_name}</td>
                             <td className="px-3 py-2 text-right font-mono font-bold text-slate-900">
                               {loc.count} ({loc.percentage}%)
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-bold text-amber-700">
+                              {loc.open_count ?? 0}
                             </td>
                           </tr>
                         ))}
@@ -973,27 +1047,43 @@ function AdminAnalyticsContent() {
                   <Award className="h-4 w-4 text-emerald-700" />
                   Community Participation &amp; SAB-Points Ledger Summary
                 </h2>
-                <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                  <div className="rounded-xl bg-emerald-50 p-3 border border-emerald-200/70">
-                    <span className="text-[10px] text-emerald-800 block font-semibold">Approval Rate</span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+                  <div className="rounded-xl bg-emerald-50 p-2.5 border border-emerald-200/70">
+                    <span className="text-[10px] text-emerald-800 block font-semibold">Approval Rate Among Reviewed Claims</span>
                     <span className="text-lg font-black text-emerald-900">
                       {data?.community_engagement.claim_approval_rate_pct != null
                         ? `${data.community_engagement.claim_approval_rate_pct}%`
                         : 'N/A'}
                     </span>
-                  </div>
-                  <div className="rounded-xl bg-rose-50 p-3 border border-rose-200/70">
-                    <span className="text-[10px] text-rose-800 block font-semibold">Rejection Rate</span>
-                    <span className="text-lg font-black text-rose-900">
-                      {data?.community_engagement.claim_rejection_rate_pct != null
-                        ? `${data.community_engagement.claim_rejection_rate_pct}%`
-                        : 'N/A'}
+                    <span className="block text-[10px] text-emerald-800/80">
+                      {data?.community_engagement.total_claims_awarded ?? 0} approved / {(data?.community_engagement.total_claims_awarded ?? 0) + (data?.community_engagement.total_claims_rejected ?? 0)} reviewed
                     </span>
                   </div>
-                  <div className="rounded-xl bg-slate-50 p-3 border border-slate-200/70">
-                    <span className="text-[10px] text-slate-600 block font-semibold">Pending Review</span>
+                  <div className="rounded-xl bg-rose-50 p-2.5 border border-rose-200/70">
+                    <span className="text-[10px] text-rose-800 block font-semibold">Rejected / Pending Claims</span>
+                    <span className="text-lg font-black text-rose-900">
+                      {data?.community_engagement.total_claims_rejected ?? 0} / {data?.community_engagement.total_claims_pending ?? 0}
+                    </span>
+                    <span className="block text-[10px] text-rose-800/80">
+                      of {data?.community_engagement.total_claims_submitted ?? 0} total submitted
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-200/70">
+                    <span className="text-[10px] text-slate-600 block font-semibold">Participants / Awarded</span>
                     <span className="text-lg font-black text-slate-900">
-                      {data?.community_engagement.total_claims_pending ?? 0}
+                      {data?.community_engagement.unique_participants_count ?? '--'}
+                    </span>
+                    <span className="block text-[10px] text-slate-500">
+                      +{(data?.community_engagement.total_points_awarded ?? 0).toLocaleString()} pts issued
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-emerald-50/60 p-2.5 border border-emerald-200/70">
+                    <span className="text-[10px] text-emerald-900 block font-semibold">Net SAB-Points</span>
+                    <span className="text-lg font-black text-emerald-900">
+                      {(data?.community_engagement.total_points_distributed ?? 0).toLocaleString()}
+                    </span>
+                    <span className="block text-[10px] text-emerald-800/80">
+                      -{(data?.community_engagement.total_points_redeemed ?? 0).toLocaleString()} redeemed
                     </span>
                   </div>
                 </div>
@@ -1130,10 +1220,22 @@ function AdminAnalyticsContent() {
                     </div>
                   </div>
 
+                  {hasLimitedReliability && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
+                      <strong>Forecast Reliability Warning:</strong> Out-of-sample model validation indicates{' '}
+                      <strong>{diagnosisLabel(validation?.overfitting_assessment?.diagnosis)}</strong> (Test R&sup2;{' '}
+                      {validation?.out_of_sample_metrics?.r2 != null ? validation.out_of_sample_metrics.r2.toFixed(3) : 'N/A'}).
+                      The ~95% interval band represents model-based statistical uncertainty (not 95% forecast accuracy). Use alongside barangay field schedules.
+                    </div>
+                  )}
+
                   <ForecastTrajectoryChart
                     fitted={predictive.historical_fitted_series}
                     forecast={predictive.forecast_series}
                   />
+                  <p className="text-[11px] text-slate-500">
+                    Final forecasting model is fitted on all {predictive.dataset_size_periods} confirmed {predictive.granularity} periods ({predictive.training_period_start} to {predictive.training_period_end}), so its coefficients may differ from the Model Validation model fitted only on the earlier training split.
+                  </p>
                 </>
               )}
 
@@ -1292,9 +1394,9 @@ function AdminAnalyticsContent() {
                       <p className="text-[10px] text-slate-500">Explained variance (not % accuracy)</p>
                     </div>
                     <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
-                      <span className="text-[10px] font-bold uppercase text-emerald-800">Fit Diagnosis</span>
+                      <span className="text-[10px] font-bold uppercase text-emerald-800">Generalization Status</span>
                       <p className="text-xs font-extrabold text-emerald-950 mt-1">
-                        {validation.overfitting_assessment?.diagnosis.replace(/_/g, ' ')}
+                        {diagnosisLabel(validation.overfitting_assessment?.diagnosis)}
                       </p>
                       <p className="text-[10px] text-emerald-900/80 mt-0.5">
                         Train {validation.train_size} / Test {validation.test_size}
@@ -1304,11 +1406,12 @@ function AdminAnalyticsContent() {
 
                   {validation.overfitting_assessment && (
                     <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs text-slate-700">
-                      <strong>Overfitting &amp; Underfitting Check:</strong>{' '}
+                      <strong>Model Generalization &amp; Fit Review:</strong>{' '}
                       {validation.overfitting_assessment.summary}
                       <span className="block text-[11px] text-slate-500 mt-1">
-                        Training Period: {validation.train_period} &bull; Testing Period: {validation.test_period} &bull; CV Mean RMSE:{' '}
-                        {validation.cv_mean_rmse ?? 'N/A'} (Baseline CV RMSE: {validation.cv_baseline_mean_rmse ?? 'N/A'})
+                        Training Period: {validation.train_period} &bull; Testing Period: {validation.test_period} &bull; Pre-Holdout CV Mean RMSE:{' '}
+                        {validation.cv_mean_rmse ?? 'N/A'} (MA Baseline CV RMSE: {validation.cv_baseline_mean_rmse ?? 'N/A'})
+                        {validation.best_holdout_model ? ` • Lowest Holdout RMSE: ${validation.best_holdout_model}` : ''}
                       </span>
                     </div>
                   )}
@@ -1318,8 +1421,67 @@ function AdminAnalyticsContent() {
                   <CvFoldComparisonChart
                     folds={validation.cv_folds}
                     baselines={validation.baseline_comparisons}
+                    rollingOrigins={validation.rolling_origin_comparisons}
                     olsTestRmse={validation.out_of_sample_metrics?.rmse}
+                    bestHoldoutModel={validation.best_holdout_model}
                   />
+
+                  {/* Expandable Regression Diagnostics & Residuals vs Fitted */}
+                  <div className="border-t border-slate-100 pt-3 space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowDiagnostics((v) => !v)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 hover:underline"
+                    >
+                      <FlaskConical className="h-3.5 w-3.5" />
+                      Regression Diagnostics &amp; Residuals vs. Fitted Values
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${showDiagnostics ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                    {showDiagnostics && (
+                      <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                        <ResidualsVsFittedChart points={validation.actual_vs_predicted} />
+                        {validation.regression_diagnostics && (
+                          <div className="space-y-2 text-xs">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                              <div className="rounded-lg bg-white p-2 border border-slate-200">
+                                <span className="text-[10px] text-slate-500 block">Residual Mean / SD</span>
+                                <span className="font-mono font-bold text-slate-800">
+                                  {validation.regression_diagnostics.residual_mean.toFixed(3)} / {validation.regression_diagnostics.residual_std.toFixed(2)}
+                                </span>
+                              </div>
+                              <div className="rounded-lg bg-white p-2 border border-slate-200">
+                                <span className="text-[10px] text-slate-500 block">Lag-1 Autocorrelation</span>
+                                <span className="font-mono font-bold text-slate-800">
+                                  {validation.regression_diagnostics.lag1_autocorrelation ?? 'N/A'}
+                                </span>
+                              </div>
+                              <div className="rounded-lg bg-white p-2 border border-slate-200">
+                                <span className="text-[10px] text-slate-500 block">Late/Early Var Ratio</span>
+                                <span className="font-mono font-bold text-slate-800">
+                                  {validation.regression_diagnostics.variance_ratio_late_vs_early != null
+                                    ? `${validation.regression_diagnostics.variance_ratio_late_vs_early}x`
+                                    : 'N/A'}
+                                </span>
+                              </div>
+                              <div className="rounded-lg bg-white p-2 border border-slate-200">
+                                <span className="text-[10px] text-slate-500 block">Outliers (&gt;2 SE)</span>
+                                <span className="font-mono font-bold text-slate-800">
+                                  {validation.regression_diagnostics.outlier_count}
+                                </span>
+                              </div>
+                            </div>
+                            <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-600">
+                              {validation.regression_diagnostics.assumption_notes.map((note, idx) => (
+                                <li key={idx}>{note}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
 
@@ -1392,15 +1554,20 @@ function AdminAnalyticsContent() {
                     </strong>
                     {rec.recommended_action}
                   </div>
-                  <div className="border-t border-slate-100 pt-2 space-y-1 text-[11px] text-slate-500">
-                    <p>
-                      <strong>Rule / Formula:</strong>{' '}
-                      <span className="font-mono">{rec.rule_or_calculation}</span>
-                    </p>
-                    <p>
-                      <strong>Assumptions:</strong> {rec.assumptions_and_limitations}
-                    </p>
-                  </div>
+                  <details className="border-t border-slate-100 pt-2 text-[11px] text-slate-500">
+                    <summary className="cursor-pointer font-semibold text-slate-700 hover:text-emerald-800">
+                      Rule Formula, Assumptions &amp; Limitations
+                    </summary>
+                    <div className="mt-2 space-y-1">
+                      <p>
+                        <strong>Rule / Formula:</strong>{' '}
+                        <span className="font-mono">{rec.rule_or_calculation}</span>
+                      </p>
+                      <p>
+                        <strong>Assumptions &amp; Limitations:</strong> {rec.assumptions_and_limitations}
+                      </p>
+                    </div>
+                  </details>
                 </div>
               ))}
             </div>
@@ -1447,6 +1614,38 @@ function AdminAnalyticsContent() {
                     }
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono"
                   />
+                  <span className="mt-1 block text-[10px] text-slate-500">
+                    Historical avg resolved: {scenarioResult?.actual_historical_daily_resolution ?? '--'}/day
+                  </span>
+                </div>
+
+                <div>
+                  <label htmlFor="sim-manual-influx" className="block text-xs font-bold text-slate-700 mb-1">
+                    Manual Daily Influx Override (Optional)
+                  </label>
+                  <input
+                    id="sim-manual-influx"
+                    type="number"
+                    min={0}
+                    max={500}
+                    step={0.5}
+                    placeholder={
+                      scenarioResult
+                        ? `Auto (${scenarioResult.baseline_projected_daily_influx}/d)`
+                        : 'Auto forecast'
+                    }
+                    value={scenarioInput.manual_daily_influx ?? ''}
+                    onChange={(e) =>
+                      setScenarioInput((p) => ({
+                        ...p,
+                        manual_daily_influx: e.target.value === '' ? null : Number(e.target.value),
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono"
+                  />
+                  <span className="mt-1 block text-[10px] text-slate-500">
+                    Leave blank to use {scenarioResult?.forecast_source === 'OLS_REGRESSION' ? 'OLS forecast' : 'historical avg'}
+                  </span>
                 </div>
 
                 <div>
@@ -1469,27 +1668,9 @@ function AdminAnalyticsContent() {
                     }
                     className="w-full accent-emerald-700"
                   />
-                </div>
-
-                <div>
-                  <label htmlFor="sim-focus" className="block text-xs font-bold text-slate-700 mb-1">
-                    Aging Backlog Focus Share ({scenarioInput.backlog_focus_share_pct}%)
-                  </label>
-                  <input
-                    id="sim-focus"
-                    type="range"
-                    min={10}
-                    max={90}
-                    step={5}
-                    value={scenarioInput.backlog_focus_share_pct}
-                    onChange={(e) =>
-                      setScenarioInput((p) => ({
-                        ...p,
-                        backlog_focus_share_pct: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full accent-emerald-700"
-                  />
+                  <span className="mt-1 block text-[10px] text-slate-500">
+                    Hypothetical estimate only
+                  </span>
                 </div>
 
                 <button
@@ -1560,8 +1741,18 @@ function AdminAnalyticsContent() {
                       </span>
                     </div>
                   </div>
+                  <BacklogSimulationChart
+                    openBacklog={scenarioResult.actual_open_backlog}
+                    scenarioInflux={scenarioResult.scenario_daily_influx}
+                    scenarioCapacity={scenarioResult.assumed_daily_resolution_capacity}
+                    baselineInflux={scenarioResult.baseline_projected_daily_influx}
+                    historicalCapacity={scenarioResult.actual_historical_daily_resolution}
+                  />
                   <p className="rounded-xl bg-slate-50 border border-slate-200/70 p-3 text-[11px] font-mono text-slate-700">
                     {scenarioResult.formula_explanation}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {scenarioResult.advisory_note}
                   </p>
                 </div>
               )}
@@ -1588,7 +1779,7 @@ function AdminAnalyticsContent() {
             <Clock className="h-3.5 w-3.5" />
             Generated at {data?.generated_at ? new Date(data.generated_at).toLocaleString() : '--'}
           </span>
-          <span>RA 10173 Privacy Guardrail &bull; Zero Resident PII</span>
+          <span>RA 10173 Aligned Privacy Guardrail &bull; Aggregated Metrics Only</span>
         </footer>
       </div>
 

@@ -4,7 +4,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import httpx
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, lazyload, selectinload
 
 from app.core.config import settings
 from app.core.logging import logger
@@ -48,9 +49,17 @@ from app.modules.gamification.models import (
     PointsLedger,
 )
 from app.modules.identity.models import User
-from app.modules.reports.models import Report, ReportStatus
+from app.modules.reports.models import Report, ReportCategory, ReportStatus, ReportStatusHistory
 
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+PH_TZ = timezone(timedelta(hours=8))
+STATUS_ORDER = {
+    ReportStatus.SUBMITTED.value: 0,
+    ReportStatus.UNDER_REVIEW.value: 1,
+    ReportStatus.IN_PROGRESS.value: 2,
+    ReportStatus.RESOLVED.value: 3,
+    ReportStatus.REJECTED.value: 4,
+}
 OPEN_STATUS_VALUES = {
     ReportStatus.SUBMITTED.value,
     ReportStatus.UNDER_REVIEW.value,
@@ -62,6 +71,11 @@ def _to_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _to_ph_date(dt: datetime) -> date:
+    """Converts any DB timestamp to Philippine local calendar date (Asia/Manila, UTC+8)."""
+    return _to_utc(dt).astimezone(PH_TZ).date()
 
 
 def _status_str(status: Any) -> str:
@@ -99,7 +113,7 @@ class AnalyticsService:
         filters: AnalyticsFilterState,
         now: datetime,
     ) -> Tuple[List[Report], Optional[date], Optional[date]]:
-        now_date = now.date()
+        now_date = now.astimezone(PH_TZ).date()
         start_bound: Optional[date] = None
         end_bound: Optional[date] = None
 
@@ -134,7 +148,7 @@ class AnalyticsService:
                 if _status_str(r.status) != filters.status.strip().upper():
                     continue
 
-            c_date = _to_utc(r.created_at).date()
+            c_date = _to_ph_date(r.created_at)
             if start_bound is not None and c_date < start_bound:
                 continue
             if end_bound is not None and c_date > end_bound:
@@ -158,7 +172,7 @@ class AnalyticsService:
         dataset_mode: Literal["all", "production", "demo"] = "all",
     ) -> AnalyticsOverviewResponse:
         now = datetime.now(timezone.utc)
-        now_date = now.date()
+        now_date = now.astimezone(PH_TZ).date()
         safe_horizon = max(3, min(30, horizon_days))
         safe_granularity: Literal["daily", "weekly"] = (
             "weekly" if granularity == "weekly" else "daily"
@@ -179,7 +193,30 @@ class AnalyticsService:
             dataset_mode=safe_dataset_mode,
         )
 
-        all_reports = db.query(Report).all()
+        # Analytics never emits resident PII; skip eager User/Area joins and filter in SQL where possible.
+        report_stmt = select(Report).options(
+            lazyload(Report.resident),
+            lazyload(Report.area),
+            selectinload(Report.status_history).lazyload(ReportStatusHistory.changed_by),
+        )
+        if safe_dataset_mode == "production":
+            report_stmt = report_stmt.where(Report.is_demo_data == False)  # noqa: E712
+        elif safe_dataset_mode == "demo":
+            report_stmt = report_stmt.where(Report.is_demo_data == True)  # noqa: E712
+        if area_id is not None:
+            report_stmt = report_stmt.where(Report.area_id == area_id)
+        if category and category.strip().upper() != "ALL":
+            try:
+                report_stmt = report_stmt.where(Report.category == ReportCategory(category.strip().upper()))
+            except ValueError:
+                report_stmt = report_stmt.where(False)
+        if status and status.strip().upper() != "ALL":
+            try:
+                report_stmt = report_stmt.where(Report.status == ReportStatus(status.strip().upper()))
+            except ValueError:
+                report_stmt = report_stmt.where(False)
+
+        all_reports = db.scalars(report_stmt).all()
         reports, start_bound, end_bound = cls._filter_reports(all_reports, filters, now)
         total_reports = len(reports)
 
@@ -189,12 +226,13 @@ class AnalyticsService:
         contains_demo = demo_count > 0
         is_demo_only = contains_demo and prod_count == 0
 
-        report_dates = [_to_utc(r.created_at).date() for r in reports]
+        report_dates = [_to_ph_date(r.created_at) for r in reports]
         min_rep_date = min(report_dates) if report_dates else None
         max_rep_date = max(report_dates) if report_dates else None
 
+        # Anchor series strictly to confirmed report observation bounds (never pad unobserved future days)
         series_start = start_bound or min_rep_date or (now_date - timedelta(days=6))
-        series_end = end_bound or max(max_rep_date or now_date, now_date)
+        series_end = end_bound or max_rep_date or now_date
         if series_end < series_start:
             series_end = series_start
 
@@ -206,13 +244,13 @@ class AnalyticsService:
             scope_notice = "No waste reports match the currently selected filters."
         elif is_demo_only:
             scope_notice = (
-                f"DEMONSTRATION DATASET ONLY: All {demo_count} analyzed records are marked is_demo_data=True. "
-                "Metrics and model validations reflect seeded demonstration data, not real barangay operations."
+                f"DEMONSTRATION DATASET ONLY: All {demo_count} analyzed records are marked is_demo_data=True "
+                f"(observation window {min_rep_date} to {max_rep_date}). Metrics reflect seeded demonstration data, not real barangay operations."
             )
         elif contains_demo:
             scope_notice = (
                 f"MIXED SCOPE NOTICE: Includes {prod_count} production record(s) and {demo_count} synthetic demo record(s). "
-                "Switch Dataset Scope to 'Production Only' to isolate real operations."
+                "Switch Dataset Scope to 'Production Only' or 'Demo Synthetic Only' for unmixed modeling."
             )
         else:
             scope_notice = f"Operational production records only ({prod_count} verified barangay report(s))."
@@ -228,6 +266,7 @@ class AnalyticsService:
             data_end_date=max_rep_date.isoformat() if max_rep_date else None,
             span_days=span_days,
             active_observation_days=active_observation_days,
+            observation_cutoff_date=series_end.isoformat() if reports else None,
             geocoded_reports_count=len(geocoded_reports),
             scope_notice=scope_notice,
         )
@@ -244,6 +283,7 @@ class AnalyticsService:
         area_categories: Dict[Optional[int], Dict[str, int]] = {}
         area_dates_map: Dict[Optional[int], List[date]] = {}
         location_counts: Dict[Tuple[str, Optional[int]], int] = {}
+        location_open_counts: Dict[Tuple[str, Optional[int]], int] = {}
         dow_counts: Dict[int, int] = {d: 0 for d in range(7)}
         area_dow_counts: Dict[Optional[int], Dict[int, int]] = {}
         aging_counts = {"0-2 days": 0, "3-7 days": 0, "8-14 days": 0, "15+ days": 0}
@@ -257,7 +297,7 @@ class AnalyticsService:
             st = _status_str(r.status)
             cat = _category_str(r.category)
             c_dt = _to_utc(r.created_at)
-            c_date = c_dt.date()
+            c_date = _to_ph_date(r.created_at)
 
             status_counts[st] = status_counts.get(st, 0) + 1
             category_counts[cat] = category_counts.get(cat, 0) + 1
@@ -279,7 +319,7 @@ class AnalyticsService:
                 area_resolved_counts[r.area_id] = area_resolved_counts.get(r.area_id, 0) + 1
                 res_dt = _extract_resolved_at(r)
                 if res_dt is not None:
-                    resolved_dates_list.append(res_dt.date())
+                    resolved_dates_list.append(_to_ph_date(res_dt))
                     duration_days = max(0.0, (res_dt - c_dt).total_seconds() / 86400.0)
                     resolution_durations.append(duration_days)
             elif st == ReportStatus.REJECTED.value:
@@ -297,6 +337,8 @@ class AnalyticsService:
             if loc_clean:
                 loc_key = (loc_clean, r.area_id)
                 location_counts[loc_key] = location_counts.get(loc_key, 0) + 1
+                if st in OPEN_STATUS_VALUES:
+                    location_open_counts[loc_key] = location_open_counts.get(loc_key, 0) + 1
 
         resolved_count = status_counts.get(ReportStatus.RESOLVED.value, 0)
         rejected_count = status_counts.get(ReportStatus.REJECTED.value, 0)
@@ -311,7 +353,7 @@ class AnalyticsService:
                 count=cnt,
                 percentage=round((cnt / total_reports * 100.0), 1) if total_reports > 0 else 0.0,
             )
-            for st, cnt in sorted(status_counts.items(), key=lambda x: x[0])
+            for st, cnt in sorted(status_counts.items(), key=lambda x: STATUS_ORDER.get(x[0], 99))
         ]
 
         category_distribution = [
@@ -329,12 +371,20 @@ class AnalyticsService:
                 a_id, "Unspecified Purok" if a_id is None else f"Area #{a_id}"
             )
             pct = round((cnt / total_reports * 100.0), 1) if total_reports > 0 else 0.0
-            if pct >= 35.0 or cnt >= 5:
-                severity = "CRITICAL"
-            elif pct >= 15.0 or cnt >= 2:
-                severity = "ELEVATED"
+            if total_reports >= 20:
+                if pct >= 30.0:
+                    severity = "CRITICAL"
+                elif pct >= 15.0:
+                    severity = "ELEVATED"
+                else:
+                    severity = "NORMAL"
             else:
-                severity = "NORMAL"
+                if pct >= 35.0 or cnt >= 5:
+                    severity = "CRITICAL"
+                elif pct >= 15.0 or cnt >= 2:
+                    severity = "ELEVATED"
+                else:
+                    severity = "NORMAL"
 
             area_hotspots.append(
                 AreaHotspotItem(
@@ -356,6 +406,7 @@ class AnalyticsService:
                     a_id, "Unspecified Sector" if a_id is None else f"Area #{a_id}"
                 ),
                 count=cnt,
+                open_count=location_open_counts.get((loc, a_id), 0),
                 percentage=round((cnt / total_reports * 100.0), 1) if total_reports > 0 else 0.0,
             )
             for (loc, a_id), cnt in sorted(
@@ -398,11 +449,11 @@ class AnalyticsService:
                     )
                 )
 
-        # Geographic spatial summary (aggregated rounded coordinates, zero PII)
+        # Geographic spatial summary (aggregated rounded coordinates, ~110m precision, zero resident PII)
         geo_clusters: Dict[Tuple[Optional[int], float, float], List[int]] = {}
         for r in geocoded_reports:
-            lat_r = round(float(r.latitude), 4)
-            lng_r = round(float(r.longitude), 4)
+            lat_r = round(float(r.latitude), 3)
+            lng_r = round(float(r.longitude), 3)
             key = (r.area_id, lat_r, lng_r)
             if key not in geo_clusters:
                 geo_clusters[key] = [0, 0]
@@ -452,14 +503,19 @@ class AnalyticsService:
         )
 
         # Community Engagement & Points Ledger Summary
-        claims_query = db.query(ParticipationClaim).all()
+        claims_stmt = select(ParticipationClaim).options(
+            lazyload(ParticipationClaim.resident),
+            lazyload(ParticipationClaim.initiative),
+            lazyload(ParticipationClaim.reviewer),
+        )
+        claims_query = db.scalars(claims_stmt).all()
         claims_filtered = [
             c
             for c in claims_query
             if (safe_dataset_mode != "production" or not c.is_demo_data)
             and (safe_dataset_mode != "demo" or c.is_demo_data)
-            and (start_bound is None or _to_utc(c.created_at).date() >= start_bound)
-            and (end_bound is None or _to_utc(c.created_at).date() <= end_bound)
+            and (start_bound is None or _to_ph_date(c.created_at) >= start_bound)
+            and (end_bound is None or _to_ph_date(c.created_at) <= end_bound)
         ]
         total_claims_submitted = len(claims_filtered)
         total_claims_awarded = sum(1 for c in claims_filtered if c.status == ClaimStatus.APPROVED)
@@ -477,24 +533,40 @@ class AnalyticsService:
             else None
         )
 
-        claim_demo_map = {c.id: bool(c.is_demo_data) for c in claims_query}
-        user_emails = {uid: (email or "").lower() for uid, email in db.query(User.id, User.email).all()}
+        if safe_dataset_mode == "all":
+            claim_demo_map = {}
+            user_emails = {}
+        else:
+            claim_demo_map = {c.id: bool(c.is_demo_data) for c in claims_query}
+            user_emails = {uid: (email or "").lower() for uid, email in db.query(User.id, User.email).all()}
 
         def _is_demo_ledger(entry: PointsLedger) -> bool:
+            if safe_dataset_mode == "all":
+                return False
             if entry.claim_id is not None and entry.claim_id in claim_demo_map:
                 return claim_demo_map[entry.claim_id]
             return user_emails.get(entry.resident_id, "").endswith(("@sabtrack.local", ".example"))
 
-        ledger_rows = db.query(PointsLedger).all()
+        ledger_rows = db.scalars(
+            select(PointsLedger).options(
+                lazyload(PointsLedger.resident),
+                lazyload(PointsLedger.claim),
+            )
+        ).all()
         ledger_filtered = [
             l
             for l in ledger_rows
             if (safe_dataset_mode != "production" or not _is_demo_ledger(l))
             and (safe_dataset_mode != "demo" or _is_demo_ledger(l))
-            and (start_bound is None or _to_utc(l.created_at).date() >= start_bound)
-            and (end_bound is None or _to_utc(l.created_at).date() <= end_bound)
+            and (start_bound is None or _to_ph_date(l.created_at) >= start_bound)
+            and (end_bound is None or _to_ph_date(l.created_at) <= end_bound)
         ]
+        unique_participants = len(
+            {c.resident_id for c in claims_filtered} | {l.resident_id for l in ledger_filtered}
+        )
         points_sum = sum(l.points for l in ledger_filtered)
+        points_awarded_sum = 0
+        points_redeemed_net = 0
         ledger_by_type: Dict[str, List[int]] = {}
         for l in ledger_filtered:
             t_name = l.transaction_type.value if hasattr(l.transaction_type, "value") else str(l.transaction_type)
@@ -502,6 +574,10 @@ class AnalyticsService:
                 ledger_by_type[t_name] = [0, 0]
             ledger_by_type[t_name][0] += 1
             ledger_by_type[t_name][1] += int(l.points)
+            if t_name in ("REWARD_REDEMPTION", "REWARD_REFUND"):
+                points_redeemed_net += -int(l.points)
+            elif int(l.points) > 0:
+                points_awarded_sum += int(l.points)
 
         ledger_breakdown = [
             PointsLedgerBreakdownItem(
@@ -536,7 +612,7 @@ class AnalyticsService:
             return d_val.isoformat()
 
         for c in claims_filtered:
-            bk = _bucket_key(_to_utc(c.created_at).date())
+            bk = _bucket_key(_to_ph_date(c.created_at))
             if bk in claims_sub_by_bucket:
                 claims_sub_by_bucket[bk] += 1
                 if c.status == ClaimStatus.APPROVED:
@@ -545,7 +621,7 @@ class AnalyticsService:
                     claims_rej_by_bucket[bk] += 1
 
         for l in ledger_filtered:
-            bk = _bucket_key(_to_utc(l.created_at).date())
+            bk = _bucket_key(_to_ph_date(l.created_at))
             if bk in points_by_bucket:
                 points_by_bucket[bk] += int(l.points)
 
@@ -565,16 +641,19 @@ class AnalyticsService:
             total_claims_awarded=total_claims_awarded,
             total_claims_rejected=total_claims_rejected,
             total_claims_pending=total_claims_pending,
+            unique_participants_count=unique_participants,
             claim_approval_rate_pct=claim_approval_rate,
             claim_rejection_rate_pct=claim_rejection_rate,
+            total_points_awarded=int(points_awarded_sum),
+            total_points_redeemed=int(points_redeemed_net),
             total_points_distributed=int(points_sum),
             active_initiatives_count=active_initiatives,
             ledger_breakdown=ledger_breakdown,
             participation_trend=participation_trend,
         )
 
-        # Daily 7-day trend (trailing 7 calendar days for compact operational view)
-        daily_7_end = end_bound or now_date
+        # Daily 7-day trend (trailing 7 calendar days up to series_end)
+        daily_7_end = end_bound or max_rep_date or now_date
         daily_7_start = daily_7_end - timedelta(days=6)
         d7_dates, d7_sub = build_contiguous_count_series(
             report_dates, daily_7_start, daily_7_end, "daily"
@@ -645,9 +724,35 @@ class AnalyticsService:
         # -------------------------------------------------------------
         # Predictive Analytics (Genuine OLS Regression) & Validation
         # -------------------------------------------------------------
+        # Exclude incomplete current-day or partial boundary ISO weeks from modeling & validation
+        keep_indices = list(range(len(hist_dates)))
+        if end_bound is None and hist_dates:
+            if safe_granularity == "daily":
+                if date.fromisoformat(hist_dates[-1]) == now_date and len(keep_indices) > 1:
+                    keep_indices = keep_indices[:-1]
+            else:
+                complete_wk_idx = [
+                    idx
+                    for idx, d_str in enumerate(hist_dates)
+                    if date.fromisoformat(d_str) >= series_start
+                    and (date.fromisoformat(d_str) + timedelta(days=6)) <= series_end
+                    and (date.fromisoformat(d_str) + timedelta(days=6)) < now_date
+                ]
+                if complete_wk_idx:
+                    keep_indices = complete_wk_idx
+
+        incomplete_excluded = len(hist_dates) - len(keep_indices)
+        model_dates = [hist_dates[idx] for idx in keep_indices]
+        model_counts = [hist_sub[idx] for idx in keep_indices]
+
+        dataset_profile.aggregated_periods_count = len(model_dates)
+        dataset_profile.incomplete_periods_excluded = incomplete_excluded
+        if model_dates:
+            dataset_profile.observation_cutoff_date = model_dates[-1]
+
         predictive = build_predictive_bundle(
-            dates=hist_dates,
-            counts=hist_sub,
+            dates=model_dates,
+            counts=model_counts,
             granularity=safe_granularity,
             horizon_days=safe_horizon,
             now=now,
@@ -667,12 +772,13 @@ class AnalyticsService:
             a_name = area_map.get(
                 a_id, "Unspecified Purok" if a_id is None else f"Area #{a_id}"
             )
-            _, a_counts = build_contiguous_count_series(
+            _, a_counts_full = build_contiguous_count_series(
                 area_dates_map.get(a_id, []),
                 series_start,
                 series_end,
                 safe_granularity,
             )
+            a_counts = [a_counts_full[idx] for idx in keep_indices] if keep_indices else []
             cats_in_area = area_categories.get(a_id, {})
             dom_cat = (
                 sorted(cats_in_area.items(), key=lambda x: x[1], reverse=True)[0][0]
@@ -689,16 +795,17 @@ class AnalyticsService:
         predictive.area_forecasts = build_area_forecasts(
             area_series_map=area_series_map,
             total_reports=total_reports,
-            dates=hist_dates,
+            dates=model_dates,
             granularity=safe_granularity,
             horizon_days=safe_horizon,
         )
 
         model_validation = build_model_validation(
-            dates=hist_dates,
-            counts=hist_sub,
+            dates=model_dates,
+            counts=model_counts,
             granularity=safe_granularity,
             is_synthetic_demo_data=contains_demo,
+            horizon_days=safe_horizon,
         )
 
         # -------------------------------------------------------------
@@ -712,7 +819,7 @@ class AnalyticsService:
             dataset_profile=dataset_profile,
             open_count=open_count,
             total_reports=total_reports,
-            span_days=max(len(hist_dates) * (7 if safe_granularity == "weekly" else 1), 1),
+            span_days=max(len(model_dates) * (7 if safe_granularity == "weekly" else 1), 1),
         )
 
         decision_insights = cls._build_decision_insights(
@@ -802,7 +909,7 @@ class AnalyticsService:
             top_spot = critical_hotspots[0]
             insights.append(
                 DecisionSupportInsight(
-                    title=f"Critical Waste Hotspot: {top_spot.area_name}",
+                    title=f"Primary Reporting Hotspot: {top_spot.area_name}",
                     level="CRITICAL",
                     observation=(
                         f"{top_spot.area_name} accounts for {top_spot.percentage}% of all reports in scope "
@@ -1099,7 +1206,14 @@ class AnalyticsService:
         req: WhatIfScenarioRequest,
     ) -> WhatIfScenarioResult:
         """Deterministic advisory queueing scenario comparing influx assumptions against assumed resolution capacity."""
-        if (
+        uses_manual = req.manual_daily_influx is not None
+        if uses_manual:
+            baseline_daily = round(float(req.manual_daily_influx), 2)
+            source = "MANUAL_SCENARIO_INPUT"
+            scenario_daily_influx = round(
+                max(0.0, baseline_daily * (1.0 + req.influx_adjustment_pct / 100.0)), 2
+            )
+        elif (
             predictive is not None
             and predictive.status == "SUFFICIENT"
             and predictive.projected_horizon_reports is not None
@@ -1109,17 +1223,20 @@ class AnalyticsService:
                 predictive.projected_horizon_reports / predictive.forecast_horizon_days, 2
             )
             source = "OLS_REGRESSION"
+            scenario_daily_influx = round(
+                max(0.0, baseline_daily * (1.0 + req.influx_adjustment_pct / 100.0)), 2
+            )
         else:
             baseline_daily = hist_daily_influx
             source = "HISTORICAL_AVERAGE_FALLBACK"
+            scenario_daily_influx = round(
+                max(0.0, baseline_daily * (1.0 + req.influx_adjustment_pct / 100.0)), 2
+            )
 
-        scenario_daily_influx = round(
-            max(0.0, baseline_daily * (1.0 + req.influx_adjustment_pct / 100.0)), 2
-        )
         capacity = round(req.assumed_daily_resolution_capacity, 2)
         backlog_dedicated = round(capacity * (req.backlog_focus_share_pct / 100.0), 2)
 
-        # Unified queue balance: Backlog(t+1) = max(0, Backlog(t) + influx - resolution_capacity)
+        # Unified queue balance: Backlog(t) = max(0, Backlog(0) + (Influx - Capacity) * t)
         net_change = round(scenario_daily_influx - capacity, 2)
         proj_7 = round(max(0.0, open_backlog + net_change * 7.0), 1)
         proj_14 = round(max(0.0, open_backlog + net_change * 14.0), 1)
@@ -1138,13 +1255,22 @@ class AnalyticsService:
             eta = None
 
         formula = (
-            f"Net daily backlog change = Scenario Influx ({scenario_daily_influx}/day) - Assumed Resolution Capacity ({capacity}/day) = {net_change:+.2f}/day; "
-            f"Projected Backlog(t) = max(0, {open_backlog} + {net_change:+.2f} * t)."
+            f"Projected Backlog(t) = max(0, {open_backlog} + ({scenario_daily_influx}/day - {capacity}/day) * t); "
+            f"Net daily change = {net_change:+.2f}/day."
         )
 
+        source_desc = (
+            "administrator manual daily influx input"
+            if uses_manual
+            else (
+                "OLS daily forecast average"
+                if source == "OLS_REGRESSION"
+                else "historical daily average (OLS insufficient)"
+            )
+        )
         advisory = (
-            f"Scenario simulation based on {'OLS daily forecast average' if source == 'OLS_REGRESSION' else 'historical average (OLS insufficient)'}. "
-            f"Allocating {req.backlog_focus_share_pct:.0f}% ({backlog_dedicated}/day) specifically to aging queue items is advisory and assumes uniform daily staffing availability."
+            f"Hypothetical queue estimate using {source_desc} ({scenario_daily_influx}/day) vs assumed resolution capacity ({capacity}/day; "
+            f"historical average resolved throughput is {hist_daily_resolution}/day). Remains subject to operational staffing."
         )
 
         return WhatIfScenarioResult(
@@ -1152,6 +1278,7 @@ class AnalyticsService:
             actual_historical_daily_influx=hist_daily_influx,
             actual_historical_daily_resolution=hist_daily_resolution,
             forecast_source=source,
+            uses_manual_influx=uses_manual,
             baseline_projected_daily_influx=baseline_daily,
             assumed_daily_resolution_capacity=capacity,
             influx_adjustment_pct=req.influx_adjustment_pct,
@@ -1195,7 +1322,10 @@ class AnalyticsService:
             dataset_mode=dataset_mode,
         )
         period_days = 7 if overview.filters.granularity == "weekly" else 1
-        span_days = max(len(overview.descriptive.historical_trend_series) * period_days, 1)
+        span_days = max(
+            (overview.dataset_profile.aggregated_periods_count or len(overview.descriptive.historical_trend_series)) * period_days,
+            1,
+        )
         hist_daily_influx = round(overview.total_reports / span_days, 2)
         hist_daily_res = round(overview.resolved_reports / span_days, 2)
         return cls.compute_what_if_scenario(
@@ -1267,6 +1397,8 @@ class AnalyticsService:
                 "out_of_sample_mae": val.out_of_sample_metrics.mae if val.out_of_sample_metrics else None,
                 "out_of_sample_rmse": val.out_of_sample_metrics.rmse if val.out_of_sample_metrics else None,
                 "out_of_sample_r2": val.out_of_sample_metrics.r2 if val.out_of_sample_metrics else None,
+                "diagnosis": val.overfitting_assessment.diagnosis if val.overfitting_assessment else None,
+                "best_holdout_model": val.best_holdout_model,
                 "is_synthetic_demo_data": val.is_synthetic_demo_data,
             }
             if val
@@ -1276,6 +1408,10 @@ class AnalyticsService:
         metrics_snapshot: Dict[str, Any] = {
             "dataset_mode": overview.dataset_profile.dataset_mode,
             "contains_demo_data": overview.dataset_profile.contains_demo_data,
+            "data_start_date": overview.dataset_profile.data_start_date,
+            "data_end_date": overview.dataset_profile.data_end_date,
+            "observation_cutoff_date": overview.dataset_profile.observation_cutoff_date,
+            "aggregated_periods_count": overview.dataset_profile.aggregated_periods_count,
             "filters": overview.filters.model_dump(),
             "total_reports": total_reports,
             "open_reports": open_count,
@@ -1332,25 +1468,34 @@ class AnalyticsService:
 
         if val.status == "SUFFICIENT" and val.out_of_sample_metrics:
             mae_val = val.out_of_sample_metrics.mae
+            rmse_val = val.out_of_sample_metrics.rmse
+            r2_val = val.out_of_sample_metrics.r2
             diag = val.overfitting_assessment.diagnosis if val.overfitting_assessment else ""
             reliability_note = (
                 "making it a steady guide for short-term planning"
                 if diag == "BALANCED_FIT"
-                else "so it should be used only as a rough guide alongside local field updates"
+                else "indicating limited predictive generalization — use forecasts only as a rough guide alongside local field updates"
             )
+            r2_fragment = f", R² {r2_val:.3f}" if r2_val is not None else ""
             val_para = (
-                f" When tested against earlier weeks, the forecast differed from actual counts by an average of about "
+                f" When tested on unseen holdout periods, the forecast differed from actual counts by an average of "
                 f"{mae_val:.2f} report(s) per {pred.granularity[:-2] if pred.granularity == 'daily' else 'week'} "
-                f"(out-of-sample MAE {mae_val:.2f}), {reliability_note}."
+                f"(MAE {mae_val:.2f}, RMSE {rmse_val:.2f}{r2_fragment}), {reliability_note}."
             )
         else:
             val_para = " Accuracy Check: Skipped until enough multi-week history is available."
 
         top_rec = presc.recommendations[0] if presc.recommendations else None
+        coverage_span = (
+            f" ({overview.dataset_profile.data_start_date} to {overview.dataset_profile.data_end_date})"
+            if overview.dataset_profile.data_start_date and overview.dataset_profile.data_end_date
+            else ""
+        )
         exec_summary = (
-            f"Summary: Barangay Sabang recorded {total_reports} waste report(s) in this view. "
+            f"Summary: Barangay Sabang recorded {total_reports} waste report(s){coverage_span} in this view "
+            f"(scope: {overview.dataset_profile.dataset_mode}). "
             f"{resolved_count} have been resolved ({rate_text} completion rate, taking an average of {turnaround_text} each), "
-            f"while {open_count} report(s) are still open and waiting for action. "
+            f"while {open_count} report(s) remain open and waiting for action. "
             f"Most reports came from {primary_hotspot}, and the top concern was {top_cat} ({top_cat_pct}% of reports).\n\n"
             f"{pred_para}{val_para}\n\n"
             + (
@@ -1363,10 +1508,10 @@ class AnalyticsService:
 
         key_findings = [
             f"Overall Volume & Progress: {total_reports} report(s) logged — {resolved_count} resolved ({rate_text}) and {open_count} still pending.",
-            f"Main Hotspot & Issue: {primary_hotspot} had the highest volume; top issue is {top_cat} ({top_cat_pct}%).",
+            f"Main Reporting Hotspot & Issue: {primary_hotspot} had the highest volume; top issue is {top_cat} ({top_cat_pct}%).",
             pred_para,
             val_para.strip(),
-            f"Community Participation: Residents earned {overview.community_engagement.total_points_distributed} SAB-Points across {overview.community_engagement.total_claims_awarded} approved clean-up or segregation claims.",
+            f"Community Participation: {overview.community_engagement.total_points_distributed} net ledger SAB-Points across {overview.community_engagement.total_claims_awarded} approved clean-up or segregation claims.",
         ]
 
         prescribed_directives = [
@@ -1434,7 +1579,7 @@ class AnalyticsService:
             recommended_actions=recommended_actions,
             model_used=model_used,
             generated_at=now,
-            governance_disclaimer="Draft Decision-Support Aid • Prepared for Barangay Sabang Solid Waste Management Committee • Strictly grounded in computed aggregates with zero resident PII (RA 10173).",
+            governance_disclaimer="Draft Decision-Support Aid • Prepared for Barangay Sabang Solid Waste Management Committee • Subject to human review • Aggregated telemetry with no resident PII displayed (RA 10173 aligned).",
             metrics_snapshot=metrics_snapshot,
             prescriptive=presc,
         )

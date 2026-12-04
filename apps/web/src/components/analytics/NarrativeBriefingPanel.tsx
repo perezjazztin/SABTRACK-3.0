@@ -72,7 +72,7 @@ export function NarrativeBriefingPanel({
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Supplementary narrative grounded strictly in computed statistics and model validation outputs (Zero Resident PII).
+                Supplementary narrative grounded in computed statistics and model validation outputs (aggregated telemetry, no resident PII displayed; subject to human review).
               </p>
             </div>
           </div>

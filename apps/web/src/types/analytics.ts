@@ -37,6 +37,10 @@ export interface DatasetProfile {
   data_end_date: string | null;
   span_days: number;
   active_observation_days: number;
+  aggregated_periods_count?: number;
+  observation_cutoff_date?: string | null;
+  incomplete_periods_excluded?: number;
+  timezone_label?: string;
   geocoded_reports_count: number;
   scope_notice: string;
 }
@@ -68,6 +72,7 @@ export interface LocationFrequencyItem {
   location_text: string;
   area_name: string;
   count: number;
+  open_count?: number;
   percentage: number;
 }
 
@@ -133,8 +138,11 @@ export interface EngagementMetrics {
   total_claims_awarded: number;
   total_claims_rejected: number;
   total_claims_pending: number;
+  unique_participants_count?: number;
   claim_approval_rate_pct: number | null;
   claim_rejection_rate_pct: number | null;
+  total_points_awarded?: number;
+  total_points_redeemed?: number;
   total_points_distributed: number;
   active_initiatives_count: number;
   ledger_breakdown: PointsLedgerBreakdownItem[];
@@ -290,9 +298,31 @@ export interface CrossValidationFoldResult {
   baseline_rmse: number;
 }
 
+export interface RollingOriginModelResult {
+  model_name: string;
+  origins_evaluated: number;
+  horizon_periods: number;
+  mae: number;
+  mse: number;
+  rmse: number;
+  r2: number | null;
+}
+
+export interface RegressionDiagnostics {
+  residual_mean: number;
+  residual_std: number;
+  residual_min: number;
+  residual_max: number;
+  lag1_autocorrelation: number | null;
+  variance_ratio_late_vs_early: number | null;
+  outlier_count: number;
+  assumption_notes: string[];
+}
+
 export interface OverfittingAssessment {
   diagnosis:
     | 'BALANCED_FIT'
+    | 'LIMITED_GENERALIZATION'
     | 'POTENTIAL_OVERFITTING'
     | 'HIGH_ERROR_UNDERFITTING'
     | 'INSUFFICIENT_FOR_DIAGNOSIS';
@@ -316,6 +346,11 @@ export interface ModelValidationAnalytics {
   in_sample_metrics: RegressionMetricsBundle | null;
   out_of_sample_metrics: RegressionMetricsBundle | null;
   baseline_comparisons: BaselineModelComparison[];
+  rolling_origin_horizon_periods?: number;
+  rolling_origin_comparisons?: RollingOriginModelResult[];
+  best_validation_model?: string | null;
+  best_holdout_model?: string | null;
+  regression_diagnostics?: RegressionDiagnostics | null;
   overfitting_assessment: OverfittingAssessment | null;
   actual_vs_predicted: ValidationPoint[];
   cv_folds: CrossValidationFoldResult[];
@@ -351,13 +386,19 @@ export interface WhatIfScenarioRequest {
   assumed_daily_resolution_capacity: number;
   influx_adjustment_pct: number;
   backlog_focus_share_pct: number;
+  manual_daily_influx?: number | null;
 }
 
 export interface WhatIfScenarioResult {
   actual_open_backlog: number;
   actual_historical_daily_influx: number;
   actual_historical_daily_resolution: number;
-  forecast_source: 'OLS_REGRESSION' | 'HISTORICAL_AVERAGE_FALLBACK' | string;
+  forecast_source:
+    | 'OLS_REGRESSION'
+    | 'HISTORICAL_AVERAGE_FALLBACK'
+    | 'MANUAL_SCENARIO_INPUT'
+    | string;
+  uses_manual_influx?: boolean;
   baseline_projected_daily_influx: number;
   assumed_daily_resolution_capacity: number;
   influx_adjustment_pct: number;

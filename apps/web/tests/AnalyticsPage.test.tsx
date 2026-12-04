@@ -337,7 +337,38 @@ const mockAnalyticsData: AnalyticsOverviewResponse = {
         rmse: 0.71,
         mae_improvement_vs_model: -0.14,
       },
+      {
+        model_name: 'Seasonal Naive (Prior Weekday, lag=7)',
+        description: 'Prior weekday baseline.',
+        mae: 0.68,
+        mse: 0.60,
+        rmse: 0.77,
+        mae_improvement_vs_model: -0.20,
+      },
     ],
+    rolling_origin_horizon_periods: 7,
+    rolling_origin_comparisons: [
+      {
+        model_name: 'OLS Simple Linear Regression',
+        origins_evaluated: 1,
+        horizon_periods: 6,
+        mae: 0.48,
+        mse: 0.36,
+        rmse: 0.6,
+        r2: 0.28,
+      },
+    ],
+    best_holdout_model: 'OLS Simple Linear Regression',
+    regression_diagnostics: {
+      residual_mean: 0.0,
+      residual_std: 0.62,
+      residual_min: -1.1,
+      residual_max: 1.2,
+      lag1_autocorrelation: 0.12,
+      variance_ratio_late_vs_early: 1.05,
+      outlier_count: 0,
+      assumption_notes: ['Weak serial dependence in training residuals.'],
+    },
     overfitting_assessment: {
       diagnosis: 'BALANCED_FIT',
       summary: 'Training RMSE and out-of-sample test RMSE remain comparable.',
@@ -471,6 +502,7 @@ describe('AdminAnalyticsPage Component', () => {
       expect(screen.getAllByText('24').length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText('75%').length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText('600').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText(/Net SAB-Points/i)).toBeInTheDocument();
       expect(screen.getByText(/Critical Waste Hotspot: Purok 1 Centro/i)).toBeInTheDocument();
     });
   });
@@ -489,9 +521,11 @@ describe('AdminAnalyticsPage Component', () => {
 
     // 1. Descriptive Tab
     fireEvent.click(screen.getByRole('button', { name: /Descriptive Analytics/i }));
+    expect(screen.getAllByText(/Cumulative Reports and Resolutions/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Unresolved Backlog Aging/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Frequently Reported Locations/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Purok 1 Waiting Shed').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Approval Rate Among Reviewed Claims/i).length).toBeGreaterThanOrEqual(1);
 
     // 2. Predictive Tab
     fireEvent.click(screen.getByRole('button', { name: /Predictive Analytics/i }));
@@ -505,6 +539,9 @@ describe('AdminAnalyticsPage Component', () => {
     expect(screen.getAllByText('0.600').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('BALANCED FIT').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/7-Period Trailing Moving Average/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Seasonal Naive/i).length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole('button', { name: /Regression Diagnostics/i }));
+    expect(screen.getByText(/Lag-1 Autocorrelation/i)).toBeInTheDocument();
 
     // 4. Prescriptive Tab + Interactive What-If Scenario Simulator
     fireEvent.click(screen.getByRole('button', { name: /Prescriptive Analytics/i }));

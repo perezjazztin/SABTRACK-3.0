@@ -65,10 +65,11 @@ function describeFitDiagnosis(diagnosis?: string | null): { label: string; plain
         label: 'Reliable Trend Match',
         plain: 'Past estimates stayed close to what actually happened in later weeks.',
       };
+    case 'LIMITED_GENERALIZATION':
     case 'POTENTIAL_OVERFITTING':
       return {
-        label: 'Use With Caution (Recent Spike)',
-        plain: 'Recent sudden changes may make the trend line overshoot or undershoot future weeks.',
+        label: 'Limited Generalization (Use With Caution)',
+        plain: 'Recent volume shifts and spikes reduced out-of-sample accuracy; use forecasts only as a rough directional guide.',
       };
     case 'HIGH_ERROR_UNDERFITTING':
       return {
@@ -566,7 +567,7 @@ export function PrintableAnalyticsReport({
               <strong>Community Clean-Up &amp; Rewards Activity:</strong> Residents submitted{' '}
               {engagement.total_claims_submitted} participation claim(s) ({engagement.total_claims_awarded}{' '}
               approved, {engagement.total_claims_rejected} declined, {engagement.total_claims_pending}{' '}
-              waiting for review; approval rate:{' '}
+              waiting for review; approval rate among reviewed claims:{' '}
               {engagement.claim_approval_rate_pct != null
                 ? `${engagement.claim_approval_rate_pct}%`
                 : 'N/A'}
@@ -811,9 +812,16 @@ export function PrintableAnalyticsReport({
                   </table>
                   {validation.cv_mean_rmse != null && (
                     <p className="mt-1 text-[9px] text-slate-700">
-                      Multi-round check ({validation.cv_folds.length} rounds): average miss{' '}
+                      Pre-holdout multi-round check ({validation.cv_folds.length} rounds): average miss{' '}
                       &plusmn;{formatNum(validation.cv_mean_mae, 2)} reports/period (vs{' '}
                       {formatNum(validation.cv_baseline_mean_mae, 2)} for simple average).
+                    </p>
+                  )}
+                  {validation.rolling_origin_comparisons && validation.rolling_origin_comparisons.length > 0 && (
+                    <p className="mt-0.5 text-[9px] text-slate-700">
+                      {validation.rolling_origin_comparisons[0].horizon_periods}-period rolling-origin check (lowest RMSE):{' '}
+                      <strong>{validation.rolling_origin_comparisons[0].model_name}</strong> (RMSE{' '}
+                      {formatNum(validation.rolling_origin_comparisons[0].rmse, 2)}).
                     </p>
                   )}
                 </div>
