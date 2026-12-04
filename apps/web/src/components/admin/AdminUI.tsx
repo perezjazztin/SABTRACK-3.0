@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { Bricolage_Grotesque } from 'next/font/google';
 import { CheckCircle2, Eye, AlertCircle, X } from 'lucide-react';
@@ -303,6 +304,8 @@ export function AdminModal({
   titleId?: string;
   children: React.ReactNode;
 }) {
+  const generatedTitleId = useId();
+
   useEffect(() => {
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -312,11 +315,11 @@ export function AdminModal({
     return () => window.removeEventListener('keydown', handleKey);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  const headingId = titleId || 'admin-modal-heading';
+  const headingId = titleId || generatedTitleId;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs overflow-y-auto">
       <div
         role="dialog"
@@ -354,7 +357,8 @@ export function AdminModal({
 
         <div className="mt-4 overflow-y-auto pr-0.5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
