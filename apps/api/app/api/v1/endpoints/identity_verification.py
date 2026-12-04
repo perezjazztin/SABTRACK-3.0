@@ -246,8 +246,6 @@ async def verify_face_biometrics(
     token_hash = hash_token(raw_token)
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
     db.add(StoredImage(key=f"pending-face/{token_hash}", content=live_bytes, expires_at=expires_at))
-    if additional_bytes_list:
-        db.add(StoredImage(key=f"pending-pose/{token_hash}", content=additional_bytes_list[0], expires_at=expires_at))
 
     verification.status = VerificationStatus.VERIFIED
     verification.match_score = result.match_score

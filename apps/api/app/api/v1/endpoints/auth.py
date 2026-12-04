@@ -35,9 +35,11 @@ from app.modules.identity.models import (
 )
 from app.modules.identity_verification.models import (
     IdentityVerification,
+    SupportedIdType,
     VerificationStatus,
 )
 from app.modules.identity_verification.services.face_matching_service import FaceMatchingService
+from app.modules.identity_verification.services.ocr_service import IdOcrService
 from app.core.security import UserRole
 from app.modules.notifications.user_notifications import (
     create_notifications_for_users,
@@ -158,6 +160,7 @@ def register(
 
     # Validate identity verification token if provided
     verification_record = None
+    enrollment_image = None
     if payload.verification_token is not None:
         if not payload.verification_token.strip():
             raise HTTPException(
@@ -210,6 +213,13 @@ def register(
                     ),
                 )
 
+        enrollment_image = db.get(StoredImage, f"pending-face/{token_hash}")
+        if not enrollment_image or not enrollment_image.content:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The identity verification token has no saved face image. Please scan your ID and verify your face again.",
+            )
+
     new_user = User(
         email=clean_email,
         hashed_password=hash_password(payload.password),
@@ -226,11 +236,10 @@ def register(
         verification_record.is_user_corrected = (
             new_user.full_name.upper() != verification_record.ocr_full_name.strip().upper()
         )
-        for kind in ("face", "pose"):
-            pending = db.get(StoredImage, f"pending-{kind}/{token_hash}")
-            if pending:
-                db.add(StoredImage(key=f"{kind}/{new_user.id}", content=pending.content))
-                db.delete(pending)
+        db.add(StoredImage(key=f"face/{new_user.id}", content=enrollment_image.content))
+        db.delete(enrollment_image)
+        if pending_pose := db.get(StoredImage, f"pending-pose/{token_hash}"):
+            db.delete(pending_pose)
     db.commit()
     db.refresh(new_user)
 
@@ -389,6 +398,77 @@ def login(
 
 
 @router.post(
+    "/auth/face-enrollment",
+    response_model=MessageResponse,
+    dependencies=[Depends(verify_csrf)],
+    summary="Enroll a face for an existing verified resident",
+)
+async def enroll_face(
+    request: Request,
+    password: str = Form(..., max_length=128),
+    id_type: SupportedIdType = Form(...),
+    id_front: UploadFile = File(...),
+    live_face: UploadFile = File(...),
+    id_back: UploadFile | None = File(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    if user.role != UserRole.RESIDENT:
+        raise HTTPException(403, "Only residents can set up face login.")
+
+    client_ip = get_client_ip(request)
+    _check_rate_limit(db, client_ip, user.email)
+    if not verify_password(password, user.hashed_password):
+        if lockout := _record_login_failure(db, client_ip, user.email):
+            _raise_rate_limit_error(lockout)
+        raise HTTPException(400, "Your current password is incorrect.")
+    _reset_login_attempts(db, client_ip, user.email)
+
+    max_bytes = settings.MAX_UPLOAD_SIZE_BYTES
+    front_bytes = await id_front.read(max_bytes + 1)
+    face_bytes = await live_face.read(max_bytes + 1)
+    back_bytes = await id_back.read(max_bytes + 1) if id_back else b""
+    if not front_bytes or not face_bytes:
+        raise HTTPException(400, "An ID photo and a live face capture are required.")
+    if len(front_bytes) + len(back_bytes) + len(face_bytes) > max_bytes:
+        raise HTTPException(413, "The images are too large. Please choose smaller ID photos.")
+
+    ocr = IdOcrService()
+    extracted = ocr.extract_id_data(front_bytes, id_type, back_bytes=back_bytes or None)
+    if not extracted.is_readable or not extracted.is_type_match or extracted.id_number == "PHIL-DEMO-0001":
+        raise HTTPException(422, "Use clear photos of the same type of ID you registered with.")
+
+    verification = db.scalar(
+        select(IdentityVerification).where(
+            IdentityVerification.user_id == user.id,
+            IdentityVerification.id_type == id_type,
+            IdentityVerification.id_number_hash == extracted.id_number_hash,
+            IdentityVerification.status == VerificationStatus.VERIFIED,
+        ).with_for_update()
+    )
+    if not verification:
+        raise HTTPException(403, "Use the same government ID you verified when you registered.")
+
+    matcher = FaceMatchingService()
+    face_bytes = ocr.strip_exif_metadata(face_bytes)
+    result = matcher.compare_faces(ocr.strip_exif_metadata(front_bytes), face_bytes, is_id_comparison=True)
+    if not result.is_match:
+        raise HTTPException(422, f"Face enrollment failed. {result.details}")
+
+    db.merge(StoredImage(key=f"face/{user.id}", content=face_bytes))
+    if old_pose := db.get(StoredImage, f"pose/{user.id}"):
+        db.delete(old_pose)
+    db.add(SecurityAuditLog(
+        actor_id=user.id,
+        event_type="FACE_ENROLLED",
+        ip_address=client_ip,
+        details="Resident confirmed their password and verified their registered ID.",
+    ))
+    db.commit()
+    return MessageResponse(message="Face login is set up. Use a fresh capture the next time you sign in.")
+
+
+@router.post(
     "/auth/login-face",
     response_model=SessionUserResponse,
     summary="User biometric authentication via live facial verification",
@@ -455,7 +535,7 @@ async def login_with_face(
     if not ref_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No enrolled facial biometric profile found for this account. Sign in with your password.",
+            detail="No face is enrolled for this account. Sign in with your password, then open Profile and choose Set up face login.",
         )
 
     matcher = FaceMatchingService()
@@ -464,7 +544,7 @@ async def login_with_face(
         pose = db.get(StoredImage, f"pose/{user.id}")
         legacy_pose = template_dir / f"user_{user.id}_pose_1.jpg"
         pose_bytes = pose.content if pose else None
-        if pose_bytes is None and legacy_pose.is_file():
+        if pose_bytes is None and template is None and remote_key is None and legacy_pose.is_file():
             pose_bytes = legacy_pose.read_bytes()
         if pose_bytes is None and remote_key:
             pose_bytes = read_template(template_key(*remote_key, 1))
