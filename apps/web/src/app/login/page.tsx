@@ -14,9 +14,9 @@ import {
   Eye,
   EyeOff,
   Loader2,
-  Recycle,
   TriangleAlert,
 } from 'lucide-react';
+import { SabtrackLogo } from '@/components/SabtrackLogo';
 import AuthShell, {
   authDescription, authErrorNotice, authHeading, authInput, authLabel, authPasswordToggle, authPrimaryButton,
   authSecondaryButton, authSectionHeading, authSuccessNotice, authTextLink, authWarningNotice,
@@ -336,8 +336,8 @@ export default function LoginPage() {
         aria-live="polite"
       >
         <div className="w-full max-w-md rounded-3xl border border-emerald-900/10 bg-white p-8 text-center shadow-[0_20px_50px_-24px_rgba(6,78,59,0.35)] space-y-4 sab-page-enter">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0b5d3f] to-[#064e3b] text-[#b6f23a] shadow-md">
-            <Recycle className="h-7 w-7" aria-hidden="true" />
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white shadow-md ring-1 ring-emerald-100">
+            <SabtrackLogo />
           </div>
           <div className="space-y-1">
             <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200">

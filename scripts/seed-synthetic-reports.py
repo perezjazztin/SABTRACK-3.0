@@ -48,6 +48,7 @@ from app.modules.gamification.models import (
 from app.modules.gamification.service import DEFAULT_REWARDS, ELIGIBLE_ARTICLE_IDS
 from app.modules.identity.models import User
 from app.modules.notifications.models import UserNotification
+from app.modules.reports.demo_evidence import load_demo_evidence, register_demo_image
 from app.modules.reports.models import Report, ReportCategory, ReportStatus, ReportStatusHistory
 from app.modules.schedules.models import (
     AdvisoryType,
@@ -71,6 +72,7 @@ REQUIRED_TABLES = (
     "areas",
     "users",
     "reports",
+    "stored_images",
     "report_status_history",
     "schedules",
     "schedule_advisories",
@@ -1016,8 +1018,13 @@ def _seed_reports(
     now: datetime,
     ref_date: date,
     num_days: int,
+    demo_evidence: Dict[ReportCategory, Tuple[str, bytes]],
 ) -> Tuple[List[Report], int]:
     """Seeds historical waste reports and chronologically valid ReportStatusHistory trails."""
+    evidence_urls = {
+        category: register_demo_image(db, filename, contents)
+        for category, (filename, contents) in demo_evidence.items()
+    }
     date_slots: List[int] = []
     for days_ago, cnt in sorted(daily_counts.items(), key=lambda kv: -kv[0]):
         date_slots.extend([days_ago] * cnt)
@@ -1119,7 +1126,7 @@ def _seed_reports(
             area_id=area.id,
             latitude=latitude,
             longitude=longitude,
-            photo_url="/storage/reports/demo_waste_inspection.jpg",
+            photo_url=evidence_urls[category],
             status=target_status,
             is_demo_data=True,
             civic_task_eligible=category in (ReportCategory.IMPROPER_SEGREGATION, ReportCategory.UNCOLLECTED_GARBAGE, ReportCategory.ILLEGAL_DUMPING),
@@ -1744,6 +1751,8 @@ def seed_synthetic_reports(
             print("[SKIP] Existing demo reports present and --no-force specified.")
             return {"status": "skipped", "demo_reports": existing_demo_reports, "real_reports": real_reports_count}
 
+        demo_evidence = load_demo_evidence()
+
         print("[1/6] Cleaning prior seeder-managed synthetic records (real records untouched)...")
         cleanup_synthetic_data(db, remove_example_users=False, dry_run=False)
 
@@ -1765,7 +1774,8 @@ def seed_synthetic_reports(
             reference_date=ref_date,
         )
         reports, status_histories_cnt = _seed_reports(
-            db, daily_counts, area_by_code, residents, staff_list, random.Random(seed_val + 3), now, ref_date, days
+            db, daily_counts, area_by_code, residents, staff_list, random.Random(seed_val + 3), now, ref_date, days,
+            demo_evidence,
         )
 
         print("[5/6] Seeding 18 initiatives, 400 claims, SAB-Points ledger, rewards, and redemptions...")

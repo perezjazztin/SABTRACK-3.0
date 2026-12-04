@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from 'react';
-import { Recycle } from 'lucide-react';
+import { SabtrackLogo } from '@/components/SabtrackLogo';
 import { AuthEcoBotSlot } from './EcoBotSlot';
 import styles from './AuthShell.module.css';
 
@@ -60,7 +60,7 @@ export default function AuthShell({ children, centered = false }: { children: Re
         <div className={styles.brandContent}>
           <div className="flex items-center gap-3 md:block">
             <span className={styles.mark}>
-              <Recycle className="h-6 w-6 md:h-9 md:w-9" aria-hidden="true" />
+              <SabtrackLogo />
             </span>
             <h2 className={`${authDisplay} text-[1.625rem] font-extrabold leading-none tracking-tight md:text-[clamp(1.75rem,3.5vw,3.25rem)]`}>
               SABTRACK

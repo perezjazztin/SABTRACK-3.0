@@ -1,3 +1,4 @@
+import re
 import uuid
 from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
@@ -42,6 +43,11 @@ from app.modules.schedules.service import (
 )
 
 router = APIRouter()
+
+_REMINDER_EMAIL_PATTERN = re.compile(
+    r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@"
+    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+)
 
 
 # GET endpoint listing collection schedules filtered optionally by purok or weekday.
@@ -217,8 +223,7 @@ def subscribe_schedule_notification_endpoint(
             detail="A valid recipient email address is required to receive collection schedule reminders.",
         )
 
-    # Basic email format check
-    if "@" not in target_email or "." not in target_email:
+    if len(target_email.partition("@")[0]) > 64 or not _REMINDER_EMAIL_PATTERN.fullmatch(target_email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The provided email address format is invalid.",
@@ -235,7 +240,7 @@ def subscribe_schedule_notification_endpoint(
     resident_name = session_user.full_name if session_user else None
     user_id = session_user.id if session_user else None
 
-    _, reminder_stage, target_date, confirmation_sent = subscribe_schedule_reminder(
+    _, reminder_stage, target_date, confirmation_processed = subscribe_schedule_reminder(
         db=db,
         schedule=schedule,
         recipient_email=target_email,
@@ -254,14 +259,20 @@ def subscribe_schedule_notification_endpoint(
         target_date.isoformat(),
     )
 
-    return ScheduleNotificationResponse(
-        message=(
+    preview_saved = confirmation_processed and email_service.delivery_mode_for(target_email) == "dev_simulator"
+    if preview_saved:
+        message = "Subscription saved for the day before and on the day of collection. Confirmation saved as a local email preview only."
+    elif confirmation_processed:
+        message = (
             f"Reminder notification registered for {target_email} the day before and on the day of "
             f"{schedule.day_of_week.value} pickup. Confirmation email submitted for delivery."
-            if confirmation_sent
-            else "Subscription saved, but SABTRACK could not send the confirmation email."
-        ),
-        confirmation_sent=confirmation_sent,
+        )
+    else:
+        message = "Subscription saved, but SABTRACK could not send the confirmation email."
+
+    return ScheduleNotificationResponse(
+        message=message,
+        confirmation_sent=confirmation_processed and not preview_saved,
         schedule_id=schedule.id,
         recipient_email=target_email,
         day_of_week=schedule.day_of_week.value,

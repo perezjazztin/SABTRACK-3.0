@@ -9,7 +9,6 @@ import { isAuthRoute } from '@/lib/auth-routes';
 import { getPortalBasePath } from '@/lib/portal-routes';
 import {
   ArrowRight,
-  Leaf,
   LogIn,
   LogOut,
   User,
@@ -23,6 +22,7 @@ import {
   PhoneCall,
   CheckCircle2,
 } from 'lucide-react';
+import { SabtrackLogo } from '@/components/SabtrackLogo';
 import { RealTimeClock } from '@/components/RealTimeClock';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
@@ -289,8 +289,8 @@ export const Header: React.FC = () => {
           >
             {/* Brand */}
             <Link href="/" aria-label="SABTRACK home" className={`group relative flex items-center gap-2.5 rounded-xl pr-2 sm:gap-3 ${ring}`}>
-              <span className="grid h-10 w-10 flex-shrink-0 place-items-center rounded-2xl rounded-tr-md bg-gradient-to-br from-lime-300 to-emerald-500 text-emerald-950 shadow-lg shadow-emerald-900/20 ring-2 ring-white transition-transform group-hover:-rotate-6 motion-reduce:transition-none sm:h-11 sm:w-11">
-                <Leaf className="h-5 w-5" aria-hidden="true" />
+              <span className="grid h-10 w-10 flex-shrink-0 place-items-center rounded-2xl rounded-tr-md bg-white shadow-lg shadow-emerald-900/20 ring-2 ring-white transition-transform group-hover:-rotate-6 motion-reduce:transition-none sm:h-11 sm:w-11">
+                <SabtrackLogo />
               </span>
               <span className="leading-none">
                 <span className="flex items-center gap-1.5">

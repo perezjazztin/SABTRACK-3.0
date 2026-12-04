@@ -8,12 +8,14 @@ import {
   AlertCircle, Check, CheckCircle2, Clock, FileText, MapPin, Plus, Send,
   ShieldAlert, ChevronDown, RefreshCw, ZoomIn, X,
 } from 'lucide-react';
-import { createReport, getMyReports, resolveImageUrl } from '@/lib/api-client';
+import { createReport, editReport, getMyReports, resolveImageUrl } from '@/lib/api-client';
 import { useOptionalNotifications } from '@/lib/notification-context';
 import { MarkAllReadButton, UnreadDotPill } from '@/components/dashboard/UnreadControls';
 import { WasteReport, ReportCategory, ReportStatus } from '@/types/reports';
 import { ImageUpload } from '@/components/ImageUpload';
 import { PhotoZoomModal } from '@/components/PhotoZoomModal';
+import { EvidenceThumbnail } from '@/components/EvidenceThumbnail';
+import { ReportActionDialog, ReportActionMenu } from '@/components/ReportActions';
 import { EmptyState, PortalNavigationSkeleton, SkeletonCardList } from '@/components/ui/SystemStates';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
@@ -66,7 +68,7 @@ const fmtDate = (iso: string) =>
 const fmtDateTime = (iso: string) =>
   new Date(iso).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-const statusLabel = (s: string) => STATUS_CONFIG[s as ReportStatus]?.label ?? s;
+const statusLabel = (s: string) => STATUS_CONFIG[s as ReportStatus]?.label ?? (s.charAt(0) + s.slice(1).toLowerCase());
 
 function StatusBadge({ status, className = '' }: { status: ReportStatus; className?: string }) {
   const meta = STATUS_CONFIG[status] || STATUS_CONFIG.SUBMITTED;
@@ -128,6 +130,8 @@ const inputClass =
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<WasteReport | null>(null);
+  const [withdrawing, setWithdrawing] = useState<WasteReport | null>(null);
   const [expandedReportId, setExpandedReportId] = useState<number | null>(null);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -146,6 +150,7 @@ const inputClass =
     url: string;
     title: string;
     reportId: number | string;
+    sample: boolean;
   } | null>(null);
 
   const [category, setCategory] = useState<ReportCategory>('UNCOLLECTED_GARBAGE');
@@ -174,11 +179,40 @@ const inputClass =
   // Automatic real-time background synchronization (< 3s SLA)
   useRealtimeSync(() => fetchReports(true), { entity: 'reports' });
 
+  useEffect(() => {
+    if (editing) document.getElementById('waste-report-form')?.scrollIntoView?.({ block: 'start' });
+  }, [editing]);
+
+  function openEditForm(report: WasteReport) {
+    setMessage(null);
+    setEditing(report);
+    setCategory(report.category);
+    setTitle(report.title);
+    setDescription(report.description);
+    setLocationText(report.location_text);
+    setPhotoUrl(report.photo_url ?? '');
+    setShowForm(true);
+  }
+
+  function toggleNewReport() {
+    if (showForm && !editing) {
+      setShowForm(false);
+      return;
+    }
+    setEditing(null);
+    setCategory('UNCOLLECTED_GARBAGE');
+    setTitle('');
+    setDescription('');
+    setLocationText('');
+    setPhotoUrl('');
+    setShowForm(true);
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage(null);
 
-    if (!photoUrl || !photoUrl.trim()) {
+    if (!editing && !photoUrl.trim()) {
       setMessage({
         type: 'error',
         text: 'Kinakailangan ang larawan bilang patunay ng insidente (Evidence photo is required to submit a report).',
@@ -188,11 +222,13 @@ const inputClass =
 
     setSubmitting(true);
     try {
-      const newReport = await createReport({
-        category, title, description, location_text: locationText, photo_url: photoUrl.trim(),
-      });
-      setReports((prev) => [newReport, ...prev]);
-      setMessage({ type: 'success', text: 'Your report was successfully submitted to Barangay Sabang officials!' });
+      const fields = { category, title, description, location_text: locationText };
+      const updated = editing
+        ? await editReport(editing.id, { ...fields, photo_url: photoUrl && photoUrl !== editing.photo_url ? photoUrl.trim() : undefined })
+        : await createReport({ ...fields, photo_url: photoUrl.trim() });
+      setReports((prev) => editing ? prev.map((report) => report.id === updated.id ? updated : report) : [updated, ...prev]);
+      setMessage({ type: 'success', text: editing ? `Report #${updated.id} updated.` : 'Your report was successfully submitted to Barangay Sabang officials!' });
+      setEditing(null);
       setTitle('');
       setDescription('');
       setLocationText('');
@@ -270,10 +306,11 @@ const inputClass =
               Refresh
             </button>
             <button
-              onClick={() => setShowForm(!showForm)}
+              onClick={toggleNewReport}
+              disabled={submitting}
               className="inline-flex h-11 items-center gap-2 rounded-full bg-[#b6f23a] px-5 text-sm font-bold text-emerald-950 shadow-lg shadow-lime-400/20 transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
-              {showForm ? <><X className="h-4 w-4" /> Cancel</> : <><Plus className="h-4 w-4" /> New report</>}
+              {showForm && !editing ? <><X className="h-4 w-4" /> Cancel</> : <><Plus className="h-4 w-4" /> New report</>}
             </button>
           </div>
         </div>
@@ -294,13 +331,13 @@ const inputClass =
 
       {/* Submission form */}
       {showForm && (
-        <form onSubmit={handleSubmit} className={`${CARD} space-y-5 p-5 sm:p-7`}>
+        <form id="waste-report-form" onSubmit={handleSubmit} className={`${CARD} scroll-mt-4 space-y-5 p-5 sm:p-7`}>
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <h2 className={`${D} flex items-center text-lg font-bold text-[#082f23]`}>
               <span className="mr-2.5 flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
                 <FileText className="h-[18px] w-[18px]" />
               </span>
-              New waste report
+              {editing ? `Edit report #${editing.id}` : 'New waste report'}
             </h2>
             <span className="rounded-full border border-emerald-200/70 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
               Protected by RA 10173
@@ -320,7 +357,7 @@ const inputClass =
               <label htmlFor="report-location" className="block text-xs font-bold text-slate-700">Location / sitio / landmark *</label>
               <input
                 id="report-location" type="text" value={locationText} onChange={(e) => setLocationText(e.target.value)}
-                placeholder="e.g. Sitio Sampaguita, corner of Main Street" className={inputClass} required minLength={3}
+                placeholder="e.g. Sitio Sampaguita, corner of Main Street" className={inputClass} required minLength={3} maxLength={255}
               />
             </div>
           </div>
@@ -329,7 +366,7 @@ const inputClass =
             <label htmlFor="report-title" className="block text-xs font-bold text-slate-700">Report title *</label>
             <input
               id="report-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Uncollected garbage bags piled on sidewalk" className={inputClass} required minLength={5}
+              placeholder="e.g. Uncollected garbage bags piled on sidewalk" className={inputClass} required minLength={5} maxLength={200}
             />
           </div>
 
@@ -338,7 +375,7 @@ const inputClass =
             <textarea
               id="report-details" value={description} onChange={(e) => setDescription(e.target.value)}
               placeholder="Describe what waste is there, how long it has been there, and any hazards..."
-              rows={3} className={`${inputClass} resize-none`} required minLength={10}
+              rows={3} className={`${inputClass} resize-none`} required minLength={10} maxLength={2000}
             />
           </div>
 
@@ -349,10 +386,11 @@ const inputClass =
                 setPhotoUrl(url);
                 if (url && message?.type === 'error') setMessage(null);
               }}
-              label="Photo evidence *"
-              helperText="Upload or take a photo of the waste or violation (JPEG, PNG, WebP up to 30MB). A photo is required for verification."
+              label={editing ? 'Replacement photo (optional)' : 'Photo evidence *'}
+              disabled={submitting}
+              helperText={editing ? 'The existing evidence is kept unless a replacement photo is uploaded.' : 'Upload or take a photo of the waste or violation (JPEG, PNG, WebP up to 30MB). A photo is required for verification.'}
             />
-            {!photoUrl && (
+            {!editing && !photoUrl && (
               <p className="text-xs font-medium text-amber-700">
                 Paalala: Kinakailangan ang larawan bilang patunay ng insidente bago ma-submit ang report.
               </p>
@@ -360,14 +398,14 @@ const inputClass =
           </div>
 
           <div className="flex justify-end gap-3 pt-1">
-            <button type="button" onClick={() => setShowForm(false)} className="rounded-full border border-slate-200 px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50">
+            <button type="button" disabled={submitting} onClick={() => { setEditing(null); setShowForm(false); }} className="rounded-full border border-slate-200 px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50">
               Cancel
             </button>
             <button
-              type="submit" disabled={submitting || !photoUrl.trim()}
+              type="submit" disabled={submitting || (!editing && !photoUrl.trim())}
               className="inline-flex items-center rounded-full bg-[#0b5d3f] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#0a6b48] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {submitting ? 'Submitting...' : <><Send className="mr-1.5 h-4 w-4" /> Submit report</>}
+              {submitting ? 'Saving…' : editing ? 'Save report changes' : <><Send className="mr-1.5 h-4 w-4" /> Submit report</>}
             </button>
           </div>
         </form>
@@ -420,10 +458,11 @@ const inputClass =
           {filteredReports.map((report) => {
             const isExpanded = expandedReportId === report.id;
             const photo = report.photo_url ? resolveImageUrl(report.photo_url) : null;
+            const sample = report.is_demo_data && Boolean(report.photo_url?.startsWith('/api/v1/uploads/demo-report-'));
             const unread = isEntityUnread('report', report.id);
             const openPhoto = () => {
               if (photo) {
-                setZoomedPhoto({ url: photo, title: report.title, reportId: report.id });
+                setZoomedPhoto({ url: photo, title: report.title, reportId: report.id, sample });
                 void markEntityRead('report', report.id);
               }
             };
@@ -442,12 +481,7 @@ const inputClass =
                       aria-label={`View evidence photo for report #${report.id}`}
                       className="group relative hidden h-28 w-28 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-emerald-100/60 sm:block"
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={photo} alt={`Photo evidence for report #${report.id}`}
-                        className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                        crossOrigin="use-credentials"
-                      />
+                      <EvidenceThumbnail src={photo} alt={`Photo evidence for report #${report.id}`} />
                       <span className="absolute inset-0 flex items-center justify-center bg-[#082f23]/0 text-white opacity-0 transition-all group-hover:bg-[#082f23]/40 group-hover:opacity-100">
                         <ZoomIn className="h-5 w-5" />
                       </span>
@@ -463,11 +497,20 @@ const inputClass =
                           </span>
                           <span className="text-xs text-slate-400">#{report.id} · {fmtDate(report.created_at)}</span>
                           {unread && <UnreadDotPill label="Updated" />}
+                          {sample && <span className="text-xs font-medium text-slate-600">Sample evidence</span>}
                         </div>
                         <h3 className={`${D} mt-1.5 text-lg font-bold leading-snug text-[#082f23]`}>{report.title}</h3>
                         <StatusBadge status={report.status} className="mt-2 sm:hidden" />
                       </div>
-                      <StatusBadge status={report.status} className="hidden sm:inline-flex" />
+                      <div className="flex shrink-0 items-center gap-2">
+                        <StatusBadge status={report.status} className="hidden sm:inline-flex" />
+                        {report.can_edit && (
+                          <ReportActionMenu reportId={report.id} actions={[
+                            { label: 'Edit report', onClick: () => openEditForm(report) },
+                            { label: 'Withdraw report', destructive: true, onClick: () => setWithdrawing(report) },
+                          ]} />
+                        )}
+                      </div>
                     </div>
 
                     <p className="line-clamp-2 text-sm leading-relaxed text-slate-600">{report.description}</p>
@@ -477,7 +520,7 @@ const inputClass =
                         <MapPin className="mr-1.5 mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-slate-400" />
                         {report.location_text}
                       </span>
-                      {photo && (
+                      {photo ? (
                         <button
                           type="button"
                           onClick={openPhoto}
@@ -486,7 +529,7 @@ const inputClass =
                         >
                           <ZoomIn className="mr-1 h-3.5 w-3.5" /> View photo
                         </button>
-                      )}
+                      ) : <span>Evidence photo unavailable</span>}
                     </div>
 
                     {report.admin_notes && (
@@ -534,7 +577,7 @@ const inputClass =
                         <li key={h.id || idx} className="relative text-xs">
                           <span className="absolute -left-[27px] top-0.5 h-3 w-3 rounded-full border-2 border-white bg-emerald-600 ring-1 ring-emerald-600/30" />
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            <span className="text-sm font-bold text-slate-800">{statusLabel(h.new_status)}</span>
+                            <span className="text-sm font-bold text-slate-800">{h.action ? statusLabel(h.action) : statusLabel(h.new_status)}</span>
                             <span className="text-slate-400">{fmtDateTime(h.created_at)} · {h.changed_by_name} ({h.changed_by_role})</span>
                           </div>
                           {h.remarks && (
@@ -551,12 +594,25 @@ const inputClass =
         </div>
       )}
 
+      {withdrawing && (
+        <ReportActionDialog
+          key={withdrawing.id} report={withdrawing} action="withdraw" onClose={() => setWithdrawing(null)}
+          onSaved={(updated) => {
+            setReports((previous) => previous.filter((report) => report.id !== updated.id));
+            if (editing?.id === updated.id) { setEditing(null); setShowForm(false); }
+            setWithdrawing(null);
+            setMessage({ type: 'success', text: `Report #${updated.id} withdrawn.` });
+          }}
+        />
+      )}
+
       {zoomedPhoto && (
         <PhotoZoomModal
           isOpen={!!zoomedPhoto}
           onClose={() => setZoomedPhoto(null)}
           imageUrl={zoomedPhoto.url}
           title={zoomedPhoto.title}
+          sample={zoomedPhoto.sample}
           subtitle={`Report #${zoomedPhoto.reportId} Evidence Photo`}
           altText={`Evidence photo for report #${zoomedPhoto.reportId}`}
         />

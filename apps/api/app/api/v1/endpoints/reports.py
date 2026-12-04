@@ -1,14 +1,16 @@
 from app.core.websocket import ws_manager
-from typing import Optional, List
+from datetime import datetime, timezone
+from typing import Literal, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from app.modules.notifications.service import email_service
 from sqlalchemy.orm import Session
-from sqlalchemy import select, desc
+from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy import select, desc, func
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import Permission, UserRole, has_permission
-from app.core.deps import get_current_user, require_permission, verify_csrf
+from app.core.deps import get_current_user, require_permission, require_role, verify_csrf
 from app.modules.identity.models import User
 from app.modules.gamification.models import PointsLedger
 from app.modules.notifications.user_notifications import (
@@ -16,21 +18,26 @@ from app.modules.notifications.user_notifications import (
     get_active_user_ids_by_roles,
     resolve_entity_notifications,
 )
-from app.modules.reports.models import Report, ReportStatusHistory, ReportCategory, ReportStatus
+from app.modules.reports.models import ArchiveReason, Report, ReportDisposition, ReportStatusHistory, ReportCategory, ReportStatus
 from app.modules.reports.schemas import (
+    ReportArchive,
     ReportCreate,
+    ReportEdit,
     ReportRead,
+    ReportRestore,
+    ReportWithdraw,
     ReportStatusUpdate,
     ReportListResponse,
     StatusHistoryRead,
 )
+from app.modules.reports.service import can_resident_change, lock_reports, verify_replacement_photo
 from app.modules.gamification.service import award_verified_report
 
 router = APIRouter()
 
 
 # Transforms SQLAlchemy Report ORM instance into Pydantic ReportRead schema with full audit history.
-def _to_report_read(report: Report) -> ReportRead:
+def _to_report_read(report: Report, viewer: User) -> ReportRead:
     """Helper to convert Report model to ReportRead schema."""
     history_items = [
         StatusHistoryRead(
@@ -39,7 +46,8 @@ def _to_report_read(report: Report) -> ReportRead:
             new_status=h.new_status,
             changed_by_name=h.changed_by.full_name if h.changed_by else "System",
             changed_by_role=h.changed_by.role.value if h.changed_by else "SYSTEM",
-            remarks=h.remarks,
+            remarks=(None if viewer.role == UserRole.RESIDENT and h.action in {"ARCHIVED", "RESTORED"} else h.remarks),
+            action=h.action,
             created_at=h.created_at,
         )
         for h in (report.status_history or [])
@@ -59,6 +67,11 @@ def _to_report_read(report: Report) -> ReportRead:
         longitude=report.longitude,
         photo_url=report.photo_url,
         status=report.status,
+        disposition=report.disposition,
+        disposition_reason=report.disposition_reason,
+        disposition_at=report.disposition_at,
+        duplicate_of_id=report.duplicate_of_id if viewer.role == UserRole.BARANGAY_ADMIN else None,
+        can_edit=viewer.role == UserRole.RESIDENT and report.resident_id == viewer.id and can_resident_change(report),
         admin_notes=report.admin_notes,
         is_demo_data=getattr(report, "is_demo_data", False),
         created_at=report.created_at,
@@ -110,8 +123,6 @@ def create_report(
         remarks="Report initially submitted by resident.",
     )
     db.add(initial_history)
-    db.commit()
-    db.refresh(new_report)
 
     personnel_ids = get_active_user_ids_by_roles(
         db,
@@ -129,7 +140,10 @@ def create_report(
         dedup_key=f"report_created:{new_report.id}",
         title=f"New Waste Report #{new_report.id}: {new_report.title}",
         message=new_report.location_text,
+        commit=False,
     )
+    db.commit()
+    ws_manager.send_to_users_sync(personnel_ids, {"type": "NOTIFICATION_CREATED", "entity": "notifications"})
 
     ws_manager.broadcast_sync({
         "type": "REPORT_CREATED",
@@ -139,7 +153,7 @@ def create_report(
         "title": new_report.title,
     })
 
-    return _to_report_read(new_report)
+    return _to_report_read(new_report, current_user)
 
 
 @router.get(
@@ -154,11 +168,11 @@ def list_my_reports(
     """Returns all reports submitted by the authenticated resident, newest first."""
     stmt = (
         select(Report)
-        .where(Report.resident_id == current_user.id)
+        .where(Report.resident_id == current_user.id, Report.disposition.is_(None))
         .order_by(desc(Report.created_at))
     )
     reports = db.execute(stmt).scalars().all()
-    items = [_to_report_read(r) for r in reports]
+    items = [_to_report_read(r, current_user) for r in reports]
 
     return ReportListResponse(items=items, total=len(items))
 
@@ -171,11 +185,19 @@ def list_my_reports(
 def list_all_reports(
     category: Optional[ReportCategory] = Query(None, description="Filter by category"),
     report_status: Optional[ReportStatus] = Query(None, alias="status", description="Filter by status"),
+    scope: Literal["active", "inactive"] = "active",
+    include_metrics: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.REPORTS_REVIEW)),
 ) -> ReportListResponse:
     """Returns all community reports for staff review, with optional category/status filters."""
     stmt = select(Report).order_by(desc(Report.created_at))
+    if scope == "inactive":
+        if current_user.role != UserRole.BARANGAY_ADMIN:
+            raise HTTPException(403, "Only barangay administrators can review archived or withdrawn reports.")
+        stmt = stmt.where(Report.disposition.is_not(None))
+    else:
+        stmt = stmt.where(Report.disposition.is_(None))
 
     if category:
         stmt = stmt.where(Report.category == category)
@@ -183,8 +205,13 @@ def list_all_reports(
         stmt = stmt.where(Report.status == report_status)
 
     reports = db.execute(stmt).scalars().all()
-    items = [_to_report_read(r) for r in reports]
-
+    items = [_to_report_read(r, current_user) for r in reports]
+    if include_metrics:
+        total, resolved = db.execute(
+            select(func.count(Report.id), func.count(Report.id).filter(Report.status == ReportStatus.RESOLVED))
+            .where(Report.valid_incident_filter())
+        ).one()
+        return ReportListResponse(items=items, total=len(items), valid_total=total, valid_resolved=resolved)
     return ReportListResponse(items=items, total=len(items))
 
 
@@ -210,7 +237,9 @@ def get_report(
 
     # Check authorization: resident must own it, or user must have reports:review
     is_owner = report.resident_id == current_user.id
-    can_review = has_permission(current_user.role, Permission.REPORTS_REVIEW)
+    can_review = has_permission(current_user.role, Permission.REPORTS_REVIEW) and (
+        report.disposition is None or current_user.role == UserRole.BARANGAY_ADMIN
+    )
 
     if not (is_owner or can_review):
         raise HTTPException(
@@ -218,7 +247,135 @@ def get_report(
             detail="You do not have permission to view this report",
         )
 
-    return _to_report_read(report)
+    return _to_report_read(report, current_user)
+
+
+def _report_reviewers(db: Session, actor_id: int) -> list[int]:
+    return get_active_user_ids_by_roles(
+        db, [UserRole.BARANGAY_STAFF, UserRole.BARANGAY_ADMIN], exclude_user_id=actor_id,
+    )
+
+
+def _require_resident_report(db: Session, report_id: int, resident_id: int) -> Report:
+    report = lock_reports(db, report_id).get(report_id)
+    if report is None or report.resident_id != resident_id:
+        raise HTTPException(404, "Report not found")
+    if not can_resident_change(report):
+        raise HTTPException(409, "Only active reports that have never entered review can be changed.")
+    return report
+
+
+def _record_lifecycle_action(db: Session, report: Report, actor: User, action: str, remarks: str) -> ReportRead:
+    history = ReportStatusHistory(
+        previous_status=report.status.value, new_status=report.status.value,
+        changed_by_user_id=actor.id, action=action, remarks=remarks,
+    )
+    report.status_history.append(history)
+    db.flush()
+    reviewers = _report_reviewers(db, actor.id)
+    if action in {"WITHDRAWN", "ARCHIVED"}:
+        resolve_entity_notifications(db, entity_type="report", entity_id=report.id, commit=False)
+
+    if action in {"EDITED", "RESTORED"} and report.status == ReportStatus.SUBMITTED:
+        create_notifications_for_users(
+            db, reviewers, module="reports", sub_key=ReportStatus.SUBMITTED.value,
+            event_type=f"REPORT_{action}", entity_type="report", entity_id=report.id,
+            dedup_key=f"report_action:{history.id}", title=f"Report #{report.id} {action.lower()}",
+            message=report.title, supersede_existing_unread=True, commit=False,
+        )
+    if action in {"ARCHIVED", "RESTORED"} and actor.id != report.resident_id:
+        create_notifications_for_users(
+            db, [report.resident_id], module="reports", sub_key=action,
+            event_type=f"REPORT_{action}", entity_type="report", entity_id=report.id,
+            dedup_key=f"report_action:{history.id}", title=f"Your report #{report.id} was {action.lower()}",
+            message=report.title, supersede_existing_unread=True, commit=False,
+        )
+
+    db.commit()
+    ws_manager.send_to_users_sync(
+        set(reviewers) | {actor.id, report.resident_id}, {"type": "NOTIFICATION_UPDATED", "entity": "notifications"},
+    )
+    ws_manager.broadcast_sync({"type": f"REPORT_{action}", "entity": "reports", "id": report.id, "resident_id": report.resident_id})
+    return _to_report_read(report, actor)
+
+
+@router.patch("/{report_id}", response_model=ReportRead, dependencies=[Depends(verify_csrf)])
+def edit_report(
+    report_id: int, payload: ReportEdit, db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.RESIDENT)),
+) -> ReportRead:
+    report = _require_resident_report(db, report_id, current_user.id)
+    changes = payload.model_dump(exclude_none=True)
+    changed_fields = [key for key, value in changes.items() if getattr(report, key) != value]
+    if not changed_fields:
+        return _to_report_read(report, current_user)
+    if payload.photo_url is not None and "photo_url" in changed_fields:
+        verify_replacement_photo(db, payload.photo_url, current_user.id)
+    if "location_text" in changed_fields:
+        # Coordinates and area mapped to the previous location no longer describe the incident.
+        report.latitude = report.longitude = report.area_id = None
+    for field in changed_fields:
+        setattr(report, field, changes[field])
+    fields = ", ".join(field.replace("_", " ") for field in changed_fields)
+    return _record_lifecycle_action(db, report, current_user, "EDITED", f"Resident edited {fields}.")
+
+
+@router.post("/{report_id}/withdraw", response_model=ReportRead, dependencies=[Depends(verify_csrf)])
+def withdraw_report(
+    report_id: int, payload: ReportWithdraw, db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.RESIDENT)),
+) -> ReportRead:
+    report = _require_resident_report(db, report_id, current_user.id)
+    report.disposition = ReportDisposition.WITHDRAWN.value
+    report.disposition_reason = payload.reason.value
+    report.disposition_at = datetime.now(timezone.utc)
+    reason = payload.reason.value.replace("_", " ").capitalize()
+    return _record_lifecycle_action(db, report, current_user, "WITHDRAWN", f"{reason}. {payload.details or ''}".strip())
+
+
+@router.post("/{report_id}/archive", response_model=ReportRead, dependencies=[Depends(verify_csrf)])
+def archive_report(
+    report_id: int, payload: ReportArchive, db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.BARANGAY_ADMIN)),
+) -> ReportRead:
+    linked_id = payload.duplicate_of_id
+    if linked_id == report_id:
+        raise HTTPException(422, "A duplicate must link to a different report.")
+    reports = lock_reports(db, report_id, linked_id) if linked_id is not None else lock_reports(db, report_id)
+    report = reports.get(report_id)
+    if report is None:
+        raise HTTPException(404, "Report not found")
+    if report.disposition is not None:
+        raise HTTPException(409, "Only active reports can be archived.")
+    if linked_id is not None:
+        original = reports.get(linked_id)
+        if original is None or original.disposition is not None or original.is_demo_data != report.is_demo_data:
+            raise HTTPException(422, "Choose an active original report from the same dataset.")
+
+    report.disposition = ReportDisposition.ARCHIVED.value
+    report.disposition_reason = payload.reason.value
+    report.disposition_at = datetime.now(timezone.utc)
+    report.duplicate_of_id = linked_id
+    flag_modified(report, "updated_at")
+    reason = payload.reason.value.replace("_", " ").capitalize()
+    linked_note = f" Original report #{linked_id}." if linked_id else ""
+    notes = f"{reason}.{linked_note} {payload.details or ''}".strip()
+    return _record_lifecycle_action(db, report, current_user, "ARCHIVED", notes)
+
+
+@router.post("/{report_id}/restore", response_model=ReportRead, dependencies=[Depends(verify_csrf)])
+def restore_report(
+    report_id: int, payload: ReportRestore, db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.BARANGAY_ADMIN)),
+) -> ReportRead:
+    report = lock_reports(db, report_id).get(report_id)
+    if report is None:
+        raise HTTPException(404, "Report not found")
+    if report.disposition != ReportDisposition.ARCHIVED.value:
+        raise HTTPException(409, "Only administratively archived reports can be restored.")
+    report.disposition = report.disposition_reason = report.disposition_at = report.duplicate_of_id = None
+    flag_modified(report, "updated_at")
+    return _record_lifecycle_action(db, report, current_user, "RESTORED", payload.reason)
 
 
 @router.patch(
@@ -235,14 +392,16 @@ def update_report_status(
     current_user: User = Depends(require_permission(Permission.REPORTS_REVIEW)),
 ) -> ReportRead:
     """Updates report status and appends an immutable record to report_status_history."""
-    stmt = select(Report).where(Report.id == report_id)
-    report = db.execute(stmt).scalar_one_or_none()
+    report = lock_reports(db, report_id).get(report_id)
 
     if not report:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Report not found",
         )
+
+    if report.disposition is not None:
+        raise HTTPException(409, "Only active reports can have their status updated.")
 
     previous_status = report.status.value
     existing_ledger_ids = set(
@@ -271,8 +430,7 @@ def update_report_status(
         remarks=payload.remarks or f"Status changed to {payload.status.value}",
     )
     db.add(history_entry)
-    db.commit()
-    db.refresh(report)
+    db.flush()
 
     # Notify owning resident of status change (superseding any older unread status badge for this report)
     if report.resident_id != current_user.id:
@@ -288,6 +446,7 @@ def update_report_status(
             title=f"Report #{report.id} Status: {report.status.value.replace('_', ' ').title()}",
             message=payload.remarks or payload.admin_notes or report.title,
             supersede_existing_unread=True,
+            commit=False,
         )
 
     # Notify resident if resolving this report triggered any new SAB-Points bonus ledger entries
@@ -307,6 +466,7 @@ def update_report_status(
             dedup_key=f"ledger:{entry.id}",
             title=f"+{entry.points} SAB-Points Awarded",
             message=entry.description,
+            commit=False,
         )
 
     # Clear acting reviewer's notification and any stale SUBMITTED triage badge when status moves on
@@ -315,6 +475,7 @@ def update_report_status(
         entity_type="report",
         entity_id=report.id,
         recipient_ids=[current_user.id],
+        commit=False,
     )
     if report.status != ReportStatus.SUBMITTED:
         resolve_entity_notifications(
@@ -322,7 +483,12 @@ def update_report_status(
             entity_type="report",
             entity_id=report.id,
             sub_key=ReportStatus.SUBMITTED.value,
+            commit=False,
         )
+
+    db.commit()
+    affected_users = set(_report_reviewers(db, current_user.id)) | {current_user.id, report.resident_id}
+    ws_manager.send_to_users_sync(affected_users, {"type": "NOTIFICATION_UPDATED", "entity": "notifications"})
 
     ws_manager.broadcast_sync({
         "type": "REPORT_STATUS_CHANGED",
@@ -348,4 +514,4 @@ def update_report_status(
         else:
             background_tasks.add_task(email_service.send_report_status_update, **status_email_kwargs)
 
-    return _to_report_read(report)
+    return _to_report_read(report, current_user)

@@ -77,7 +77,7 @@ def _extract_resolved_at(report: Report) -> Optional[datetime]:
     resolved_entries = [
         _to_utc(h.created_at)
         for h in getattr(report, "status_history", [])
-        if _status_str(h.new_status) == ReportStatus.RESOLVED.value
+        if not h.action and _status_str(h.new_status) == ReportStatus.RESOLVED.value
     ]
     if resolved_entries:
         return min(resolved_entries)
@@ -179,7 +179,7 @@ class AnalyticsService:
             dataset_mode=safe_dataset_mode,
         )
 
-        all_reports = db.query(Report).all()
+        all_reports = db.query(Report).filter(Report.valid_incident_filter()).all()
         reports, start_bound, end_bound = cls._filter_reports(all_reports, filters, now)
         total_reports = len(reports)
 
@@ -264,7 +264,7 @@ class AnalyticsService:
             area_counts[r.area_id] = area_counts.get(r.area_id, 0) + 1
             area_dates_map.setdefault(r.area_id, []).append(c_date)
 
-            if st in OPEN_STATUS_VALUES:
+            if st in OPEN_STATUS_VALUES and r.disposition is None:
                 area_open_counts[r.area_id] = area_open_counts.get(r.area_id, 0) + 1
                 age_days = max(0.0, (now - c_dt).total_seconds() / 86400.0)
                 if age_days <= 2.0:
@@ -300,7 +300,7 @@ class AnalyticsService:
 
         resolved_count = status_counts.get(ReportStatus.RESOLVED.value, 0)
         rejected_count = status_counts.get(ReportStatus.REJECTED.value, 0)
-        open_count = sum(status_counts.get(st, 0) for st in OPEN_STATUS_VALUES)
+        open_count = sum(area_open_counts.values())
         resolution_rate = (
             round((resolved_count / total_reports * 100.0), 1) if total_reports > 0 else None
         )
@@ -407,7 +407,7 @@ class AnalyticsService:
             if key not in geo_clusters:
                 geo_clusters[key] = [0, 0]
             geo_clusters[key][0] += 1
-            if _status_str(r.status) in OPEN_STATUS_VALUES:
+            if r.disposition is None and _status_str(r.status) in OPEN_STATUS_VALUES:
                 geo_clusters[key][1] += 1
 
         geo_points = [

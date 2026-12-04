@@ -191,7 +191,8 @@ def test_user_can_subscribe_schedule_email_notification(client: TestClient, test
     data = sub_res.json()
     assert data["schedule_id"] == schedule_id
     assert data["recipient_email"] == "sabang.resident@example.com"
-    assert "Reminder notification registered" in data["message"]
+    assert "Subscription saved" in data["message"]
+    assert data["confirmation_sent"] is False
     assert data["day_of_week"] == "THURSDAY"
     assert data["waste_type"] == "RECYCLABLE"
 
@@ -232,8 +233,9 @@ def test_subscribe_missing_or_invalid_email_and_nonexistent_schedule(client: Tes
     assert bad_res.status_code == 400
 
     # 2. Invalid format -> 400
-    bad_email_res = client.post("/api/v1/schedules/9999/notify", json={"email": "not-an-email"})
-    assert bad_email_res.status_code == 400
+    for email in ("not-an-email", "resident@@example.com", "resident @example.com", "resident.@example.com"):
+        bad_email_res = client.post("/api/v1/schedules/9999/notify", json={"email": email})
+        assert bad_email_res.status_code == 400
 
     # 3. Valid email but schedule doesn't exist -> 404
     not_found_res = client.post("/api/v1/schedules/9999/notify", json={"email": "resident@example.com"})
