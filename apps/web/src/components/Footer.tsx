@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { isAuthRoute } from '@/lib/auth-routes';
 import { Bricolage_Grotesque, Figtree } from 'next/font/google';
-import { ArrowRight, ArrowUp, Clock, Leaf, Mail, Phone, ShieldCheck, Scale } from 'lucide-react';
+import { ArrowRight, ArrowUp, Clock, Mail, Phone, ShieldCheck, Scale } from 'lucide-react';
+import { SabtrackLogo } from '@/components/SabtrackLogo';
 export { DashboardFooter } from './DashboardFooter';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
@@ -75,8 +76,8 @@ export const Footer: React.FC = () => {
           {/* Brand */}
           <div className="space-y-4 md:col-span-5">
             <div className="flex items-center gap-3">
-              <span className="grid h-11 w-11 flex-shrink-0 place-items-center rounded-2xl rounded-tr-md bg-gradient-to-br from-lime-300 to-emerald-500 text-emerald-950 shadow-lg shadow-black/30 ring-2 ring-white/20">
-                <Leaf className="h-5 w-5" aria-hidden="true" />
+              <span className="grid h-11 w-11 flex-shrink-0 place-items-center rounded-2xl rounded-tr-md bg-white shadow-lg shadow-black/30 ring-2 ring-white/20">
+                <SabtrackLogo />
               </span>
               <div>
                 <p className={`${D} text-2xl font-extrabold tracking-tight text-white`}>SABTRACK</p>

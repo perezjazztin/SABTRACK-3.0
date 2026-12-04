@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Enum as SQLEnum,
     false,
+    or_,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -34,6 +35,27 @@ class ReportStatus(str, Enum):
     IN_PROGRESS = "IN_PROGRESS"
     RESOLVED = "RESOLVED"
     REJECTED = "REJECTED"
+
+
+class ReportDisposition(str, Enum):
+    WITHDRAWN = "WITHDRAWN"
+    ARCHIVED = "ARCHIVED"
+
+
+class WithdrawalReason(str, Enum):
+    DUPLICATE = "DUPLICATE"
+    INCORRECT_INFORMATION = "INCORRECT_INFORMATION"
+    ACCIDENTAL = "ACCIDENTAL"
+    NO_LONGER_APPLICABLE = "NO_LONGER_APPLICABLE"
+    OTHER = "OTHER"
+
+
+class ArchiveReason(str, Enum):
+    DUPLICATE = "DUPLICATE"
+    INVALID = "INVALID"
+    ACCIDENTAL = "ACCIDENTAL"
+    INAPPROPRIATE = "INAPPROPRIATE"
+    ADMINISTRATIVE_CORRECTION = "ADMINISTRATIVE_CORRECTION"
 
 
 # Core database table storing resident waste incident reports with geotags and photos.
@@ -90,6 +112,10 @@ class Report(Base):
         nullable=False,
         index=True,
     )
+    disposition: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    disposition_reason: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    disposition_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    duplicate_of_id: Mapped[Optional[int]] = mapped_column(ForeignKey("reports.id", ondelete="SET NULL"), nullable=True)
     admin_notes: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
@@ -128,6 +154,14 @@ class Report(Base):
         lazy="selectin",
     )
 
+    @classmethod
+    def valid_incident_filter(cls):
+        return or_(
+            cls.disposition.is_(None),
+            (cls.disposition == ReportDisposition.ARCHIVED.value)
+            & (cls.disposition_reason == ArchiveReason.ADMINISTRATIVE_CORRECTION.value),
+        )
+
 
 # Audit trail table recording every status transition and reviewer note for reports.
 class ReportStatusHistory(Base):
@@ -158,6 +192,7 @@ class ReportStatusHistory(Base):
         Text,
         nullable=True,
     )
+    action: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

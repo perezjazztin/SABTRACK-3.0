@@ -221,6 +221,25 @@ Useful flags:
 - `--no-force` — skips replacing existing demo reports if already seeded.
 - `--dry-run` — checks schema readiness and existing counts without modifying the database.
 
+#### Attach evidence to existing synthetic reports
+
+Run this from the repository root after applying the current Alembic migrations. The backfill fills blank photo references and replaces the old demo placeholder in reports marked `is_demo_data=True`. It preserves other photo references, timestamps, and report history.
+
+```powershell
+.\apps\api\.venv\Scripts\python.exe scripts\seed-demo.py --backfill-evidence --dry-run
+.\apps\api\.venv\Scripts\python.exe scripts\seed-demo.py --backfill-evidence
+```
+
+The seeder and backfill share six generated, illustrative JPEGs. The backfill stores each image once in PostgreSQL `stored_images` and serves it through the authenticated upload route. For a hosted demo database, run the same commands from a trusted checkout with `DATABASE_URL` set securely to that database. Run the backfill once per database. Repeated runs are safe. The sample scenes are fictional and may be reused across demo reports.
+
+### Report lifecycle and analytics
+
+Residents can edit or withdraw their own active Submitted reports until barangay personnel first move them into review or another status. Staff can update active report statuses. Administrators can archive reports, optionally link a duplicate to its original, and restore an administrative archive. Withdrawals remain visible to administrators in the archived and withdrawn queue. All these actions retain the original report and record the acting account, timestamp, and reason or edited fields in the report history.
+
+Valid incident counts, categories, locations, resolution rates, forecasting and model validation exclude withdrawn reports and archives marked duplicate, invalid, accidental, or inappropriate. Administrative corrections retain the underlying historical incident. All dispositions stay out of the active queue and operational backlog until an administrator restores an archive. Dashboard historical KPIs and Business Analytics use the same valid-incident filter. Inactive reports cannot earn a resolution award. Previously posted bonuses stay in the ledger because the existing reward refund workflow does not reverse report awards.
+
+Apply `python -m alembic upgrade head` from `apps/api` before starting the updated local API or rolling out the hosted backend. Migration `0019_report_lifecycle` adds nullable metadata and a duplicate-report foreign key. Existing reports remain active and their historical status entries stay intact.
+
 #### Verify Seeded Data & Business Analytics
 
 Run the portable database, analytics, and multi-scenario verification suite (pass `--check-idempotency` to re-run seeding and verify zero duplicates):

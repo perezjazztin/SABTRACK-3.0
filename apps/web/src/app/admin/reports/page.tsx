@@ -23,9 +23,12 @@ import { getAllReports, updateReportStatus, resolveImageUrl } from '@/lib/api-cl
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { PortalNavigationSkeleton, SkeletonCardList } from '@/components/ui/SystemStates';
 import { useOptionalNotifications } from '@/lib/notification-context';
+import { useAuth } from '@/lib/auth-context';
 import { MarkAllReadButton, UnreadDotPill } from '@/components/dashboard/UnreadControls';
 import { WasteReport, ReportCategory, ReportStatus } from '@/types/reports';
 import { PhotoZoomModal } from '@/components/PhotoZoomModal';
+import { EvidenceThumbnail } from '@/components/EvidenceThumbnail';
+import { ReportActionDialog, ReportActionMenu, type ReportAction } from '@/components/ReportActions';
 import {
   ADMIN_BTN_GHOST_LIGHT,
   ADMIN_BTN_PRIMARY,
@@ -93,11 +96,15 @@ function AdminReportsContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const basePath = getPersonnelBasePath(pathname);
+  const { user } = useAuth();
+  const canArchive = basePath === '/admin' && user?.role === 'BARANGAY_ADMIN';
 
   const [reports, setReports] = useState<WasteReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [showInactive, setShowInactive] = useState(false);
+  const [dispositionAction, setDispositionAction] = useState<{ report: WasteReport; action: ReportAction } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'urgent' | 'newest' | 'oldest'>('urgent');
   const [expandedId, setExpandedId] = useState<number | null>(null);
@@ -125,6 +132,7 @@ function AdminReportsContent() {
     url: string;
     title: string;
     reportId: number | string;
+    sample: boolean;
   } | null>(null);
 
   const fetchReports = useCallback(
@@ -134,6 +142,7 @@ function AdminReportsContent() {
         const data = await getAllReports({
           status: selectedStatus === 'ALL' ? undefined : selectedStatus,
           category: selectedCategory === 'ALL' ? undefined : selectedCategory,
+          scope: canArchive && showInactive ? 'inactive' : undefined,
         });
         setReports(data.items);
       } catch (err: unknown) {
@@ -143,7 +152,7 @@ function AdminReportsContent() {
         if (!silent) setLoading(false);
       }
     },
-    [selectedStatus, selectedCategory]
+    [selectedStatus, selectedCategory, canArchive, showInactive]
   );
 
   useEffect(() => {
@@ -190,10 +199,10 @@ function AdminReportsContent() {
   const { isEntityUnread, markEntityRead } = useOptionalNotifications();
 
   const totalCount = reports.length;
-  const submittedCount = reports.filter((r) => r.status === 'SUBMITTED').length;
-  const reviewCount = reports.filter((r) => r.status === 'UNDER_REVIEW').length;
-  const inProgressCount = reports.filter((r) => r.status === 'IN_PROGRESS').length;
-  const resolvedCount = reports.filter((r) => r.status === 'RESOLVED').length;
+  const submittedCount = reports.filter((r) => !r.disposition && r.status === 'SUBMITTED').length;
+  const reviewCount = reports.filter((r) => !r.disposition && r.status === 'UNDER_REVIEW').length;
+  const inProgressCount = reports.filter((r) => !r.disposition && r.status === 'IN_PROGRESS').length;
+  const resolvedCount = reports.filter((r) => !r.disposition && r.status === 'RESOLVED').length;
 
   const visibleReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -308,6 +317,12 @@ function AdminReportsContent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            {canArchive && (
+              <select aria-label="Report queue" value={showInactive ? 'inactive' : 'active'} onChange={(event) => setShowInactive(event.target.value === 'inactive')} className={ADMIN_SELECT}>
+                <option value="active">Active reports</option>
+                <option value="inactive">Archived and withdrawn</option>
+              </select>
+            )}
             <select
               aria-label="Filter by report status"
               value={selectedStatus}
@@ -371,11 +386,13 @@ function AdminReportsContent() {
             const StatusIcon = statusMeta.icon;
             const isExpanded = expandedId === report.id;
             const unread = isEntityUnread('report', report.id);
+            const sample = report.is_demo_data && Boolean(report.photo_url?.startsWith('/api/v1/uploads/demo-report-'));
             const openReportPhoto = () => {
               setZoomedPhoto({
                 url: resolveImageUrl(report.photo_url),
                 title: report.title,
                 reportId: report.id,
+                sample,
               });
               void markEntityRead('report', report.id);
             };
@@ -411,22 +428,29 @@ function AdminReportsContent() {
                         <StatusIcon className="mr-1.5 h-3.5 w-3.5" />
                         {statusMeta.label}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void markEntityRead('report', report.id);
-                          openUpdateModal(report);
-                        }}
-                        className={ADMIN_BTN_PRIMARY}
-                      >
-                        Update Status
-                      </button>
+                      {report.disposition && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">{report.disposition === 'ARCHIVED' ? 'Archived' : 'Withdrawn'}</span>}
+                      <ReportActionMenu reportId={report.id} actions={report.disposition
+                        ? (canArchive && report.disposition === 'ARCHIVED' ? [{ label: 'Restore report', onClick: () => setDispositionAction({ report, action: 'restore' }) }] : [])
+                        : [
+                            { label: 'Update Status', onClick: () => { void markEntityRead('report', report.id); openUpdateModal(report); } },
+                            ...(canArchive ? [
+                              { label: 'Mark as duplicate', destructive: true, onClick: () => setDispositionAction({ report, action: 'duplicate' }) },
+                              { label: 'Archive report', destructive: true, onClick: () => setDispositionAction({ report, action: 'archive' }) },
+                            ] : []),
+                          ]} />
                     </div>
                   </div>
 
                   <p className="text-xs leading-relaxed text-slate-600">{report.description}</p>
+                  {report.disposition_reason && (
+                    <p className="text-xs text-slate-600">
+                      {report.disposition_reason.toLowerCase().replaceAll('_', ' ')}
+                      {report.duplicate_of_id ? ` · Original report #${report.duplicate_of_id}` : ''}
+                      {report.disposition_at ? ` · ${new Date(report.disposition_at).toLocaleString()}` : ''}
+                    </p>
+                  )}
 
-                  {report.photo_url && (
+                  {report.photo_url ? (
                     <div>
                       <button
                         type="button"
@@ -435,13 +459,7 @@ function AdminReportsContent() {
                         className="group inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-[#f6faf7] p-1.5 pr-3 text-left transition-colors hover:border-emerald-700/30 hover:bg-emerald-50/60"
                       >
                         <div className="relative h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={resolveImageUrl(report.photo_url)}
-                            alt={`Photo evidence for report #${report.id}`}
-                            className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                            crossOrigin="use-credentials"
-                          />
+                          <EvidenceThumbnail src={resolveImageUrl(report.photo_url)} alt={`Photo evidence for report #${report.id}`} />
                         </div>
                         <div>
                           <div className="flex items-center text-xs font-bold text-slate-800 group-hover:text-emerald-900">
@@ -449,12 +467,12 @@ function AdminReportsContent() {
                             View Evidence Photo
                           </div>
                           <span className="text-[10px] text-slate-400">
-                            RA 10173 Sanitized &bull; Click to inspect
+                            {sample ? 'Sample evidence' : 'RA 10173 Sanitized'} &bull; Click to inspect
                           </span>
                         </div>
                       </button>
                     </div>
-                  )}
+                  ) : <p className="text-xs text-slate-500">Evidence photo unavailable</p>}
 
                   <div className="flex flex-wrap items-center gap-4 border-t border-slate-100 pt-2.5 text-xs text-slate-500">
                     <span className="inline-flex items-center font-medium text-slate-700">
@@ -531,7 +549,7 @@ function AdminReportsContent() {
                         <div key={h.id || idx} className="relative space-y-0.5 text-xs">
                           <div className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#0b5d3f]" />
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-bold text-slate-800">{h.new_status}</span>
+                            <span className="font-bold text-slate-800">{h.action ?? h.new_status}</span>
                             <span className="text-[10px] text-slate-500">
                               by {h.changed_by_name} ({h.changed_by_role})
                             </span>
@@ -636,12 +654,26 @@ function AdminReportsContent() {
         )}
       </AdminModal>
 
+      {dispositionAction && (
+        <ReportActionDialog
+          key={`${dispositionAction.report.id}-${dispositionAction.action}`}
+          report={dispositionAction.report} action={dispositionAction.action} onClose={() => setDispositionAction(null)}
+          onSaved={(updated) => {
+            setReports((previous) => previous.filter((report) => report.id !== updated.id));
+            setDispositionAction(null);
+            setMessage({ type: 'success', text: `Report #${updated.id} ${updated.disposition ? 'archived' : 'restored'}.` });
+            void fetchReports(true);
+          }}
+        />
+      )}
+
       {zoomedPhoto && (
         <PhotoZoomModal
           isOpen={!!zoomedPhoto}
           onClose={() => setZoomedPhoto(null)}
           imageUrl={zoomedPhoto.url}
           title={zoomedPhoto.title}
+          sample={zoomedPhoto.sample}
           subtitle={`Incident #${zoomedPhoto.reportId} Photo Evidence`}
           altText={`Photo evidence for incident #${zoomedPhoto.reportId}`}
         />

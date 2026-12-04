@@ -31,8 +31,7 @@
   place-items: center;
   border: 1px solid rgb(217 249 157 / 54%);
   border-radius: 50%;
-  background: rgb(236 252 203 / 13%);
-  color: #d9f99d;
+  background: white;
 }
 
 .waveHorizontal,

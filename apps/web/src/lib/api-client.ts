@@ -4,6 +4,8 @@ import { HealthResponse } from '@/types/api';
 import { LoginCredentials, SessionUserResponse, RegisterPayload, User } from '@/types/auth';
 import {
   ReportCreatePayload,
+  ReportEditPayload,
+  ReportDispositionPayload,
   ReportStatusUpdatePayload,
   ReportListResponse,
   WasteReport,
@@ -494,10 +496,14 @@ export async function getMyReports(): Promise<ReportListResponse> {
 export async function getAllReports(params?: {
   category?: string;
   status?: string;
+  scope?: 'active' | 'inactive';
+  includeMetrics?: boolean;
 }): Promise<ReportListResponse> {
   const searchParams = new URLSearchParams();
   if (params?.category) searchParams.set('category', params.category);
   if (params?.status) searchParams.set('status', params.status);
+  if (params?.scope) searchParams.set('scope', params.scope);
+  if (params?.includeMetrics) searchParams.set('include_metrics', 'true');
   const queryString = searchParams.toString();
   const endpoint = `/api/v1/reports${queryString ? `?${queryString}` : ''}`;
   return apiFetch<ReportListResponse>(endpoint);
@@ -520,6 +526,20 @@ export async function updateReportStatus(
   return apiFetch<WasteReport>(`/api/v1/reports/${id}/status`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
+  });
+}
+
+export async function editReport(id: number, payload: ReportEditPayload): Promise<WasteReport> {
+  return apiFetch<WasteReport>(`/api/v1/reports/${id}`, {
+    method: 'PATCH', body: JSON.stringify(payload),
+  });
+}
+
+export async function changeReportDisposition(
+  id: number, action: 'withdraw' | 'archive' | 'restore', payload: ReportDispositionPayload,
+): Promise<WasteReport> {
+  return apiFetch<WasteReport>(`/api/v1/reports/${id}/${action}`, {
+    method: 'POST', body: JSON.stringify(payload),
   });
 }
 

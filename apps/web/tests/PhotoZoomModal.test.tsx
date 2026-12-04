@@ -68,9 +68,23 @@ describe('PhotoZoomModal Component', () => {
     fireEvent.click(zoomInBtn);
     expect(screen.getByText('200%')).toBeInTheDocument();
 
+    const viewport = screen.getByRole('region', { name: 'Evidence photo viewport' });
+    viewport.scrollLeft = 100;
+    viewport.scrollTop = 70;
+
     const resetBtn = screen.getByRole('button', { name: /Reset Zoom/i });
     fireEvent.click(resetBtn);
     expect(screen.getByText('100%')).toBeInTheDocument();
+    expect(viewport.scrollLeft).toBe(0);
+    expect(viewport.scrollTop).toBe(0);
+  });
+
+  it('labels sample evidence and replaces a failed image with a fallback', () => {
+    render(<PhotoZoomModal {...defaultProps} sample />);
+    expect(screen.getByText('Sample evidence')).toBeInTheDocument();
+    expect(screen.getByText(/Illustrative demo image/)).toBeInTheDocument();
+    fireEvent.error(screen.getByAltText(defaultProps.altText));
+    expect(screen.getByText('Unable to load evidence photo')).toBeInTheDocument();
   });
 
   it('toggles zoom between 100% and 200% when clicking directly on the photo', () => {

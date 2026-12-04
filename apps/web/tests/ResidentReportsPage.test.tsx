@@ -22,8 +22,9 @@ const mockReports: WasteReport[] = [
     area_name: 'Purok 1',
     latitude: null,
     longitude: null,
-    photo_url: '/api/v1/uploads/test-evidence-1.jpg',
+    photo_url: '/api/v1/uploads/demo-report-sample.jpg',
     status: 'SUBMITTED',
+    can_edit: true,
     admin_notes: null,
     is_demo_data: true,
     created_at: '2026-10-25T08:00:00Z',
@@ -56,8 +57,39 @@ describe('ResidentReportsPage Mandatory Photo Upload', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Uncollected Bags on Corner')).toBeInTheDocument();
+      expect(screen.getByText('Sample evidence')).toBeInTheDocument();
       expect(screen.getAllByRole('button', { name: 'View evidence photo for report #1' }).length).toBeGreaterThan(0);
     });
+    fireEvent.error(screen.getByAltText('Photo evidence for report #1'));
+    expect(screen.getByRole('img', { name: 'Evidence photo unavailable' })).toBeInTheDocument();
+  });
+
+  it('opens the existing form prefilled and keeps the current evidence when saving an edit', async () => {
+    const save = vi.spyOn(apiClient, 'editReport').mockResolvedValue({ ...mockReports[0], title: 'Corrected report title' });
+    render(<ResidentReportsPage />);
+    fireEvent.click(await screen.findByLabelText('Actions for report #1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit report' }));
+    const title = screen.getByLabelText(/Report title/i);
+    expect(title).toHaveValue(mockReports[0].title);
+    expect(screen.getByLabelText(/Location \/ sitio/i)).toHaveValue(mockReports[0].location_text);
+    fireEvent.change(title, { target: { value: 'Corrected report title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save report changes' }));
+    expect(await screen.findByText('Report #1 updated.')).toBeInTheDocument();
+    expect(save).toHaveBeenCalledWith(1, expect.objectContaining({ title: 'Corrected report title', photo_url: undefined }));
+  });
+
+  it('requires withdrawal confirmation and removes the report after the server accepts it', async () => {
+    const withdraw = vi.spyOn(apiClient, 'changeReportDisposition').mockResolvedValue({ ...mockReports[0], disposition: 'WITHDRAWN', can_edit: false });
+    render(<ResidentReportsPage />);
+    fireEvent.click(await screen.findByLabelText('Actions for report #1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw report' }));
+    const dialog = screen.getByRole('dialog', { name: 'Withdraw report' });
+    expect(withdraw).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'DUPLICATE' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Withdraw report' }));
+    expect(await screen.findByText('Report #1 withdrawn.')).toBeInTheDocument();
+    expect(withdraw).toHaveBeenCalledWith(1, 'withdraw', expect.objectContaining({ reason: 'DUPLICATE' }));
+    expect(screen.queryByLabelText('Actions for report #1')).not.toBeInTheDocument();
   });
 
   it('opens interactive photo zoom modal when View Full Photo is clicked', async () => {
@@ -72,7 +104,7 @@ describe('ResidentReportsPage Mandatory Photo Upload', () => {
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
       expect(screen.getAllByText('Uncollected Bags on Corner').length).toBeGreaterThanOrEqual(2);
-      expect(screen.getByText('Report #1 Evidence Photo')).toBeInTheDocument();
+      expect(screen.getByText(/Report #1 Evidence Photo.*Illustrative demo image/)).toBeInTheDocument();
       expect(screen.getByText('100%')).toBeInTheDocument();
     });
 

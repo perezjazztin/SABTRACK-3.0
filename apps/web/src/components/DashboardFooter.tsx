@@ -3,7 +3,6 @@
 import React, { useState, useEffect } from 'react';
 import { Bricolage_Grotesque } from 'next/font/google';
 import {
-  Leaf,
   HelpCircle,
   ShieldCheck,
   X,
@@ -12,6 +11,7 @@ import {
   Clock,
   MapPin,
 } from 'lucide-react';
+import { SabtrackLogo } from '@/components/SabtrackLogo';
 
 // Same display font as the rest of the portal. The page components define
 // --font-display on their own wrapper, so the footer (which lives in the layout,
@@ -157,8 +157,8 @@ export const DashboardFooter: React.FC<DashboardFooterProps> = ({ className = ''
           {/* Left: brand, version and copyright */}
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 sm:justify-start">
             <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-[#0b5d3f] text-white shadow-sm">
-                <Leaf className="h-3.5 w-3.5" />
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white shadow-sm ring-1 ring-emerald-100">
+                <SabtrackLogo />
               </span>
               <span className={`${D} text-sm font-extrabold tracking-tight text-[#082f23]`}>SABTRACK</span>
               <span className="rounded-full bg-[#b6f23a]/40 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-900">

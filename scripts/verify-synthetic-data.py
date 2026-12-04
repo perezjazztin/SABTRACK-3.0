@@ -49,8 +49,10 @@ from app.modules.gamification.models import (
 )
 from app.modules.identity.models import User
 from app.modules.notifications.models import UserNotification
+from app.modules.reports.demo_evidence import DEMO_EVIDENCE_PREFIX, LEGACY_DEMO_PHOTO, UPLOAD_URL_PREFIX, load_demo_evidence
 from app.modules.reports.models import Report, ReportCategory, ReportStatus
 from app.modules.schedules.models import Schedule, ScheduleAdvisory
+from app.modules.storage.models import StoredImage
 
 spec = importlib.util.spec_from_file_location(
     "seed_synthetic_reports",
@@ -91,6 +93,23 @@ def verify_database_and_analytics(database_url: Optional[str] = None) -> Dict[st
         real_reports_cnt = db.scalar(select(func.count(Report.id)).where(Report.is_demo_data == False)) or 0
         print(f"[CHECK 2] Reports: Demo={len(demo_reports)}, Real={real_reports_cnt}")
         assert len(demo_reports) == 1200, f"Expected 1200 demo reports, got {len(demo_reports)}"
+
+        evidence_assets = load_demo_evidence()
+        verified_keys = set()
+        sample_reports = 0
+        for report in demo_reports:
+            url = report.photo_url
+            assert url and url != LEGACY_DEMO_PHOTO, f"Report {report.id} needs the demo evidence backfill"
+            if url.startswith(UPLOAD_URL_PREFIX + DEMO_EVIDENCE_PREFIX):
+                filename, _ = evidence_assets[report.category]
+                assert url == UPLOAD_URL_PREFIX + filename, f"Report {report.id} has the wrong category's sample"
+                key = f"upload/{filename}"
+                if key not in verified_keys:
+                    stored = db.get(StoredImage, key)
+                    assert stored and stored.content, f"Missing private image for {report.category.value}"
+                    verified_keys.add(key)
+                sample_reports += 1
+        print(f"[EVIDENCE] {sample_reports} reports reference {len(verified_keys)} private sample images")
 
         for r in demo_reports:
             c_dt = r.created_at.astimezone(timezone.utc) if r.created_at.tzinfo else r.created_at.replace(tzinfo=timezone.utc)

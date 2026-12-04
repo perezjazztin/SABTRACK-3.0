@@ -1,11 +1,14 @@
 from datetime import datetime, timezone
+from io import BytesIO
 
+from PIL import Image
 from sqlalchemy import select
 from starlette.testclient import TestClient
 
 from app.core.config import settings
 from app.modules.gamification.models import PointsLedger
 from app.modules.identity.models import User
+from app.modules.notifications.models import UserNotification
 from app.modules.reports.models import Report, ReportCategory, ReportStatus
 
 
@@ -17,6 +20,113 @@ def _login(client: TestClient, email: str, password: str = "TestSecretPassword12
     csrf_token = data["csrf_token"]
     session_cookie = res.cookies.get(settings.SESSION_COOKIE_NAME)
     return csrf_token, session_cookie
+
+
+def test_report_lifecycle_enforces_ownership_and_preserves_audit_and_analytics(client, db_session, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "STORAGE_UPLOAD_DIR", tmp_path)
+    payload = {
+        "category": "ILLEGAL_DUMPING", "title": "Example incident",
+        "description": "Discarded materials found along the creek.", "location_text": "Near the creek",
+        "latitude": 13.94, "longitude": 121.16, "photo_url": "https://example.test/photo.jpg",
+    }
+
+    def login(email):
+        csrf, _ = _login(client, email)
+        return {"X-CSRF-Token": csrf}
+
+    def create(headers):
+        response = client.post("/api/v1/reports", headers=headers, json=payload)
+        assert response.status_code == 201
+        return response.json()
+
+    def metrics():
+        response = client.get("/api/v1/analytics/overview")
+        assert response.status_code == 200
+        body = response.json()
+        return body["total_reports"], body["open_reports"], body["resolved_reports"]
+
+    resident = login("resident@sabtrack.test")
+    editable, duplicate, original, reviewed = [create(resident) for _ in range(4)]
+    editable_path, duplicate_path, original_path, reviewed_path = [
+        f"/api/v1/reports/{report['id']}" for report in (editable, duplicate, original, reviewed)
+    ]
+    edit_data = {key: payload[key] for key in ("title", "description", "category", "location_text")}
+    edit_data.update(title="Corrected incident title", location_text="Across the bridge", category="OVERFLOWING_BIN")
+    assert client.patch(editable_path, json=edit_data).status_code == 403
+    assert client.patch(editable_path, headers=resident, json={**edit_data, "photo_url": "/api/v1/uploads/u999_other.jpg"}).status_code == 422
+
+    fixture = BytesIO()
+    Image.new("RGB", (18, 18)).save(fixture, format="JPEG")
+    photo = client.post("/api/v1/uploads", headers=resident, files={"file": ("replacement.jpg", fixture.getvalue(), "image/jpeg")})
+    assert photo.status_code == 201
+    updated = client.patch(editable_path, headers=resident, json={**edit_data, "photo_url": photo.json()["file_url"]})
+    assert updated.status_code == 200
+    record = updated.json()
+    for field in ("id", "created_at", "resident_id"):
+        assert record[field] == editable[field]
+    assert record["photo_url"] == photo.json()["file_url"]
+    assert client.get(record["photo_url"]).status_code == 200
+    assert record["latitude"] is None and record["longitude"] is None
+    assert record["status_history"][0]["action"] == "EDITED"
+    assert record["status_history"][0]["changed_by_role"] == "RESIDENT"
+
+    owner = db_session.scalar(select(User).where(User.email == "resident@sabtrack.test"))
+    db_session.add(User(email="another@sabtrack.test", full_name="Another Resident", hashed_password=owner.hashed_password))
+    db_session.commit()
+    other = login("another@sabtrack.test")
+    assert client.patch(editable_path, headers=other, json=edit_data).status_code == 404
+    assert client.post(editable_path + "/withdraw", headers=other, json={"reason": "DUPLICATE"}).status_code == 404
+
+    staff = login("staff@sabtrack.test")
+    assert client.post(duplicate_path + "/archive", headers=staff, json={"reason": "DUPLICATE"}).status_code == 403
+    assert client.patch(reviewed_path + "/status", headers=staff, json={"status": "UNDER_REVIEW"}).status_code == 200
+    assert client.patch(original_path + "/status", headers=staff, json={"status": "RESOLVED"}).status_code == 200
+    ledger_ids = db_session.scalars(select(PointsLedger.id).order_by(PointsLedger.id)).all()
+    assert ledger_ids
+
+    resident = login("resident@sabtrack.test")
+    assert client.patch(reviewed_path, headers=resident, json=edit_data).status_code == 409
+    assert client.post(reviewed_path + "/withdraw", headers=resident, json={"reason": "DUPLICATE"}).status_code == 409
+    assert client.post(editable_path + "/withdraw", headers=resident, json={"reason": "OTHER"}).status_code == 422
+    withdrawn = client.post(editable_path + "/withdraw", headers=resident, json={"reason": "INCORRECT_INFORMATION"})
+    assert withdrawn.status_code == 200
+    assert withdrawn.json()["status_history"][0]["action"] == "WITHDRAWN"
+    assert editable["id"] not in {item["id"] for item in client.get("/api/v1/reports/my").json()["items"]}
+
+    staff = login("staff@sabtrack.test")
+    assert client.patch(reviewed_path + "/status", headers=staff, json={"status": "SUBMITTED"}).status_code == 200
+    pending = db_session.scalars(select(UserNotification).where(
+        UserNotification.entity_type == "report", UserNotification.entity_id == str(editable["id"]),
+        UserNotification.is_read.is_(False),
+    )).all()
+    assert pending == []
+    assert client.get(editable_path).status_code == 403
+    assert client.get("/api/v1/reports?scope=inactive").status_code == 403
+
+    resident = login("resident@sabtrack.test")
+    assert client.patch(reviewed_path, headers=resident, json=edit_data).status_code == 409
+    admin = login("admin@sabtrack.test")
+    assert metrics() == (3, 2, 1)
+    assert client.post(duplicate_path + "/archive", headers=admin, json={"reason": "DUPLICATE", "duplicate_of_id": duplicate["id"]}).status_code == 422
+    archived = client.post(duplicate_path + "/archive", headers=admin, json={"reason": "DUPLICATE", "duplicate_of_id": original["id"]})
+    assert archived.status_code == 200
+    audit = archived.json()["status_history"][0]
+    assert audit["action"] == "ARCHIVED" and audit["previous_status"] == "SUBMITTED" and audit["changed_by_role"] == "BARANGAY_ADMIN"
+    assert archived.json()["duplicate_of_id"] == original["id"]
+    assert metrics() == (2, 1, 1)
+    assert client.patch(duplicate_path + "/status", headers=admin, json={"status": "RESOLVED"}).status_code == 409
+    assert client.post(original_path + "/archive", headers=admin, json={"reason": "ADMINISTRATIVE_CORRECTION"}).status_code == 200
+    assert metrics() == (2, 1, 1)
+    assert client.get("/api/v1/reports").json()["total"] == 1
+    assert client.get("/api/v1/reports?scope=inactive").json()["total"] == 3
+    dashboard = client.get("/api/v1/reports?include_metrics=true").json()
+    assert (dashboard["total"], dashboard["valid_total"], dashboard["valid_resolved"]) == (1, 2, 1)
+    restored = client.post(duplicate_path + "/restore", headers=admin, json={"reason": "Confirmed independent incident"})
+    assert restored.status_code == 200
+    assert restored.json()["status"] == "SUBMITTED" and restored.json()["disposition"] is None
+    assert restored.json()["status_history"][0]["action"] == "RESTORED"
+    assert metrics() == (3, 2, 1)
+    assert db_session.scalars(select(PointsLedger.id).order_by(PointsLedger.id)).all() == ledger_ids
 
 
 def test_resident_can_submit_waste_report(client: TestClient):

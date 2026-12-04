@@ -17,6 +17,7 @@ os.environ.setdefault("DISABLE_SQLALCHEMY_CEXT", "1")
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "apps", "api")))
 
 from app.core.config import settings
+from app.modules.reports.demo_evidence import backfill_demo_evidence
 
 
 def _load_script(name: str, filename: str):
@@ -80,10 +81,16 @@ def main() -> None:
         action="store_true",
         help="Check prerequisites and report planned actions without writing to the database.",
     )
-    parser.add_argument(
+    maintenance = parser.add_mutually_exclusive_group()
+    maintenance.add_argument(
         "--clean",
         action="store_true",
         help="Safely remove synthetic demonstration records while preserving real accounts and records.",
+    )
+    maintenance.add_argument(
+        "--backfill-evidence",
+        action="store_true",
+        help="Attach sample images to existing synthetic reports with missing or legacy photo references.",
     )
     parser.add_argument(
         "--verify",
@@ -92,6 +99,18 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+
+    if args.backfill_evidence:
+        engine, sessions = _seed_reports._create_session_factory(args.database_url)
+        try:
+            with sessions.begin() as db:
+                counts = backfill_demo_evidence(db, dry_run=args.dry_run)
+            print(f"{'Would update' if args.dry_run else 'Updated'} {sum(counts.values())} synthetic reports.")
+            for category, count in counts.items():
+                print(f"  {category}: {count}")
+        finally:
+            engine.dispose()
+        return
 
     if settings.ENVIRONMENT.lower() == "production":
         raise RuntimeError("Refusing demonstration data operation when ENVIRONMENT=production.")

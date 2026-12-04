@@ -523,7 +523,7 @@ export default function ResidentSchedulesPage() {
       const updated = { ...subscribedScheduleIds };
       let firstMessage: string | undefined;
       let firstError: unknown;
-      let deliveryFailed = false;
+      let deliveryMessage: string | undefined;
       let failed = 0;
 
       for (let i = 0; i < results.length; i += 1) {
@@ -531,7 +531,9 @@ export default function ResidentSchedulesPage() {
         if (result.status === 'fulfilled') {
           updated[notifyGroup.items[i].id] = result.value.recipient_email;
           firstMessage = firstMessage ?? result.value.message;
-          deliveryFailed ||= result.value.confirmation_sent === false;
+          if (result.value.confirmation_sent === false) {
+            deliveryMessage ??= result.value.message;
+          }
         } else {
           failed += 1;
           firstError = firstError ?? result.reason;
@@ -545,10 +547,12 @@ export default function ResidentSchedulesPage() {
         // Storage quota
       }
 
-      if (failed === 0 && deliveryFailed) {
+      if (failed === 0 && deliveryMessage) {
         setNotificationFeedback({
           type: 'error',
-          message: 'Subscription saved, but SABTRACK could not send every confirmation email.',
+          message: notifyGroup.items.length === 1
+            ? deliveryMessage
+            : 'Subscriptions saved. Some confirmation emails were not submitted for delivery.',
         });
       } else if (failed === 0) {
         setNotificationFeedback({

@@ -6,7 +6,9 @@ from app.modules.announcements.models import Announcement
 from app.modules.areas.models import Area
 from app.modules.gamification.models import ParticipationClaim, PointsLedger, TransactionType
 from app.modules.identity.models import User
+from app.modules.reports.demo_evidence import LEGACY_DEMO_PHOTO, backfill_demo_evidence
 from app.modules.reports.models import Report, ReportCategory, ReportStatus
+from app.modules.storage.models import StoredImage
 
 
 def _load_script(name: str, filename: str):
@@ -18,6 +20,62 @@ def _load_script(name: str, filename: str):
 
 
 _seed_reports = _load_script("seed_reports_test", "seed-synthetic-reports.py")
+
+
+def test_backfill_preserves_records_and_protects_shared_demo_evidence(client, db_session):
+    owner = db_session.scalar(select(User).where(User.email == "resident@sabtrack.test"))
+    other = User(email="other-demo@sabtrack.test", full_name="Other Demo", hashed_password=owner.hashed_password)
+    db_session.add(other)
+    db_session.flush()
+
+    reports = [
+        Report(
+            resident_id=resident_id, category=category, title="Existing demonstration report",
+            description="Preserve this description", location_text="Existing area", photo_url=photo,
+            is_demo_data=is_demo,
+        )
+        for resident_id, category, photo, is_demo in (
+            (owner.id, ReportCategory.ILLEGAL_DUMPING, LEGACY_DEMO_PHOTO, True),
+            (owner.id, ReportCategory.ILLEGAL_DUMPING, None, True),
+            (owner.id, ReportCategory.OVERFLOWING_BIN, LEGACY_DEMO_PHOTO, True),
+            (other.id, ReportCategory.ILLEGAL_DUMPING, LEGACY_DEMO_PHOTO, False),
+            (other.id, ReportCategory.ILLEGAL_DUMPING, "/api/v1/uploads/existing.jpg", True),
+        )
+    ]
+    db_session.add_all(reports)
+    db_session.commit()
+    original_updated_at = [report.updated_at for report in reports]
+    assert sum(backfill_demo_evidence(db_session, dry_run=True).values()) == 3
+    assert db_session.scalar(select(func.count()).select_from(StoredImage)) == 0
+    assert sum(backfill_demo_evidence(db_session).values()) == 3
+    db_session.commit()
+    assert sum(backfill_demo_evidence(db_session).values()) == 0
+    assert db_session.scalar(select(func.count()).select_from(StoredImage)) == 2
+    assert [report.updated_at for report in reports] == original_updated_at
+    assert reports[0].photo_url == reports[1].photo_url != reports[2].photo_url
+    assert reports[3].photo_url == LEGACY_DEMO_PHOTO
+    assert reports[4].photo_url == "/api/v1/uploads/existing.jpg"
+    url = reports[0].photo_url
+
+    assert client.get(url).status_code == 401
+    for email in (owner.email, "staff@sabtrack.test", "admin@sabtrack.test"):
+        assert client.post("/api/v1/auth/login", json={"email": email, "password": "TestSecretPassword123!"}).status_code == 200
+        response = client.get(url)
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/jpeg"
+        assert response.headers["cache-control"] == "private, no-store"
+
+    # A genuine report with a forged reference cannot grant access to sample evidence.
+    reports[3].photo_url = url
+    db_session.commit()
+    login = client.post("/api/v1/auth/login", json={"email": other.email, "password": "TestSecretPassword123!"})
+    assert login.status_code == 200
+    assert client.get(url).status_code == 403
+    forged = client.post("/api/v1/reports", headers={"X-CSRF-Token": login.json()["csrf_token"]}, json={
+        "category": "ILLEGAL_DUMPING", "title": "Genuine report", "description": "A real report requires original evidence.",
+        "location_text": "A curb", "photo_url": url,
+    })
+    assert forged.status_code == 422
 
 
 def test_seed_demo_reproducible_idempotent_and_preserves_existing_records(db_session):

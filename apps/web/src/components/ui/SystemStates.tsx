@@ -12,7 +12,6 @@ import {
   FileSearch,
   Home,
   Inbox,
-  Leaf,
   Lock,
   LogIn,
   LogOut,
@@ -21,6 +20,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { SabtrackLogo } from '@/components/SabtrackLogo';
 import styles from './SystemStates.module.css';
 
 const displayFont = Bricolage_Grotesque({
@@ -376,8 +376,8 @@ export function PortalNavigationSkeleton({
         className="mx-auto my-12 w-full max-w-md rounded-3xl border border-emerald-900/10 bg-white/95 p-8 shadow-sm space-y-5"
       >
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
-            <Leaf className="h-5 w-5 animate-pulse" aria-hidden="true" />
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white ring-1 ring-emerald-100">
+            <SabtrackLogo className="motion-safe:animate-pulse" />
           </div>
           <div className="space-y-1.5 flex-1">
             <p className="text-sm font-bold text-slate-800">{label}</p>

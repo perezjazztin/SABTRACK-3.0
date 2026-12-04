@@ -38,6 +38,14 @@ class EmailService:
             return "live_smtp"
         return "unconfigured" if settings.VERCEL or settings.ENVIRONMENT == "production" else "dev_simulator"
 
+    def delivery_mode_for(self, to_email: str) -> str:
+        domain = to_email.strip().lower().rpartition("@")[2]
+        if domain.endswith((".test", ".local", ".invalid", ".localhost", ".example")) or domain in {
+            "example.com", "example.org", "example.net",
+        }:
+            return "unconfigured" if settings.VERCEL or settings.ENVIRONMENT == "production" else "dev_simulator"
+        return self.delivery_mode
+
     # Injects notification content into an official LGU memorandum HTML template.
     def render_base_email(
         self,
@@ -260,14 +268,8 @@ class EmailService:
             logger.warning("Email dispatch skipped: invalid recipient '%s'", to_email)
             return False
 
-        # Non-routable test/development domains (RFC 2606 / RFC 6761)
-        domain = clean_to.split("@")[-1] if "@" in clean_to else ""
-        is_test_domain = (
-            domain.endswith((".test", ".local", ".invalid", ".localhost", ".example"))
-            or domain in ("example.com", "example.org", "example.net")
-        )
-
-        if self.delivery_mode == "resend" and not is_test_domain:
+        mode = self.delivery_mode_for(clean_to)
+        if mode == "resend":
             payload = {
                 "from": self._get_sender(),
                 "to": [clean_to],
@@ -294,7 +296,7 @@ class EmailService:
 
         # Live SMTP sending branch (strictly for real, routable domains)
         smtp_user = (settings.SMTP_USER or "").strip()
-        if settings.SMTP_ENABLED and smtp_user and settings.SMTP_PASSWORD and not is_test_domain:
+        if mode in {"live_smtp", "resend"} and settings.SMTP_ENABLED and smtp_user and settings.SMTP_PASSWORD:
             try:
                 msg = EmailMessage()
                 msg["Subject"] = subject
@@ -328,7 +330,7 @@ class EmailService:
                 return False
 
         if settings.VERCEL or settings.ENVIRONMENT == "production":
-            logger.warning("Email delivery unavailable for mode %s or recipient domain", self.delivery_mode)
+            logger.warning("Email delivery unavailable for mode %s or recipient domain", mode)
             return False
 
         # Offline / Dev Simulation Branch (Zero Cost, No Credentials Needed)

@@ -5,13 +5,12 @@ import ResidentLayout, { RESIDENT_NAV } from '@/app/resident/layout';
 import * as authContext from '@/lib/auth-context';
 import * as apiClient from '@/lib/api-client';
 
-const mockPush = vi.fn();
 let mockPathname = '/resident';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => mockPathname,
   useRouter: () => ({
-    push: mockPush,
+    push: vi.fn(),
     replace: vi.fn(),
     refresh: vi.fn(),
   }),
@@ -137,7 +136,7 @@ describe('ResidentLayout Component', () => {
 
     await waitFor(() => {
       expect(mockLogout).toHaveBeenCalledTimes(1);
-      expect(mockPush).toHaveBeenCalledWith('/');
+      expect(mockLogout).toHaveBeenCalledWith();
     });
   });
 

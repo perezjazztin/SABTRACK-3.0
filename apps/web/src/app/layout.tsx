@@ -1,10 +1,13 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Figtree, Bricolage_Grotesque } from 'next/font/google';
 import { AuthProvider } from '@/lib/auth-context';
 import { Header } from '@/components/Header';
 import { Footer } from '@/components/Footer';
 import { EcoBotWidget } from '@/components/EcoBotWidget';
 import { EcoBotSlotProvider } from '@/components/auth/EcoBotSlot';
+import {
+  SABTRACK_APPLE_ICON, SABTRACK_BROWSER_ICON, SABTRACK_DESCRIPTION, SABTRACK_FAVICON, SABTRACK_NAME, SABTRACK_THEME_COLOR,
+} from '@/lib/branding';
 import './globals.css';
 
 const figtree = Figtree({
@@ -19,10 +22,19 @@ const bricolage = Bricolage_Grotesque({
 });
 
 export const metadata: Metadata = {
-  title: 'SABTRACK 3.0 — A Digital Solid Waste Management and Community Engagement Platform for Barangay Sabang',
-  description:
-    'A Digital Solid Waste Management and Community Engagement Platform for Barangay Sabang, Lipa City, Batangas.',
+  title: { default: SABTRACK_NAME, template: `%s | ${SABTRACK_NAME}` },
+  applicationName: SABTRACK_NAME,
+  description: SABTRACK_DESCRIPTION,
+  icons: {
+    icon: [
+      { url: SABTRACK_BROWSER_ICON, type: 'image/png', sizes: '512x512' },
+      { url: SABTRACK_FAVICON, type: 'image/x-icon', sizes: '16x16 32x32 48x48' },
+    ],
+    apple: { url: SABTRACK_APPLE_ICON, sizes: '180x180', type: 'image/png' },
+  },
 };
+
+export const viewport: Viewport = { themeColor: SABTRACK_THEME_COLOR };
 
 // Root application layout injecting global authentication provider and persistent UI chrome.
 export default function RootLayout({

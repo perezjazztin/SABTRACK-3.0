@@ -88,6 +88,7 @@ export default function AdminOverviewPage() {
   const basePath = getPersonnelBasePath(pathname, user?.role);
   const [loading, setLoading] = useState(true);
   const [reports, setReports] = useState<WasteReport[]>([]);
+  const [reportMetrics, setReportMetrics] = useState({ total: 0, resolved: 0 });
   const [claims, setClaims] = useState<ClaimItem[]>([]);
   const [advisories, setAdvisories] = useState<AdvisoryItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
@@ -103,14 +104,18 @@ export default function AdminOverviewPage() {
     try {
       const [reportsRes, claimsRes, advisoriesRes, schedulesRes, announcementsRes] =
         await Promise.allSettled([
-          getAllReports(),
+          getAllReports({ includeMetrics: true }),
           getAllClaims(),
           getAdvisories(),
           getSchedules(),
           getAnnouncements(),
         ]);
 
-      if (reportsRes.status === 'fulfilled') setReports(reportsRes.value.items || []);
+      if (reportsRes.status === 'fulfilled') {
+        const { items, valid_total, valid_resolved } = reportsRes.value;
+        setReports(items);
+        setReportMetrics({ total: valid_total ?? items.length, resolved: valid_resolved ?? items.filter((report) => report.status === 'RESOLVED').length });
+      }
       if (claimsRes.status === 'fulfilled') setClaims(claimsRes.value || []);
       if (advisoriesRes.status === 'fulfilled') setAdvisories(advisoriesRes.value.items || []);
       if (schedulesRes.status === 'fulfilled') setSchedules(schedulesRes.value.items || []);
@@ -130,7 +135,7 @@ export default function AdminOverviewPage() {
   const actionableReports = useMemo(
     () =>
       reports
-        .filter((r) => ['SUBMITTED', 'UNDER_REVIEW', 'IN_PROGRESS'].includes(r.status))
+        .filter((r) => !r.disposition && ['SUBMITTED', 'UNDER_REVIEW', 'IN_PROGRESS'].includes(r.status))
         .sort((a, b) => {
           const prioDiff = TRIAGE_PRIORITY[a.status] - TRIAGE_PRIORITY[b.status];
           if (prioDiff !== 0) return prioDiff;
@@ -140,24 +145,16 @@ export default function AdminOverviewPage() {
   );
 
   const submittedReportsCount = useMemo(
-    () => reports.filter((r) => r.status === 'SUBMITTED').length,
+    () => reports.filter((r) => !r.disposition && r.status === 'SUBMITTED').length,
     [reports]
   );
 
   const activeInvestigationCount = useMemo(
-    () => reports.filter((r) => ['UNDER_REVIEW', 'IN_PROGRESS'].includes(r.status)).length,
+    () => reports.filter((r) => !r.disposition && ['UNDER_REVIEW', 'IN_PROGRESS'].includes(r.status)).length,
     [reports]
   );
 
-  const resolvedReports = useMemo(
-    () => reports.filter((r) => r.status === 'RESOLVED'),
-    [reports]
-  );
-
-  const resolutionRatePct = useMemo(
-    () => (reports.length > 0 ? Math.round((resolvedReports.length / reports.length) * 1000) / 10 : null),
-    [reports.length, resolvedReports.length]
-  );
+  const resolutionRatePct = reportMetrics.total > 0 ? Math.round((reportMetrics.resolved / reportMetrics.total) * 1000) / 10 : null;
 
   const pendingClaims = useMemo(
     () =>
@@ -273,7 +270,7 @@ export default function AdminOverviewPage() {
           hint={
             loading && reports.length === 0
               ? 'Loading report volume…'
-              : `${reports.length} total reports logged`
+              : `${reportMetrics.total} valid reports logged`
           }
           icon={FileCheck2}
           tone="sky"

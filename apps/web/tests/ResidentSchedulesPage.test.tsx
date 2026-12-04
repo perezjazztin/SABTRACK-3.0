@@ -13,6 +13,7 @@ vi.mock('@/lib/use-realtime-sync', () => ({
 describe('ResidentSchedulesPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
 
     vi.spyOn(authContext, 'useAuth').mockReturnValue({
       user: {
@@ -129,9 +130,13 @@ describe('ResidentSchedulesPage', () => {
     expect(notifyButtons.length).toBeGreaterThan(0);
   });
 
-  it('opens reminder modal and registers email notification on submit', async () => {
+  it.each([
+    { confirmationSent: true, message: 'Subscription saved. Confirmation email submitted for delivery.' },
+    { confirmationSent: false, message: 'Subscription saved. Confirmation saved as a local email preview only.' },
+  ])('shows the recorded confirmation result when confirmation_sent is $confirmationSent', async ({ confirmationSent, message }) => {
     const notifyMock = vi.spyOn(apiClient, 'subscribeScheduleNotification').mockResolvedValue({
-      message: 'Reminder notification registered! Automated reminder will be sent to resident.test@sabtrack.local.',
+      message,
+      confirmation_sent: confirmationSent,
       schedule_id: 101,
       recipient_email: 'resident.test@sabtrack.local',
       day_of_week: 'MONDAY',
@@ -166,7 +171,7 @@ describe('ResidentSchedulesPage', () => {
       expect(notifyMock).toHaveBeenCalledWith(101, 'resident.test@sabtrack.local');
     });
 
-    expect(await screen.findByText(/Reminder notification registered!/i)).toBeInTheDocument();
+    expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
   it('can toggle between Table View and Card Grid view', async () => {
