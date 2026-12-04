@@ -27,6 +27,35 @@ ALLOWED_IMAGE_TYPES = {
 SAFE_FILENAME_REGEX = re.compile(r"^[a-zA-Z0-9_\-]+\.(jpg|jpeg|png|webp)$", re.IGNORECASE)
 
 
+def _to_rgb_for_jpeg(image: Image.Image) -> Image.Image:
+    """Converts non-RGB/alpha images to opaque white-backed RGB for JPEG encoding."""
+    if image.mode in ("RGBA", "LA", "PA") or (image.mode == "P" and "transparency" in image.info):
+        rgba = image.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.split()[3])
+        return background
+    if image.mode not in ("RGB", "L"):
+        return image.convert("RGB")
+    return image
+
+
+def _save_sanitized_bytes(image: Image.Image, save_format: str) -> bytes:
+    """Serializes an image without EXIF or ICC metadata."""
+    buffer = io.BytesIO()
+    if save_format == "PNG":
+        image.save(buffer, format="PNG", optimize=True, icc_profile=None)
+    else:
+        image.save(buffer, format=save_format, quality=85, exif=b"", icc_profile=None)
+    return buffer.getvalue()
+
+
+def _supabase_storage_config() -> tuple[str, str, str]:
+    base = (os.getenv("SUPABASE_URL") or settings.SUPABASE_URL or "").strip().rstrip("/")
+    key = (os.getenv("SUPABASE_STORAGE_SERVICE_ROLE_KEY") or settings.SUPABASE_STORAGE_SERVICE_ROLE_KEY or "").strip()
+    bucket = (os.getenv("EVIDENCE_STORAGE_BUCKET") or settings.EVIDENCE_STORAGE_BUCKET or "report-evidence").strip()
+    return base, key, bucket
+
+
 # Service managing secure image upload, sanitization, EXIF stripping, and protected file serving.
 class StorageService:
     """Handles secure file validation, EXIF metadata stripping, and storage."""
@@ -36,8 +65,8 @@ class StorageService:
     async def sanitize_and_save_image(file: UploadFile, owner_id: int | None = None, *, db: Session) -> Dict[str, str]:
         """Validates, strips all EXIF metadata, and saves an uploaded image."""
         # 1. Content-Type check against allowed MIME list
-        content_type = file.content_type or ""
-        if content_type.lower() not in ALLOWED_IMAGE_TYPES:
+        content_type = (file.content_type or "").split(";")[0].strip().lower()
+        if content_type not in ALLOWED_IMAGE_TYPES:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Unsupported file type '{content_type}'. Only JPEG, PNG, and WebP images are allowed.",
@@ -81,18 +110,21 @@ class StorageService:
                     ext = ".webp"
                     save_format = "WEBP"
 
-                # Convert mode if necessary for JPEG
                 clean_img = ImageOps.exif_transpose(img)
-                if save_format == "JPEG" and img.mode in ("RGBA", "P"):
-                    clean_img = clean_img.convert("RGB")
+                if save_format == "JPEG":
+                    clean_img = _to_rgb_for_jpeg(clean_img)
 
-                # Generate secure UUID filename (scoped with uploader ID for ownership checks)
-                unique_id = uuid.uuid4()
-                filename = f"u{owner_id}_{unique_id}{ext}" if owner_id is not None else f"{unique_id}{ext}"
                 if settings.VERCEL:
                     clean_img.thumbnail((1600, 1600))
-                buffer = io.BytesIO()
-                clean_img.save(buffer, format=save_format, quality=85, exif=b"", icc_profile=None)
+                clean_img.info.clear()
+                image_bytes = _save_sanitized_bytes(clean_img, save_format)
+
+                # PNG/WebP re-encoding can exceed Vercel's 4MB cap; fall back to JPEG when needed.
+                if settings.VERCEL and len(image_bytes) > settings.MAX_UPLOAD_SIZE_BYTES and save_format != "JPEG":
+                    ext = ".jpg"
+                    save_format = "JPEG"
+                    clean_img = _to_rgb_for_jpeg(clean_img)
+                    image_bytes = _save_sanitized_bytes(clean_img, "JPEG")
 
         except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as err:
             logger.warning("Rejected invalid image upload: %s", err)
@@ -101,7 +133,8 @@ class StorageService:
                 detail="Uploaded file is corrupt or not a valid image.",
             )
 
-        image_bytes = buffer.getvalue()
+        unique_id = uuid.uuid4()
+        filename = f"u{owner_id}_{unique_id}{ext}" if owner_id is not None else f"{unique_id}{ext}"
         media_type = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}[ext]
         if settings.VERCEL and len(image_bytes) > settings.MAX_UPLOAD_SIZE_BYTES:
             raise HTTPException(413, "Please upload a smaller image.")
@@ -115,26 +148,29 @@ class StorageService:
                     raise
                 logger.warning("Saving evidence in Postgres after object storage failed")
 
-        if not uploaded_remotely and settings.VERCEL:
-            db.add(StoredImage(key=f"upload/{filename}", content=image_bytes))
-            db.commit()
-        elif not uploaded_remotely:
-            try:
-                settings.STORAGE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-                (settings.STORAGE_UPLOAD_DIR / filename).write_bytes(image_bytes)
-            except OSError:
-                logger.exception("Could not write sanitized evidence photo")
-                raise HTTPException(503, "Evidence photo storage is unavailable.")
+        if not uploaded_remotely:
+            if not settings.VERCEL:
+                try:
+                    settings.STORAGE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+                    (settings.STORAGE_UPLOAD_DIR / filename).write_bytes(image_bytes)
+                except OSError:
+                    logger.exception("Could not write sanitized evidence photo")
+                    raise HTTPException(503, "Evidence photo storage is unavailable.")
+            # Also persist in StoredImage so localhost uploads remain viewable on the shared website DB.
+            if settings.VERCEL or len(image_bytes) <= 8 * 1024 * 1024:
+                db.add(StoredImage(key=f"upload/{filename}", content=image_bytes))
+                db.commit()
 
         return {"file_url": f"{settings.API_V1_STR}/uploads/{filename}", "filename": filename}
 
     @staticmethod
     def remote_storage_configured() -> bool:
-        return bool(
-            os.getenv("SUPABASE_URL", "").startswith("https://")
-            and os.getenv("SUPABASE_STORAGE_SERVICE_ROLE_KEY")
-            and (settings.VERCEL or os.getenv("EVIDENCE_STORAGE_BUCKET"))
+        base, key, bucket_env = (
+            (os.getenv("SUPABASE_URL") or settings.SUPABASE_URL or "").strip(),
+            (os.getenv("SUPABASE_STORAGE_SERVICE_ROLE_KEY") or settings.SUPABASE_STORAGE_SERVICE_ROLE_KEY or "").strip(),
+            (os.getenv("EVIDENCE_STORAGE_BUCKET") or settings.EVIDENCE_STORAGE_BUCKET or "").strip(),
         )
+        return bool(base.startswith("https://") and key and (settings.VERCEL or bucket_env))
 
     @staticmethod
     def _request_object(
@@ -142,9 +178,7 @@ class StorageService:
     ) -> httpx.Response:
         if not filename or not SAFE_FILENAME_REGEX.fullmatch(filename):
             raise HTTPException(400, "Invalid filename format.")
-        base = os.getenv("SUPABASE_URL", "").rstrip("/")
-        key = os.getenv("SUPABASE_STORAGE_SERVICE_ROLE_KEY", "")
-        bucket = os.getenv("EVIDENCE_STORAGE_BUCKET", "report-evidence")
+        base, key, bucket = _supabase_storage_config()
         if not base.startswith("https://") or not key:
             raise HTTPException(503, "Evidence photo storage is not configured.")
         headers = {"apikey": key, "Authorization": f"Bearer {key}"}

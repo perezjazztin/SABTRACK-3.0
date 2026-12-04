@@ -1,5 +1,5 @@
 import { ChatQueryRequest, ChatQueryResponse, QuickPromptItem } from '@/types/chatbot';
-import { API_BASE_URL, SAME_ORIGIN_API } from './config';
+import { API_BASE_URL } from './config';
 import { HealthResponse } from '@/types/api';
 import { LoginCredentials, SessionUserResponse, RegisterPayload, User } from '@/types/auth';
 import {
@@ -282,27 +282,44 @@ export async function registerResident(payload: RegisterPayload): Promise<User> 
 /**
  * Upload and scan government ID (Step 1 & 2).
  */
+const UPLOADABLE_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
 async function fitImageForUpload(file: File, maxBytes: number, reencode = false): Promise<File> {
-  if (!reencode && (!SAME_ORIGIN_API || file.size <= maxBytes)) return file;
+  const needsNormalization = !UPLOADABLE_IMAGE_MIMES.has(file.type.toLowerCase());
+  if (!reencode && !needsNormalization && file.size <= maxBytes) return file;
+
+  if (typeof createImageBitmap !== 'function') {
+    if (file.size <= maxBytes) return file;
+    throw new ApiClientError('Could not resize the image. Please choose a smaller photo.');
+  }
 
   const bitmap = await createImageBitmap(file).catch(() => {
     throw new ApiClientError('Could not read the photo. Try a smaller JPEG, PNG, or WebP.');
   });
   try {
     const canvas = document.createElement('canvas');
-    const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-
     const context = canvas.getContext('2d');
     if (!context) throw new ApiClientError('Could not resize the image. Please choose a smaller photo.');
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 
-    const resized = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-    if (!resized || resized.size > maxBytes) throw new ApiClientError('Please choose a smaller photo.');
-    return new File([resized], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+    const attempts: [number, number][] = [
+      [1800, 0.85],
+      [1600, 0.72],
+      [1280, 0.6],
+    ];
+    for (const [maxDim, quality] of attempts) {
+      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+      const resized = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (resized && resized.size <= maxBytes) {
+        return new File([resized], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+      }
+    }
+    throw new ApiClientError('Please choose a smaller photo.');
   } finally {
     bitmap.close();
   }
@@ -823,7 +840,7 @@ export async function uploadEvidencePhoto(
 ): Promise<{ file_url: string; filename: string }> {
   const url = `${API_BASE_URL}/api/v1/uploads`;
   const formData = new FormData();
-  const imageBudget = 4 * 1024 * 1024;
+  const imageBudget = 3.5 * 1024 * 1024;
   const prepared = await fitImageForUpload(file, imageBudget);
   formData.append('file', prepared);
 
@@ -874,12 +891,15 @@ export async function uploadEvidencePhoto(
     if (
       !isRetry &&
       prepared === file &&
-      response.status === 400 &&
-      error.message === 'Uploaded file is corrupt or not a valid image.' &&
+      (response.status === 400 || response.status === 413) &&
       typeof createImageBitmap === 'function'
     ) {
-      const jpeg = await fitImageForUpload(file, imageBudget, true);
-      return uploadEvidencePhoto(jpeg, true);
+      try {
+        const jpeg = await fitImageForUpload(file, imageBudget, true);
+        return await uploadEvidencePhoto(jpeg, true);
+      } catch {
+        // Fall through to surface the original server error if client conversion fails.
+      }
     }
 
     handleUnauthorizedResponse(response.status, '/api/v1/uploads');

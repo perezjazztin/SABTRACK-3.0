@@ -118,4 +118,23 @@ describe('ImageUpload Component', () => {
     fireEvent.click(removeBtn);
     expect(onChangeMock).toHaveBeenCalledWith('');
   });
+
+  it('accepts valid image extensions even when browser leaves file.type empty', async () => {
+    const onChangeMock = vi.fn();
+    vi.spyOn(apiClient, 'uploadEvidencePhoto').mockResolvedValueOnce({
+      file_url: '/api/v1/uploads/mobile-photo.jpg',
+      filename: 'mobile-photo.jpg',
+    });
+
+    const { container } = render(<ImageUpload onChange={onChangeMock} />);
+    const file = new File(['dummy-image-content'], 'IMG_001.JPG', { type: '' });
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(apiClient.uploadEvidencePhoto).toHaveBeenCalledWith(file);
+      expect(onChangeMock).toHaveBeenCalledWith('/api/v1/uploads/mobile-photo.jpg');
+    });
+  });
 });

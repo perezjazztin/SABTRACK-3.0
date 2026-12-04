@@ -101,7 +101,11 @@ def get_uploaded_image(
     elif ext == ".webp":
         media_type = "image/webp"
 
-    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    headers = {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": f'inline; filename="{filename}"',
+    }
     if stored:
         return Response(stored.content, media_type=media_type, headers=headers)
     if remote_enabled:

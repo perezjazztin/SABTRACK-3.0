@@ -60,6 +60,9 @@ class Settings(BaseSettings):
         default=30 * 1024 * 1024,  # 30 MB
         description="Maximum allowed image upload size in bytes"
     )
+    SUPABASE_URL: Optional[str] = None
+    SUPABASE_STORAGE_SERVICE_ROLE_KEY: Optional[str] = None
+    EVIDENCE_STORAGE_BUCKET: Optional[str] = None
 
     # Email & Notification Settings (100% Free via Gmail SMTP or Local Dev Simulator)
     SMTP_ENABLED: bool = Field(default=False, description="Enable real SMTP email dispatching")

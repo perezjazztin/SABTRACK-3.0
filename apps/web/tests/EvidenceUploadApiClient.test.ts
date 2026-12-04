@@ -38,4 +38,31 @@ describe('Evidence upload recovery', () => {
     expect(retry.type).toBe('image/jpeg');
     expect(close).toHaveBeenCalledOnce();
   });
+
+  it('normalizes HEIC camera photos to JPEG before uploading', async () => {
+    setCsrfToken('test-csrf');
+    const file = new File(['heic-bytes'], 'camera.heic', { type: 'image/heic' });
+    const close = vi.fn();
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 120, height: 80, close }));
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      () => ({ fillRect: vi.fn(), drawImage: vi.fn() }) as unknown as CanvasRenderingContext2D
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => {
+      callback(new Blob(['clean-jpeg'], { type: 'image/jpeg' }));
+    });
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        filename: 'u1_camera.jpg',
+        file_url: '/api/v1/uploads/u1_camera.jpg',
+      }), { status: 201 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(uploadEvidencePhoto(file)).resolves.toHaveProperty('filename', 'u1_camera.jpg');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const uploaded = fetchMock.mock.calls[0][1].body.get('file') as File;
+    expect(uploaded.name).toBe('camera.jpg');
+    expect(uploaded.type).toBe('image/jpeg');
+    expect(close).toHaveBeenCalledOnce();
+  });
 });
