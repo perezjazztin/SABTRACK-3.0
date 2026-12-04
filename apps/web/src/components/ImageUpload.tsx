@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Camera, Upload, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { ApiClientError, uploadEvidencePhoto, resolveImageUrl } from '@/lib/api-client';
 import { InlineSystemNotice } from '@/components/ui/SystemStates';
@@ -26,9 +26,14 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
   // State tracking upload progress and client-side validation errors.
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [imgError, setImgError] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadPending = useRef(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [value]);
 
   const displayHelperText =
     helperText ??
@@ -38,9 +43,18 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
     if (disabled || uploadPending.current) return;
     setError(null);
 
-    // Validate MIME
-    const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
-    if (!validTypes.includes(file.type)) {
+    // Validate MIME (allow empty MIME on mobile/drag-drop when filename has a supported image extension)
+    const validTypes = new Set([
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp',
+      'image/heic',
+      'image/heif',
+    ]);
+    const mime = file.type.toLowerCase();
+    const hasValidExt = /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name);
+    if (mime ? !validTypes.has(mime) : !hasValidExt) {
       setError('Unsupported file type. Please upload a JPEG, PNG, or WebP image.');
       return;
     }
@@ -118,13 +132,20 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
         <div className="relative rounded-lg border border-slate-200 bg-slate-50 p-2.5 transition-all">
           <div className="flex items-center gap-3">
             <div className="relative h-16 w-16 flex-shrink-0 overflow-hidden rounded-md border border-slate-300 bg-slate-200">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={resolveImageUrl(value)}
-                alt="Uploaded evidence preview"
-                className="h-full w-full object-cover"
-                crossOrigin="use-credentials"
-              />
+              {imgError ? (
+                <div className="flex h-full w-full items-center justify-center text-[10px] font-medium text-slate-500">
+                  Preview N/A
+                </div>
+              ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={resolveImageUrl(value)}
+                  alt="Uploaded evidence preview"
+                  className="h-full w-full object-cover"
+                  crossOrigin="use-credentials"
+                  onError={() => setImgError(true)}
+                />
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
@@ -145,6 +166,9 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
         </div>
       ) : (
         <div
+          onClick={() => {
+            if (!disabled && !uploading) inputRef.current?.click();
+          }}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
@@ -157,7 +181,7 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
           <input
             ref={inputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif"
             capture="environment"
             className="hidden"
             onChange={handleInputChange}
@@ -168,7 +192,10 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
             type="button"
             disabled={disabled || uploading}
             aria-busy={uploading}
-            onClick={() => inputRef.current?.click()}
+            onClick={(e) => {
+              e.stopPropagation();
+              inputRef.current?.click();
+            }}
             className="mb-1 flex min-h-11 items-center gap-2 rounded-lg px-2 text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700"
           >
             <Camera className="h-5 w-5 text-emerald-700" aria-hidden="true" />

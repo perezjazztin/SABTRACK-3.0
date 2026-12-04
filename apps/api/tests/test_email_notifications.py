@@ -112,7 +112,7 @@ def test_live_smtp_dispatch_with_mock(monkeypatch):
 
 
 def test_schedule_notification_endpoint_triggers_email(client, test_area, tmp_path, monkeypatch):
-    """Verifies POST /api/v1/schedules/{id}/notify triggers background email creation."""
+    """Verifies POST /api/v1/schedules/{id}/notify reports whether the confirmation email was sent."""
     monkeypatch.setattr(settings, "SMTP_ENABLED", False)
     monkeypatch.setattr(settings, "STORAGE_EMAIL_DIR", tmp_path)
 
@@ -147,6 +147,7 @@ def test_schedule_notification_endpoint_triggers_email(client, test_area, tmp_pa
     )
     assert res_notif.status_code == 200
     assert res_notif.json()["recipient_email"] == target_email
+    assert res_notif.json()["confirmation_sent"] is True
 
     # 3. Verify preview email was created in storage
     files = list(tmp_path.glob("*.html"))
@@ -415,3 +416,119 @@ def test_public_environmental_inquiry_rejects_blank_fields(client):
         },
     )
     assert res.status_code == 400
+
+
+def test_resend_uses_verified_sender_and_reply_to(monkeypatch):
+    import httpx
+
+    from app.core.config import settings
+    from app.modules.notifications.service import EmailService
+
+    monkeypatch.setattr(settings, "VERCEL", True)
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "SMTP_FROM_EMAIL", "notifications@sabtrack.test")
+
+    def post(url, *, headers, json, timeout):
+        assert url == "https://api.resend.com/emails"
+        assert headers["Authorization"] == "Bearer test-key"
+        assert json["from"].endswith("<notifications@sabtrack.test>")
+        assert json["to"] == ["resident@sabtrack.ph"]
+        assert json["reply_to"] == "desk@sabtrack.ph"
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    assert EmailService().send_email(
+        "resident@sabtrack.ph", "Test", "<p>Test</p>", reply_to="desk@sabtrack.ph"
+    )
+
+
+def test_synthetic_example_domain_skips_live_resend_and_smtp(monkeypatch):
+    import httpx
+
+    from app.modules.notifications.service import EmailService
+
+    monkeypatch.setattr(settings, "VERCEL", True)
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "SMTP_FROM_EMAIL", "notifications@sabtrack.test")
+    monkeypatch.setattr(settings, "SMTP_ENABLED", True)
+    monkeypatch.setattr(settings, "SMTP_USER", "sabtrack@gmail.com")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "pw")
+
+    with patch.object(httpx, "post") as mock_post, patch("smtplib.SMTP") as mock_smtp:
+        assert EmailService().send_email("resident.001@sabtrack.example", "Test", "<p>Body</p>") is False
+        mock_post.assert_not_called()
+        mock_smtp.assert_not_called()
+
+
+def test_resend_failure_falls_back_to_smtp_when_configured(monkeypatch):
+    import httpx
+
+    from app.modules.notifications.service import EmailService
+
+    monkeypatch.setattr(settings, "VERCEL", True)
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "SMTP_FROM_EMAIL", "notifications@sabtrack.test")
+    monkeypatch.setattr(settings, "SMTP_ENABLED", True)
+    monkeypatch.setattr(settings, "SMTP_USER", "sabtrack@gmail.com")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "mock-app-password")
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setattr(settings, "SMTP_PORT", 587)
+    monkeypatch.setattr(settings, "SMTP_USE_TLS", True)
+
+    def fail_post(*args, **kwargs):
+        raise httpx.HTTPError("403 forbidden")
+
+    monkeypatch.setattr(httpx, "post", fail_post)
+    with patch("smtplib.SMTP") as mock_smtp_class:
+        mock_server = MagicMock()
+        mock_smtp_class.return_value.__enter__.return_value = mock_server
+
+        assert EmailService().send_email("resident@gmail.com", "Test", "<p>Body</p>") is True
+        mock_server.send_message.assert_called_once()
+
+
+def test_vercel_sends_announcement_and_report_emails_inline(client, monkeypatch):
+    from fastapi import BackgroundTasks
+
+    monkeypatch.setattr(settings, "VERCEL", True)
+    monkeypatch.setattr(BackgroundTasks, "add_task", lambda *args, **kwargs: pytest.fail("BackgroundTasks skipped on Vercel"))
+
+    ann_calls = []
+    rep_calls = []
+    monkeypatch.setattr(email_service, "send_announcement_broadcast", lambda **kw: ann_calls.append(kw) or 1)
+    monkeypatch.setattr(email_service, "send_report_status_update", lambda **kw: rep_calls.append(kw) or True)
+
+    client.post("/api/v1/auth/login", json={"email": "resident@sabtrack.test", "password": TEST_PASSWORD})
+    res_csrf = client.cookies.get(settings.CSRF_COOKIE_NAME)
+    rep_res = client.post(
+        "/api/v1/reports",
+        json={
+            "category": ReportCategory.UNCOLLECTED_GARBAGE.value,
+            "title": "Inline email report test",
+            "description": "Bags left at corner",
+            "location_text": "Purok 1",
+            "photo_url": "/api/v1/uploads/inline.jpg",
+        },
+        headers={"X-CSRF-Token": res_csrf},
+    )
+    assert rep_res.status_code == 201
+    rep_id = rep_res.json()["id"]
+
+    client.post("/api/v1/auth/login", json={"email": "staff@sabtrack.test", "password": TEST_PASSWORD})
+    staff_csrf = client.cookies.get(settings.CSRF_COOKIE_NAME)
+
+    ann_res = client.post(
+        "/api/v1/announcements",
+        json={"title": "Inline Vercel Notice", "content": "Details here", "category": "GENERAL"},
+        headers={"X-CSRF-Token": staff_csrf},
+    )
+    assert ann_res.status_code == 201
+    assert len(ann_calls) == 1
+
+    upd_res = client.patch(
+        f"/api/v1/reports/{rep_id}/status",
+        json={"status": ReportStatus.IN_PROGRESS.value, "remarks": "Crew dispatched"},
+        headers={"X-CSRF-Token": staff_csrf},
+    )
+    assert upd_res.status_code == 200
+    assert len(rep_calls) == 1

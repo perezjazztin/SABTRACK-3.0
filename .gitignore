@@ -46,7 +46,7 @@ yarn-error.log*
 *.sqlite3
 *.db
 uploads/
-storage/
+/apps/api/storage/
 *.log
 
 # IDE & AI Assistant Files

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     VERSION: str = "3.0.0"
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = Field(default="development", description="Runtime environment")
+    VERCEL: bool = False
 
     # PostgreSQL Database URL using modern psycopg 3.x driver
     DATABASE_URL: str = Field(
@@ -59,9 +60,14 @@ class Settings(BaseSettings):
         default=30 * 1024 * 1024,  # 30 MB
         description="Maximum allowed image upload size in bytes"
     )
+    SUPABASE_URL: Optional[str] = None
+    SUPABASE_STORAGE_SERVICE_ROLE_KEY: Optional[str] = None
+    EVIDENCE_STORAGE_BUCKET: Optional[str] = None
 
     # Email & Notification Settings (100% Free via Gmail SMTP or Local Dev Simulator)
     SMTP_ENABLED: bool = Field(default=False, description="Enable real SMTP email dispatching")
+    RESEND_API_KEY: Optional[str] = None
+    CRON_SECRET: Optional[str] = None
     SMTP_HOST: str = Field(default="smtp.gmail.com", description="SMTP server hostname")
     SMTP_PORT: int = Field(default=587, description="SMTP server port (587 for TLS, 465 for SSL)")
     SMTP_USER: Optional[str] = Field(default=None, description="Sender email address")
@@ -84,10 +90,17 @@ class Settings(BaseSettings):
         description="Comma-separated list of Gemini API keys for zero-cost quota rotation"
     )
 
-    # Post-validation hook to automatically enforce HTTPS-only cookies in production.
     @model_validator(mode="after")
-    def adjust_secure_cookie(self) -> "Settings":
-        if self.ENVIRONMENT.lower() == "production" and not self.SESSION_COOKIE_SECURE:
+    def configure_runtime(self) -> "Settings":
+        for scheme in ("postgres://", "postgresql://"):
+            if self.DATABASE_URL.startswith(scheme):
+                self.DATABASE_URL = "postgresql+psycopg://" + self.DATABASE_URL[len(scheme):]
+                break
+        # Vercel can omit system environment variables from the Python process.
+        self.VERCEL = self.VERCEL or _API_DIR.is_relative_to(Path("/var/task"))
+        if self.VERCEL:
+            self.MAX_UPLOAD_SIZE_BYTES = min(self.MAX_UPLOAD_SIZE_BYTES, 4 * 1024 * 1024)
+        if self.VERCEL or self.ENVIRONMENT.lower() == "production":
             self.SESSION_COOKIE_SECURE = True
         return self
 

@@ -5,6 +5,7 @@ from app.modules.notifications.service import email_service
 from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import Permission, UserRole, has_permission
 from app.core.deps import get_current_user, require_permission, verify_csrf
@@ -331,10 +332,9 @@ def update_report_status(
         "resident_id": report.resident_id,
     })
 
-    # Dispatch email advisory to resident in background
+    # Dispatch email advisory to resident (inline on serverless so response return does not freeze delivery)
     if report.resident and report.resident.email:
-        background_tasks.add_task(
-            email_service.send_report_status_update,
+        status_email_kwargs = dict(
             to_email=report.resident.email,
             resident_name=report.resident.full_name,
             report_id=report.id,
@@ -343,5 +343,9 @@ def update_report_status(
             remarks=payload.remarks or payload.admin_notes,
             category=report.category.value if report.category else None,
         )
+        if settings.VERCEL:
+            email_service.send_report_status_update(**status_email_kwargs)
+        else:
+            background_tasks.add_task(email_service.send_report_status_update, **status_email_kwargs)
 
     return _to_report_read(report)

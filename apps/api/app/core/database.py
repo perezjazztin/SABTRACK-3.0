@@ -1,7 +1,7 @@
 from typing import Any, Dict, Generator
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
@@ -17,16 +17,13 @@ connect_args = {}
 if "sqlite" in settings.DATABASE_URL:
     connect_args = {"check_same_thread": False}
 elif "psycopg" in settings.DATABASE_URL:
-    connect_args = {"connect_timeout": 3}
-    # Supabase's transaction pooler does not support prepared statements.
-    if make_url(settings.DATABASE_URL).port == 6543:
-        connect_args["prepare_threshold"] = None
-
+    connect_args = {"connect_timeout": 5, "prepare_threshold": None}
 
 engine = create_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,
     connect_args=connect_args,
+    **({"poolclass": NullPool} if settings.VERCEL else {}),
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

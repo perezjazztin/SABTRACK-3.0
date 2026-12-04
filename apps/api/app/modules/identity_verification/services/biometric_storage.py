@@ -6,6 +6,10 @@ from fastapi import HTTPException
 from app.core.logging import logger
 
 
+def remote_biometric_storage_configured() -> bool:
+    return bool(os.getenv("SUPABASE_URL", "").startswith("https://") and os.getenv("SUPABASE_STORAGE_SERVICE_ROLE_KEY"))
+
+
 def _object_url(key: str) -> tuple[str, dict[str, str]]:
     base = os.environ.get("SUPABASE_URL", "").rstrip("/")
     secret = os.environ.get("SUPABASE_STORAGE_SERVICE_ROLE_KEY", "")

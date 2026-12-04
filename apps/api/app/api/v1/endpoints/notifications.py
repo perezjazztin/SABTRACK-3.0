@@ -166,6 +166,7 @@ def send_test_email_endpoint(
             detail="A valid recipient email address is required.",
         )
 
+    mode = email_service.delivery_mode
     subject = "[SABTRACK Test] Email Notification System Diagnostic"
     preheader = "Testing SABTRACK 3.0 notification dispatch system."
     body_html = f"""
@@ -173,7 +174,7 @@ def send_test_email_endpoint(
       <p>This is a successful test email dispatched by <strong>{current_user.full_name}</strong> ({current_user.role.value}).</p>
       <div class="card-box">
         <p style="margin: 0 0 6px 0; font-weight: bold; color: #0F5132;">SYSTEM STATUS</p>
-        <p style="margin: 4px 0;"><strong>Active Mode:</strong> {'Live SMTP (' + settings.SMTP_HOST + ')' if settings.SMTP_ENABLED and settings.SMTP_USER else 'Offline Local Preview Simulator'}</p>
+        <p style="margin: 4px 0;"><strong>Active Mode:</strong> {mode}</p>
         <p style="margin: 4px 0;"><strong>Recipient:</strong> {target_email}</p>
         <p style="margin: 4px 0;"><strong>Platform:</strong> SABTRACK 3.0 • Barangay Sabang</p>
       </div>
@@ -181,12 +182,12 @@ def send_test_email_endpoint(
     full_html = email_service.render_base_email("Diagnostic Test Email", preheader, body_html)
     sent = email_service.send_email(target_email, subject, full_html)
 
-    mode = "live_smtp" if settings.SMTP_ENABLED and settings.SMTP_USER else "dev_simulator"
-    msg = (
-        f"Test email successfully dispatched via live SMTP to {target_email}."
-        if mode == "live_smtp"
-        else f"Test email generated in offline simulator and saved to {settings.STORAGE_EMAIL_DIR}."
-    )
+    if not sent:
+        msg = "Email delivery failed. Check the sender configuration and API logs."
+    elif mode == "dev_simulator":
+        msg = f"Test email generated in offline simulator and saved to {settings.STORAGE_EMAIL_DIR}."
+    else:
+        msg = f"Test email sent to {target_email}."
 
     return TestEmailResponse(
         success=sent,

@@ -2,15 +2,15 @@ import secrets
 from hashlib import sha256
 from hmac import compare_digest
 from datetime import datetime, timezone, timedelta, date
-from typing import Dict, List, Optional
+from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core.database import get_db
 from app.core.config import settings
+from app.modules.storage.models import StoredImage
 from app.core.security import hash_token
-from app.core.logging import logger
 from app.modules.identity_verification.models import (
     IdentityVerification,
     SupportedIdType,
@@ -24,10 +24,7 @@ from app.modules.identity_verification.schemas import (
 from app.modules.identity_verification.services.ocr_service import IdOcrService
 from app.modules.identity_verification.services.face_matching_service import FaceMatchingService
 
-from app.modules.identity_verification.services.biometric_storage import save_template, template_key
-
 router = APIRouter()
-
 
 def _calculate_age(dob_str: str | None) -> int | None:
     if not dob_str:
@@ -64,7 +61,7 @@ async def scan_government_id(
     ocr_service = IdOcrService()
     extracted = ocr_service.extract_id_data(content, id_type, back_bytes=back_content)
 
-    if not extracted.is_readable:
+    if not extracted.is_readable or (settings.VERCEL and extracted.id_number == "PHIL-DEMO-0001"):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Uploaded ID is unreadable or blurry: {extracted.details} Please upload a clear photo with even lighting.",
@@ -80,7 +77,7 @@ async def scan_government_id(
     existing_record = db.execute(
         select(IdentityVerification).where(
             IdentityVerification.id_number_hash == extracted.id_number_hash
-        )
+        ).with_for_update()
     ).scalar_one_or_none()
 
     if existing_record and existing_record.user_id is not None:
@@ -102,6 +99,11 @@ async def scan_government_id(
 
     if existing_record:
         verification = existing_record
+        previous_hash = verification.verification_token_hash
+        if previous_hash:
+            db.execute(delete(StoredImage).where(StoredImage.key.in_([
+                f"id/{previous_hash}", f"pending-face/{previous_hash}", f"pending-pose/{previous_hash}"
+            ])))
         verification.id_type = id_type
         verification.id_number_masked = extracted.id_number_masked
         verification.ocr_full_name = extracted.full_name
@@ -125,9 +127,15 @@ async def scan_government_id(
             status=VerificationStatus.PENDING,
             verification_token_hash=hash_token(temp_verification_id),
             token_expires_at=expires_at,
-            is_demo_data=True,
+            is_demo_data=False,
         )
         db.add(verification)
+    db.execute(delete(StoredImage).where(StoredImage.expires_at <= datetime.now(timezone.utc)))
+    db.add(StoredImage(
+        key=f"id/{hash_token(temp_verification_id)}",
+        content=ocr_service.strip_exif_metadata(content),
+        expires_at=expires_at,
+    ))
     db.commit()
 
     age = _calculate_age(extracted.dob)
@@ -158,7 +166,7 @@ async def scan_government_id(
 async def verify_face_biometrics(
     temp_verification_id: str = Form(...),
     live_face: UploadFile = File(...),
-    original_id: UploadFile = File(...),
+    original_id: Optional[UploadFile] = File(None),
     additional_faces: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
 ) -> VerifyFaceResponse:
@@ -178,7 +186,7 @@ async def verify_face_biometrics(
         select(IdentityVerification).where(
             IdentityVerification.verification_token_hash == temp_hash,
             IdentityVerification.status.in_([VerificationStatus.PENDING, VerificationStatus.REJECTED]),
-        )
+        ).with_for_update()
     ).scalar_one_or_none()
 
     if not verification:
@@ -192,15 +200,29 @@ async def verify_face_biometrics(
     if expires and expires.tzinfo is None:
         expires = expires.replace(tzinfo=timezone.utc)
     if expires and now > expires:
+        if expired_image := db.get(StoredImage, f"id/{temp_hash}"):
+            db.delete(expired_image)
+            db.commit()
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
             detail="Verification session has timed out (15 minute limit). Please rescan your ID.",
         )
 
-    id_bytes = await original_id.read()
-    _, separator, expected = temp_verification_id.rpartition(".")
-    if not id_bytes or not separator or not compare_digest(sha256(id_bytes).hexdigest(), expected):
-        raise HTTPException(400, "The ID image differs from the original scan. Please rescan your ID.")
+    id_image = db.get(StoredImage, f"id/{temp_hash}")
+    id_bytes = id_image.content if id_image else None
+
+    if not id_bytes and original_id:
+        candidate = await original_id.read()
+        _, separator, expected = temp_verification_id.rpartition(".")
+        if not candidate or not separator or not compare_digest(sha256(candidate).hexdigest(), expected):
+            raise HTTPException(400, "The ID image differs from the original scan. Please rescan your ID.")
+        id_bytes = IdOcrService.strip_exif_metadata(candidate)
+
+    if not id_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Original government ID image not found for this verification session. Please rescan your ID card.",
+        )
 
     matcher = FaceMatchingService()
     result = matcher.compare_faces(id_bytes, live_bytes, is_id_comparison=True)
@@ -218,16 +240,17 @@ async def verify_face_biometrics(
             detail=f"Face does not match the person shown on the uploaded ID. {result.details}",
         )
 
+    if id_image:
+        db.delete(id_image)
     raw_token = f"sab_ver_{secrets.token_urlsafe(32)}"
     token_hash = hash_token(raw_token)
-    save_template(template_key(verification.id, token_hash), live_bytes)
-    for index, pose in enumerate(additional_bytes_list, start=1):
-        save_template(template_key(verification.id, token_hash, index), pose)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
+    db.add(StoredImage(key=f"pending-face/{token_hash}", content=live_bytes, expires_at=expires_at))
 
     verification.status = VerificationStatus.VERIFIED
     verification.match_score = result.match_score
     verification.verification_token_hash = token_hash
-    verification.token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
+    verification.token_expires_at = expires_at
     db.commit()
 
     return VerifyFaceResponse(

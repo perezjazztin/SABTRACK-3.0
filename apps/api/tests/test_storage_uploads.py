@@ -1,4 +1,7 @@
 import io
+
+import httpx
+import pytest
 from pathlib import Path
 from PIL import Image
 from PIL.ExifTags import TAGS, GPSTAGS
@@ -221,3 +224,102 @@ def test_download_image_blocks_other_resident_allows_personnel(client: TestClien
         )
         assert res_p.status_code == 200
 
+
+
+@pytest.mark.parametrize("remote_unavailable", [False, True])
+def test_vercel_upload_is_downloadable_without_local_files(client, monkeypatch, tmp_path, remote_unavailable):
+    csrf_token, _ = _login(client)
+    monkeypatch.setattr(settings, "VERCEL", True)
+    monkeypatch.setattr(settings, "STORAGE_UPLOAD_DIR", tmp_path / "missing")
+    if remote_unavailable:
+        monkeypatch.setenv("SUPABASE_URL", "https://storage.example.test")
+        monkeypatch.setenv("SUPABASE_STORAGE_SERVICE_ROLE_KEY", "test-service-key")
+
+        def reject_storage_upload(method, url, **kwargs):
+            assert method == "POST"
+            assert url.startswith("https://storage.example.test/storage/v1/object/")
+            return httpx.Response(503)
+
+        monkeypatch.setattr(httpx, "request", reject_storage_upload)
+    else:
+        monkeypatch.delenv("SUPABASE_URL", raising=False)
+
+    uploaded = client.post(
+        "/api/v1/uploads",
+        files={"file": ("evidence.jpg", _create_image_with_exif(), "image/jpeg")},
+        headers={"x-csrf-token": csrf_token},
+    )
+    assert uploaded.status_code == 201
+    report = client.post(
+        "/api/v1/reports",
+        json={
+            "category": "ILLEGAL_DUMPING",
+            "title": "Waste dumped beside the creek",
+            "description": "Several bags were left by the footbridge.",
+            "location_text": "Creek footbridge",
+            "photo_url": uploaded.json()["file_url"],
+        },
+        headers={"x-csrf-token": csrf_token},
+    )
+    assert report.status_code == 201
+    downloaded = client.get(report.json()["photo_url"])
+    assert downloaded.status_code == 200
+    assert downloaded.headers["cache-control"] == "private, no-store"
+    assert not Image.open(io.BytesIO(downloaded.content)).getexif()
+    assert not settings.STORAGE_UPLOAD_DIR.exists()
+
+
+def test_localhost_upload_also_persists_in_stored_images_and_handles_cmyk_jpeg(client: TestClient, monkeypatch, tmp_path):
+    """Localhost uploads survive without local disk (shared DB) and non-RGB modes convert cleanly."""
+    csrf_token, session_cookie = _login(client)
+    monkeypatch.setattr(settings, "STORAGE_UPLOAD_DIR", tmp_path / "uploads")
+
+    buf = io.BytesIO()
+    Image.new("CMYK", (64, 64), color=(0, 128, 255, 0)).save(buf, format="JPEG")
+    res = client.post(
+        "/api/v1/uploads",
+        files={"file": ("cmyk.jpg", buf.getvalue(), "image/jpeg")},
+        headers={"x-csrf-token": csrf_token},
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    assert res.status_code == 201
+    filename = res.json()["filename"]
+    saved_path = settings.STORAGE_UPLOAD_DIR / filename
+    assert saved_path.exists()
+
+    # Simulate another instance (e.g., Vercel website) without the local file on disk
+    saved_path.unlink()
+    download_res = client.get(
+        f"/api/v1/uploads/{filename}",
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    assert download_res.status_code == 200
+    assert len(download_res.content) > 0
+
+
+def test_vercel_rgba_png_and_la_image_upload_succeed(client: TestClient, monkeypatch):
+    """RGBA PNGs on Vercel and grayscale+alpha images upload cleanly with EXIF stripped."""
+    csrf_token, session_cookie = _login(client)
+    monkeypatch.setattr(settings, "VERCEL", True)
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+
+    png_buf = io.BytesIO()
+    Image.new("RGBA", (80, 80), color=(10, 120, 60, 128)).save(png_buf, format="PNG")
+    res_png = client.post(
+        "/api/v1/uploads",
+        files={"file": ("evidence.png", png_buf.getvalue(), "image/png")},
+        headers={"x-csrf-token": csrf_token},
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    assert res_png.status_code == 201
+    assert res_png.json()["filename"].endswith(".png")
+
+    la_buf = io.BytesIO()
+    Image.new("LA", (80, 80), color=(200, 128)).save(la_buf, format="PNG")
+    res_la = client.post(
+        "/api/v1/uploads",
+        files={"file": ("grayscale_alpha.png", la_buf.getvalue(), "image/png")},
+        headers={"x-csrf-token": csrf_token},
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    assert res_la.status_code == 201

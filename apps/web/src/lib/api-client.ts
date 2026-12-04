@@ -1,5 +1,5 @@
 import { ChatQueryRequest, ChatQueryResponse, QuickPromptItem } from '@/types/chatbot';
-import { API_BASE_URL as CONFIGURED_API_BASE_URL } from './config';
+import { API_BASE_URL } from './config';
 import { HealthResponse } from '@/types/api';
 import { LoginCredentials, SessionUserResponse, RegisterPayload, User } from '@/types/auth';
 import {
@@ -22,10 +22,6 @@ import {
   ScanIdResponse,
   VerifyFaceResponse,
 } from '@/types/verification';
-const API_BASE_URL =
-  typeof window !== 'undefined' && process.env.NODE_ENV === 'production'
-    ? ''
-    : CONFIGURED_API_BASE_URL;
 
 // Custom error class capturing HTTP status codes and structured validation errors from backend.
 export class ApiClientError extends Error {
@@ -195,7 +191,7 @@ export async function apiFetch<T>(
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'Content-Type': 'application/json',
+    ...(!(options.body instanceof FormData) && { 'Content-Type': 'application/json' }),
     'Cache-Control': 'no-cache, no-store, must-revalidate',
     Pragma: 'no-cache',
   };
@@ -286,6 +282,66 @@ export async function registerResident(payload: RegisterPayload): Promise<User> 
 /**
  * Upload and scan government ID (Step 1 & 2).
  */
+const UPLOADABLE_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+async function fitImageForUpload(file: File, maxBytes: number, reencode = false): Promise<File> {
+  const needsNormalization = !UPLOADABLE_IMAGE_MIMES.has(file.type.toLowerCase());
+  if (!reencode && !needsNormalization && file.size <= maxBytes) return file;
+
+  if (typeof createImageBitmap !== 'function') {
+    if (file.size <= maxBytes) return file;
+    throw new ApiClientError('Could not resize the image. Please choose a smaller photo.');
+  }
+
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new ApiClientError('Could not read the photo. Try a smaller JPEG, PNG, or WebP.');
+  });
+  try {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) throw new ApiClientError('Could not resize the image. Please choose a smaller photo.');
+
+    const attempts: [number, number][] = [
+      [1800, 0.85],
+      [1600, 0.72],
+      [1280, 0.6],
+    ];
+    for (const [maxDim, quality] of attempts) {
+      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+      const resized = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (resized && resized.size <= maxBytes) {
+        return new File([resized], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+      }
+    }
+    throw new ApiClientError('Please choose a smaller photo.');
+  } finally {
+    bitmap.close();
+  }
+}
+
+export async function enrollResidentFace(
+  password: string,
+  idType: SupportedIdType,
+  front: File,
+  liveFace: Blob,
+  back?: File,
+): Promise<{ message: string }> {
+  const form = new FormData();
+  const idPhotoBudget = 1536 * 1024;
+  form.append('password', password);
+  form.append('id_type', idType);
+  form.append('id_front', await fitImageForUpload(front, idPhotoBudget));
+  if (back) form.append('id_back', await fitImageForUpload(back, idPhotoBudget));
+  form.append('live_face', liveFace, 'live-face.jpg');
+  return apiFetch('/api/v1/auth/face-enrollment', { method: 'POST', body: form });
+}
+
 export async function scanGovernmentId(
   file: File,
   idType: SupportedIdType,
@@ -293,9 +349,10 @@ export async function scanGovernmentId(
 ): Promise<ScanIdResponse> {
   const formData = new FormData();
   formData.append('id_type', idType);
-  formData.append('file', file);
+  const photoBudget = (backFile ? 2 : 4) * 1024 * 1024;
+  formData.append('file', await fitImageForUpload(file, photoBudget));
   if (backFile) {
-    formData.append('back_file', backFile);
+    formData.append('back_file', await fitImageForUpload(backFile, photoBudget));
   }
 
   const res = await fetchWithFeedback(`${API_BASE_URL}/api/v1/identity-verification/scan-id`, {
@@ -312,12 +369,10 @@ export async function scanGovernmentId(
 export async function verifyFaceBiometrics(
   tempVerificationId: string,
   liveFaceBlob: Blob,
-  additionalFaces: Blob[] | undefined,
-  originalId: File
+  additionalFaces?: Blob[]
 ): Promise<VerifyFaceResponse> {
   const formData = new FormData();
   formData.append('temp_verification_id', tempVerificationId);
-  formData.append('original_id', originalId);
   formData.append('live_face', liveFaceBlob, 'live_face.jpg');
   if (additionalFaces && additionalFaces.length > 0) {
     additionalFaces.forEach((blob, idx) => {
@@ -792,7 +847,9 @@ export async function uploadEvidencePhoto(
 ): Promise<{ file_url: string; filename: string }> {
   const url = `${API_BASE_URL}/api/v1/uploads`;
   const formData = new FormData();
-  formData.append('file', file);
+  const imageBudget = 3.5 * 1024 * 1024;
+  const prepared = await fitImageForUpload(file, imageBudget);
+  formData.append('file', prepared);
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -835,6 +892,20 @@ export async function uploadEvidencePhoto(
         }
       } catch {
         // Fall through
+      }
+    }
+
+    if (
+      !isRetry &&
+      prepared === file &&
+      (response.status === 400 || response.status === 413) &&
+      typeof createImageBitmap === 'function'
+    ) {
+      try {
+        const jpeg = await fitImageForUpload(file, imageBudget, true);
+        return await uploadEvidencePhoto(jpeg, true);
+      } catch {
+        // Fall through to surface the original server error if client conversion fails.
       }
     }
 

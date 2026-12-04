@@ -1,16 +1,21 @@
 import asyncio
 import os
+import secrets
+from datetime import datetime, timezone
 os.environ.setdefault("DISABLE_SQLALCHEMY_CEXT", "1")
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from sqlalchemy import delete, text
+from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
-from app.core.database import SessionLocal
+from app.core.database import SessionLocal, get_db
+from app.modules.storage.models import StoredImage
 from app.core.logging import setup_logging, logger
 from app.core.errors import (
     http_exception_handler,
@@ -36,6 +41,8 @@ def _run_schedule_reminder_tick() -> None:
     """Executes one synchronous pass of due day-before and on-day schedule reminders."""
     db = SessionLocal()
     try:
+        db.execute(delete(StoredImage).where(StoredImage.expires_at <= datetime.now(timezone.utc)))
+        db.commit()
         dispatch_due_schedule_reminders(db)
     finally:
         db.close()
@@ -59,6 +66,10 @@ async def lifespan(app: FastAPI):
     """Application lifespan manager."""
     setup_logging()
     logger.info("Initializing %s v%s (%s)", settings.PROJECT_NAME, settings.VERSION, settings.ENVIRONMENT)
+    if settings.VERCEL:
+        logger.info("Serverless runtime active. Scheduled maintenance runs through the cron endpoint.")
+        yield
+        return
     try:
         # Ensures local filesystem directories exist for file uploads and offline email simulation.
         settings.STORAGE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -129,3 +140,20 @@ def root():
         "docs_url": f"{settings.API_V1_STR}/docs",
         "health_url": f"{settings.API_V1_STR}/health",
     }
+
+
+@app.get("/internal/scheduled-maintenance", include_in_schema=False)
+def scheduled_maintenance(
+    authorization: str = Header(default=""),
+    db: Session = Depends(get_db),
+):
+    secret = settings.CRON_SECRET
+    if not secret or not secrets.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    db.execute(delete(StoredImage).where(StoredImage.expires_at <= datetime.now(timezone.utc)))
+    db.commit()
+    if db.get_bind().dialect.name == "postgresql":
+        if not db.scalar(text("SELECT pg_try_advisory_xact_lock(262040301)")):
+            return {"status": "already running"}
+    return dispatch_due_schedule_reminders(db)

@@ -318,8 +318,8 @@ def subscribe_schedule_reminder(
     user_id: Optional[int] = None,
     resident_name: Optional[str] = None,
     now_local: Optional[datetime] = None,
-) -> Tuple[ScheduleNotificationSubscription, str, date]:
-    """Persists reminder subscription and determines immediate email stage (DAY_BEFORE, ON_DAY, or CONFIRMED)."""
+) -> Tuple[ScheduleNotificationSubscription, str, date, bool]:
+    """Save the subscription and send its first email before reporting the result."""
     clean_email = recipient_email.strip().lower()
     sub = db.scalar(
         select(ScheduleNotificationSubscription).where(
@@ -351,13 +351,11 @@ def subscribe_schedule_reminder(
     if tomorrow.weekday() == target_wd:
         if sub.last_day_before_sent_for_date != tomorrow:
             stage, target_date = "DAY_BEFORE", tomorrow
-            sub.last_day_before_sent_for_date = tomorrow
         else:
             stage, target_date = "CONFIRMED", tomorrow
     elif today.weekday() == target_wd and not _is_past_collection_end(schedule.end_time, current):
         if sub.last_on_day_sent_for_date != today:
             stage, target_date = "ON_DAY", today
-            sub.last_on_day_sent_for_date = today
         else:
             stage, target_date = "CONFIRMED", today
     else:
@@ -365,8 +363,23 @@ def subscribe_schedule_reminder(
         stage, target_date = "CONFIRMED", _next_collection_date(schedule.day_of_week, search_start)
 
     db.commit()
-    db.refresh(sub)
-    return sub, stage, target_date
+    sent = email_service.send_schedule_reminder(
+        to_email=clean_email,
+        resident_name=resident_name,
+        day_of_week=schedule.day_of_week.value,
+        waste_type=schedule.waste_type.value,
+        collection_time=f"{schedule.start_time} - {schedule.end_time}",
+        area_name=schedule.area.name if schedule.area else "All Barangay Sectors",
+        reminder_stage=stage,
+        collection_date_str=target_date.strftime("%B %d, %Y"),
+    )
+    if sent and stage in ("DAY_BEFORE", "ON_DAY"):
+        if stage == "DAY_BEFORE":
+            sub.last_day_before_sent_for_date = target_date
+        else:
+            sub.last_on_day_sent_for_date = target_date
+        db.commit()
+    return sub, stage, target_date, sent
 
 
 def dispatch_due_schedule_reminders(
@@ -392,57 +405,64 @@ def dispatch_due_schedule_reminders(
     day_before_sent = 0
     on_day_sent = 0
 
-    for sub in subscriptions:
-        sched = sub.schedule
-        if not sched:
-            continue
+    try:
+        for sub in subscriptions:
+            sched = sub.schedule
+            if not sched:
+                continue
 
-        target_wd = DAY_TO_WEEKDAY[sched.day_of_week]
-        area_name = sched.area.name if sched.area else "All Barangay Sectors"
-        collection_time = f"{sched.start_time} - {sched.end_time}"
+            target_wd = DAY_TO_WEEKDAY[sched.day_of_week]
+            area_name = sched.area.name if sched.area else "All Barangay Sectors"
+            collection_time = f"{sched.start_time} - {sched.end_time}"
 
-        # 1. Day-before notification
-        if tomorrow.weekday() == target_wd and sub.last_day_before_sent_for_date != tomorrow:
-            sent = email_service.send_schedule_reminder(
-                to_email=sub.recipient_email,
-                resident_name=sub.resident_name,
-                day_of_week=sched.day_of_week.value,
-                waste_type=sched.waste_type.value,
-                collection_time=collection_time,
-                area_name=area_name,
-                reminder_stage="DAY_BEFORE",
-                collection_date_str=tomorrow.strftime("%B %d, %Y"),
+            # 1. Day-before notification
+            if tomorrow.weekday() == target_wd and sub.last_day_before_sent_for_date != tomorrow:
+                try:
+                    sent = email_service.send_schedule_reminder(
+                        to_email=sub.recipient_email,
+                        resident_name=sub.resident_name,
+                        day_of_week=sched.day_of_week.value,
+                        waste_type=sched.waste_type.value,
+                        collection_time=collection_time,
+                        area_name=area_name,
+                        reminder_stage="DAY_BEFORE",
+                        collection_date_str=tomorrow.strftime("%B %d, %Y"),
+                    )
+                    if sent:
+                        sub.last_day_before_sent_for_date = tomorrow
+                        day_before_sent += 1
+                except Exception as exc:
+                    logger.warning("Failed day-before reminder for %s: %s", sub.recipient_email, exc)
+
+            # 2. On-day notification (only before collection window closes)
+            if (
+                today.weekday() == target_wd
+                and sub.last_on_day_sent_for_date != today
+                and not _is_past_collection_end(sched.end_time, current)
+            ):
+                try:
+                    sent = email_service.send_schedule_reminder(
+                        to_email=sub.recipient_email,
+                        resident_name=sub.resident_name,
+                        day_of_week=sched.day_of_week.value,
+                        waste_type=sched.waste_type.value,
+                        collection_time=collection_time,
+                        area_name=area_name,
+                        reminder_stage="ON_DAY",
+                        collection_date_str=today.strftime("%B %d, %Y"),
+                    )
+                    if sent:
+                        sub.last_on_day_sent_for_date = today
+                        on_day_sent += 1
+                except Exception as exc:
+                    logger.warning("Failed on-day reminder for %s: %s", sub.recipient_email, exc)
+    finally:
+        if day_before_sent or on_day_sent:
+            db.commit()
+            logger.info(
+                "Dispatched schedule reminders: day_before=%s, on_day=%s",
+                day_before_sent,
+                on_day_sent,
             )
-            if sent:
-                sub.last_day_before_sent_for_date = tomorrow
-                day_before_sent += 1
-
-        # 2. On-day notification (only before collection window closes)
-        if (
-            today.weekday() == target_wd
-            and sub.last_on_day_sent_for_date != today
-            and not _is_past_collection_end(sched.end_time, current)
-        ):
-            sent = email_service.send_schedule_reminder(
-                to_email=sub.recipient_email,
-                resident_name=sub.resident_name,
-                day_of_week=sched.day_of_week.value,
-                waste_type=sched.waste_type.value,
-                collection_time=collection_time,
-                area_name=area_name,
-                reminder_stage="ON_DAY",
-                collection_date_str=today.strftime("%B %d, %Y"),
-            )
-            if sent:
-                sub.last_on_day_sent_for_date = today
-                on_day_sent += 1
-
-    if day_before_sent or on_day_sent:
-        db.commit()
-        logger.info(
-            "Dispatched schedule reminders: day_before=%s, on_day=%s",
-            day_before_sent,
-            on_day_sent,
-        )
 
     return {"day_before_sent": day_before_sent, "on_day_sent": on_day_sent}

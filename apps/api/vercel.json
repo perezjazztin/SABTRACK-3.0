@@ -1,0 +1,9 @@
+{
+  "framework": "fastapi",
+  "crons": [
+    {
+      "path": "/internal/scheduled-maintenance",
+      "schedule": "0 16 * * *"
+    }
+  ]
+}
