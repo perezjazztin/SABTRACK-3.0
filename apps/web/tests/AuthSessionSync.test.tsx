@@ -57,6 +57,10 @@ describe('Cross-tab Auth Session Sync & Resident Active Reports', () => {
   });
 
   it('re-syncs AuthContext when another browser tab switches session cookie', async () => {
+    vi.mocked(apiClient.getLeaderboard).mockResolvedValue([
+      { rank: 1, display_name: 'River Hero', total_points: 300, tier: 'Silver Eco-Warrior', verified_activities_count: 2, is_current_user: true },
+      { rank: 2, display_name: 'Civic Resident #2', total_points: 250, tier: 'Silver Eco-Warrior', verified_activities_count: 1, is_current_user: false },
+    ]);
     vi.mocked(apiClient.getMe)
       .mockResolvedValueOnce({
         user: {
@@ -121,6 +125,9 @@ describe('Cross-tab Auth Session Sync & Resident Active Reports', () => {
     await waitFor(() => {
       expect(screen.getByTestId('session-role')).toHaveTextContent('faithvalencia006@gmail.com:RESIDENT');
       expect(screen.getByText('uncollected waste')).toBeInTheDocument();
+      expect(screen.getByText('River Hero')).toBeInTheDocument();
+      expect(screen.getByText('Civic Resident #2')).toBeInTheDocument();
+      expect(screen.getByText('You')).toBeInTheDocument();
       expect(screen.getAllByText(/In Progress/i).length).toBeGreaterThanOrEqual(1);
     });
 

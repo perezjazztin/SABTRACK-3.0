@@ -178,4 +178,35 @@ describe('ResidentProfilePage Component', () => {
 
     expect(screen.getByText('+63 999 111 2222')).toBeInTheDocument();
   });
+
+  it('validates, saves, and resets the display name separately from the verified name', async () => {
+    const session = authContext.useAuth();
+    const saveDisplayName = vi.spyOn(apiClient, 'updateDisplayName').mockImplementation(async (_accountId, displayName) => {
+      session.user!.display_name = displayName;
+      return { display_name: displayName };
+    });
+    render(<ResidentProfilePage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Edit details/i }));
+    const displayName = screen.getByRole('textbox', { name: /Display Name/i });
+    expect(screen.getByLabelText('Verified legal name')).toBeDisabled();
+    expect(screen.getByLabelText('Verified legal name')).toHaveValue('Faith A. Valencia');
+    fireEvent.change(displayName, { target: { value: '<b>Alias</b>' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Use 2 to 32 characters');
+    expect(saveDisplayName).not.toHaveBeenCalled();
+
+    fireEvent.change(displayName, { target: { value: '  Niño  Verde ' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(saveDisplayName).toHaveBeenLastCalledWith(1, 'Niño Verde');
+    expect(session.refreshSession).toHaveBeenCalledWith(false);
+
+    fireEvent.click(screen.getByRole('button', { name: /Edit details/i }));
+    expect(screen.getByRole('textbox', { name: /Display Name/i })).toHaveValue('Niño Verde');
+    fireEvent.change(screen.getByRole('textbox', { name: /Display Name/i }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(saveDisplayName).toHaveBeenLastCalledWith(1, null);
+  });
 });

@@ -360,7 +360,7 @@ function Leaderboard({ entries, loading }: { entries: LeaderboardEntry[]; loadin
           {rows.map((e, i) => {
             const gap = me && me.rank > 5 && i === rows.length - 1;
             return (
-              <li key={e.resident_id}
+              <li key={e.rank}
                 className={`grid grid-cols-[2rem_1fr_auto] items-center gap-3 rounded-2xl px-3 py-2.5 ${e.is_current_user ? 'bg-emerald-50 ring-1 ring-emerald-200' : 'bg-slate-50/70'} ${gap ? 'mt-3' : ''}`}>
                 <span className="flex justify-center">
                   {e.rank <= 3 ? <Trophy className={`h-5 w-5 ${RANK_TROPHY[e.rank - 1]}`} aria-label={`Rank ${e.rank}`} /> : <span className="text-sm font-bold text-slate-500">#{e.rank}</span>}
@@ -374,7 +374,6 @@ function Leaderboard({ entries, loading }: { entries: LeaderboardEntry[]; loadin
                       <span className="truncate text-sm font-bold text-slate-900">{e.display_name}</span>
                       {e.is_current_user && <span className="rounded-full bg-emerald-200/70 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">You</span>}
                     </span>
-                    <span className="block truncate text-[11px] text-slate-500">{e.purok_name}</span>
                   </span>
                 </span>
                 <span className="text-sm font-extrabold text-slate-900 tabular-nums">

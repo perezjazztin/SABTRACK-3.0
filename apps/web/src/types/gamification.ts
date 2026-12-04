@@ -171,9 +171,7 @@ export interface RedemptionRequest {
 
 export interface LeaderboardEntry {
   rank: number;
-  resident_id: number;
   display_name: string;
-  purok_name: string;
   total_points: number;
   tier: string;
   verified_activities_count: number;

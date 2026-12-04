@@ -560,7 +560,7 @@ function ResidentPointsContent() {
                   const iconTone = first ? 'bg-amber-400 text-white' : e.rank === 2 ? 'bg-slate-400 text-white' : 'bg-orange-400 text-white';
                   return (
                     <div
-                      key={e.resident_id}
+                      key={e.rank}
                       className={`relative rounded-3xl border p-4 text-center ${tone} ${first ? 'order-1 sm:order-2 sm:pb-7 sm:pt-5' : e.rank === 2 ? 'order-2 sm:order-1' : 'order-3'} ${e.is_current_user ? 'ring-2 ring-emerald-500' : ''}`}
                     >
                       <span className={`mx-auto grid h-9 w-9 place-items-center rounded-full shadow-md ${iconTone}`}><RankIcon className="h-5 w-5" /></span>
@@ -568,7 +568,6 @@ function ResidentPointsContent() {
                         {(e.display_name || '?').trim().charAt(0).toUpperCase()}
                       </div>
                       <p className="mt-2 truncate text-sm font-extrabold text-slate-900">{e.display_name}</p>
-                      <p className="truncate text-[11px] text-slate-500">{e.purok_name}</p>
                       <p className={`${D} mt-1.5 text-2xl font-black tabular-nums text-slate-900`}>{e.total_points.toLocaleString()}<span className="ml-1 text-xs font-semibold text-slate-400">pts</span></p>
                       <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
                         <TierBadge tier={e.tier} />
@@ -582,7 +581,7 @@ function ResidentPointsContent() {
               {rest.length > 0 && (
                 <ol className="space-y-2">
                   {rest.map((e) => (
-                    <li key={e.resident_id} className={`flex items-center gap-4 rounded-2xl border p-3.5 transition ${e.is_current_user ? 'border-emerald-300 bg-emerald-50' : 'border-slate-100 bg-slate-50/70 hover:bg-white'}`}>
+                    <li key={e.rank} className={`flex items-center gap-4 rounded-2xl border p-3.5 transition ${e.is_current_user ? 'border-emerald-300 bg-emerald-50' : 'border-slate-100 bg-slate-50/70 hover:bg-white'}`}>
                       <span className={`grid h-9 w-9 flex-shrink-0 place-items-center rounded-xl text-sm font-black ring-1 ${e.rank === 1 ? 'bg-amber-100 text-amber-700 ring-amber-200' : e.rank === 2 ? 'bg-slate-100 text-slate-600 ring-slate-200' : e.rank === 3 ? 'bg-orange-100 text-orange-700 ring-orange-200' : 'bg-white text-slate-500 ring-slate-200'}`}>
                         {e.rank === 1 ? <Crown className="h-4 w-4" /> : e.rank === 2 ? <Medal className="h-4 w-4" /> : e.rank === 3 ? <Star className="h-4 w-4" /> : `#${e.rank}`}
                       </span>
@@ -591,7 +590,6 @@ function ResidentPointsContent() {
                           {e.display_name}
                           {e.is_current_user && <span className="ml-2 rounded-full bg-emerald-200/70 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">You</span>}
                         </p>
-                        <p className="truncate text-xs text-slate-500">{e.purok_name}</p>
                       </div>
                       <div className="flex-shrink-0 text-right">
                         <p className="text-base font-black tabular-nums text-slate-900">{e.total_points.toLocaleString()} <span className="text-xs font-semibold text-slate-400">pts</span></p>

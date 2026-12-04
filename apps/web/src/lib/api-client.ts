@@ -403,6 +403,13 @@ export async function getMe(): Promise<SessionUserResponse> {
   return data;
 }
 
+export async function updateDisplayName(accountId: number, displayName: string | null): Promise<{ display_name: string | null }> {
+  return apiFetch(`/api/v1/auth/me/display-name?expected_account_id=${accountId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ display_name: displayName }),
+  });
+}
+
 /**
  * Submit a community waste report (Resident).
  */

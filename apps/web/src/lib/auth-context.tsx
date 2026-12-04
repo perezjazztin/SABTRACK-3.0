@@ -43,7 +43,7 @@ interface AuthContextType {
   logout: (requireConfirmation?: boolean) => Promise<void>;
   hasPermission: (permission: string) => boolean;
   hasRole: (roles: UserRole | UserRole[]) => boolean;
-  refreshSession: () => Promise<void>;
+  refreshSession: (showLoading?: boolean) => Promise<void>;
 }
 
 // Context instance providing shared authentication state across the component tree.
@@ -78,6 +78,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         !showLoading && prev &&
         prev.id === data.user.id &&
         prev.role === data.user.role &&
+        prev.display_name === data.user.display_name &&
         prev.is_active === data.user.is_active
           ? prev
           : data.user
@@ -95,7 +96,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const refreshSession = useCallback(() => checkSession(true), [checkSession]);
+  const refreshSession = useCallback((showLoading = true) => checkSession(showLoading), [checkSession]);
   const syncSession = useCallback(() => checkSession(false), [checkSession]);
 
   useEffect(() => {

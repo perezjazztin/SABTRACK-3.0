@@ -154,12 +154,10 @@ class CivicTaskItem(BaseModel):
     image_url: Optional[str] = None
 
 
-# Purok leaderboard ranking entry for gamification competition.
+# Community leaderboard ranking entry.
 class LeaderboardEntry(BaseModel):
     rank: int
-    resident_id: int
     display_name: str
-    purok_name: str
     total_points: int
     tier: str
     verified_activities_count: int

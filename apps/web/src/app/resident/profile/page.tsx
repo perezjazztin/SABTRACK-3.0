@@ -27,7 +27,7 @@ import {
   Lock,
   Leaf,
 } from 'lucide-react';
-import { getMyPointsSummary, getMyReports } from '@/lib/api-client';
+import { ApiClientError, getMyPointsSummary, getMyReports, updateDisplayName } from '@/lib/api-client';
 import { ResidentPointsSummary } from '@/types/gamification';
 import { ReportListResponse } from '@/types/reports';
 import { SkeletonBlock } from '@/components/ui/SystemStates';
@@ -151,7 +151,8 @@ const disabledClass =
 
 // Resident profile component displaying citizen ID credentials, contact preferences, and data privacy safeguards.
 export default function ResidentProfilePage() {
-  const { user } = useAuth();
+  const { user, refreshSession } = useAuth();
+  const preferencesKey = user ? `sabtrack_resident_profile_prefs:${user.id}` : null;
 
   // Dynamic civic stats
   const [pointsSummary, setPointsSummary] = useState<ResidentPointsSummary | null>(null);
@@ -159,26 +160,29 @@ export default function ResidentProfilePage() {
   const [loadingStats, setLoadingStats] = useState(true);
 
   // Profile preferences (persisted in localStorage for demo responsiveness)
-  const [preferences, setPreferences] = useState<ResidentPreferences>(DEFAULT_PREFERENCES);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [savedPreferences, setSavedPreferences] = useState<{
+    key: string | null;
+    value: ResidentPreferences;
+  }>({ key: null, value: DEFAULT_PREFERENCES });
+  const preferences = savedPreferences.key === preferencesKey ? savedPreferences.value : DEFAULT_PREFERENCES;
+  const [editingUserId, setEditingUserId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<ResidentPreferences>(DEFAULT_PREFERENCES);
+  const [displayName, setDisplayName] = useState('');
+  const [displayNameError, setDisplayNameError] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
 
-  // Load preferences from localStorage on mount
+  // Read household preferences only from the active resident's browser storage key.
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('sabtrack_resident_profile_prefs');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          setPreferences({ ...DEFAULT_PREFERENCES, ...parsed });
-          setEditForm({ ...DEFAULT_PREFERENCES, ...parsed });
-        }
-      } catch {
-        // Fallback to default preferences
-      }
+    let loaded = DEFAULT_PREFERENCES;
+    try {
+      const saved = preferencesKey && localStorage.getItem(preferencesKey);
+      if (saved) loaded = { ...DEFAULT_PREFERENCES, ...JSON.parse(saved) };
+    } catch {
+      // Browser storage can be unavailable or contain an invalid value.
     }
-  }, []);
+    setSavedPreferences({ key: preferencesKey, value: loaded });
+  }, [preferencesKey]);
 
   // Fetch real summary & reports data
   // Retrieves civic stats including awarded SAB-Points balance and report filing history.
@@ -205,22 +209,50 @@ export default function ResidentProfilePage() {
   }, [loadCivicData]);
 
   const handleOpenEditModal = () => {
+    if (!user) return;
     setEditForm(preferences);
-    setIsEditModalOpen(true);
+    setDisplayName(user.display_name ?? '');
+    setDisplayNameError('');
+    setEditingUserId(user.id);
   };
 
-  // Persists updated contact preferences to browser storage and triggers confirmation alert.
-  const handleSavePreferences = (e: React.FormEvent) => {
+  const persistPreferences = (value: ResidentPreferences) => {
+    if (!preferencesKey) return;
+    setSavedPreferences({ key: preferencesKey, value });
+    try {
+      localStorage.setItem(preferencesKey, JSON.stringify(value));
+    } catch {
+      // Ignore localStorage quota errors.
+    }
+  };
+
+  const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPreferences(editForm);
-    if (typeof window !== 'undefined') {
+    if (!user || user.id !== editingUserId || !preferencesKey || savingProfile) return;
+
+    const normalized = displayName.normalize('NFC').trim().replace(/ +/g, ' ');
+    if (displayName !== '' && !/^(?=.*[A-Za-zÀ-ÖØ-öø-ÿ])[A-Za-zÀ-ÖØ-öø-ÿ0-9 '’-]{2,32}$/.test(normalized)) {
+      setDisplayNameError('Use 2 to 32 characters with letters, numbers, spaces, apostrophes, or hyphens.');
+      return;
+    }
+
+    const nextName = normalized || null;
+    setDisplayNameError('');
+    if (nextName !== (user.display_name ?? null)) {
+      setSavingProfile(true);
       try {
-        localStorage.setItem('sabtrack_resident_profile_prefs', JSON.stringify(editForm));
-      } catch {
-        // Ignore localStorage quota errors
+        await updateDisplayName(user.id, nextName);
+        await refreshSession(false);
+      } catch (error) {
+        setDisplayNameError(error instanceof ApiClientError ? error.message : 'Could not save your display name. Try again.');
+        return;
+      } finally {
+        setSavingProfile(false);
       }
     }
-    setIsEditModalOpen(false);
+
+    persistPreferences(editForm);
+    setEditingUserId(null);
     setSaveSuccessNotice(true);
     setTimeout(() => setSaveSuccessNotice(false), 4000);
   };
@@ -228,13 +260,8 @@ export default function ResidentProfilePage() {
   // Flips one notification channel straight from the page and saves it.
   const updateChannel = (key: 'emailBulletins' | 'reportNotifications', value: boolean) => {
     const next = { ...preferences, [key]: value };
-    setPreferences(next);
+    persistPreferences(next);
     setEditForm(next);
-    try {
-      localStorage.setItem('sabtrack_resident_profile_prefs', JSON.stringify(next));
-    } catch {
-      // Ignore localStorage quota errors
-    }
     setSaveSuccessNotice(true);
     setTimeout(() => setSaveSuccessNotice(false), 4000);
   };
@@ -651,7 +678,7 @@ export default function ResidentProfilePage() {
       </section>
 
       {/* ============ Edit dialog ============ */}
-      {isEditModalOpen && (
+      {user && editingUserId === user.id && (
         <div
           role="dialog"
           aria-modal="true"
@@ -668,11 +695,12 @@ export default function ResidentProfilePage() {
                   <h2 id="edit-title" className={`${D} text-lg font-extrabold leading-tight text-[#082f23]`}>
                     Edit your details
                   </h2>
-                  <p className="text-sm text-slate-500">Update household details and alert channels</p>
+                  <p className="text-sm text-slate-500">Update your display name, household details, and alert channels</p>
                 </div>
               </div>
               <button
-                onClick={() => setIsEditModalOpen(false)}
+                onClick={() => setEditingUserId(null)}
+                disabled={savingProfile}
                 className="rounded-full p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
                 aria-label="Close dialog"
               >
@@ -683,9 +711,30 @@ export default function ResidentProfilePage() {
             <form onSubmit={handleSavePreferences} className="flex min-h-0 flex-1 flex-col">
               <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-7">
                 <div>
-                  <label className="mb-1 block text-sm font-semibold text-slate-700">Full name</label>
-                  <input type="text" value={fullName} disabled className={disabledClass} />
-                  <p className="mt-1 text-xs text-slate-400">Name changes need verification at the Barangay Hall.</p>
+                  <label htmlFor="edit-full-name" className="mb-1 block text-sm font-semibold text-slate-700">Verified legal name</label>
+                  <input id="edit-full-name" type="text" value={fullName} disabled className={disabledClass} />
+                  <p className="mt-1 text-xs text-slate-500">Your verified name is used for your private profile and official records. Name changes need verification at the Barangay Hall.</p>
+                </div>
+
+                <div>
+                  <label htmlFor="edit-display-name" className="mb-1 block text-sm font-semibold text-slate-700">Display Name (optional)</label>
+                  <input
+                    id="edit-display-name"
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => {
+                      setDisplayName(e.target.value);
+                      setDisplayNameError('');
+                    }}
+                    autoComplete="off"
+                    placeholder="Civic Resident (default)"
+                    disabled={savingProfile}
+                    aria-invalid={Boolean(displayNameError)}
+                    aria-describedby={displayNameError ? 'display-name-help display-name-error' : 'display-name-help'}
+                    className={inputClass}
+                  />
+                  <p id="display-name-help" className="mt-1 text-xs text-slate-500">This is the name other residents will see on the SAB-Points leaderboard. Leave it blank to use a default alias.</p>
+                  {displayNameError && <p id="display-name-error" role="alert" className="mt-1 text-xs text-red-700">{displayNameError}</p>}
                 </div>
 
                 <div>
@@ -768,17 +817,19 @@ export default function ResidentProfilePage() {
               <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-100 px-5 py-3.5 sm:px-7">
                 <button
                   type="button"
-                  onClick={() => setIsEditModalOpen(false)}
+                  onClick={() => setEditingUserId(null)}
+                  disabled={savingProfile}
                   className="h-10 rounded-xl px-4 text-sm font-semibold text-slate-600 hover:text-slate-900"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0b5d3f] px-5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48]"
+                  disabled={savingProfile}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0b5d3f] px-5 text-sm font-bold text-white transition-colors hover:bg-[#0a6b48] disabled:opacity-60"
                 >
                   <Save className="h-4 w-4" />
-                  Save changes
+                  {savingProfile ? 'Saving…' : 'Save changes'}
                 </button>
               </div>
             </form>

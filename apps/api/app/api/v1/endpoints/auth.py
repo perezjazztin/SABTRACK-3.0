@@ -25,6 +25,7 @@ from app.core.deps import (
     get_client_ip,
     get_current_session,
     get_current_user,
+    require_role,
     verify_csrf,
 )
 from app.modules.identity.models import (
@@ -45,13 +46,16 @@ from app.modules.notifications.user_notifications import (
     get_active_user_ids_by_roles,
 )
 from app.modules.identity.schemas import (
+    DisplayNameUpdate,
     ForgotPasswordRequest,
     LoginRequest,
     MessageResponse,
     ResetPasswordRequest,
     SessionUserResponse,
+    SessionUserRead,
     UserRead,
     UserCreate,
+    display_name_comparison_key,
 )
 
 router = APIRouter()
@@ -401,7 +405,7 @@ def login(
     permissions = ROLE_PERMISSIONS.get(user.role.value, [])
 
     return SessionUserResponse(
-        user=UserRead.model_validate(user),
+        user=SessionUserRead.model_validate(user),
         permissions=permissions,
         csrf_token=csrf_token,
     )
@@ -554,7 +558,7 @@ async def login_with_face(
     permissions = ROLE_PERMISSIONS.get(user.role.value, [])
 
     return SessionUserResponse(
-        user=UserRead.model_validate(user),
+        user=SessionUserRead.model_validate(user),
         permissions=permissions,
         csrf_token=csrf_token,
     )
@@ -732,7 +736,37 @@ def get_current_user_profile(
 ) -> SessionUserResponse:
     permissions = ROLE_PERMISSIONS.get(current_user.role.value, [])
     return SessionUserResponse(
-        user=UserRead.model_validate(current_user),
+        user=SessionUserRead.model_validate(current_user),
         permissions=permissions,
         csrf_token=session.csrf_token,
     )
+
+
+@router.patch(
+    "/auth/me/display-name",
+    response_model=DisplayNameUpdate,
+    summary="Update the authenticated resident's leaderboard display name",
+    dependencies=[Depends(verify_csrf)],
+)
+def update_display_name(
+    payload: DisplayNameUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.RESIDENT)),
+    expected_account_id: int | None = None,
+) -> DisplayNameUpdate:
+    # A browser tab may still be editing a profile after another tab switches accounts.
+    if expected_account_id is not None and expected_account_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your signed-in account changed. Reopen your profile and try again.",
+        )
+    if payload.display_name is not None and (
+        display_name_comparison_key(payload.display_name) == display_name_comparison_key(current_user.full_name)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Choose a display name different from your full legal name.",
+        )
+    current_user.display_name = payload.display_name
+    db.commit()
+    return payload
