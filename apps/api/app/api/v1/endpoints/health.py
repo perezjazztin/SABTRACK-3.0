@@ -13,6 +13,7 @@ class HealthResponse(BaseModel):
     environment: str
     timestamp: datetime
     database: str
+    serverless: bool
 
 
 # Unauthenticated GET endpoint checking server and PostgreSQL database connectivity for uptime monitoring.
@@ -34,4 +35,5 @@ def get_health() -> HealthResponse:
         environment=settings.ENVIRONMENT,
         timestamp=datetime.now(timezone.utc),
         database=db_status,
+        serverless=settings.VERCEL,
     )

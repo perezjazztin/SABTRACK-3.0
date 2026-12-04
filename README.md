@@ -312,7 +312,6 @@ Set these environment variables on the **backend** project before deploying.
 | Variable | Value |
 | --- | --- |
 | `ENVIRONMENT` | `production` |
-| `VERCEL` | `1` (Vercel normally supplies this automatically) |
 | `DATABASE_URL` | Supabase **Transaction pooler** URL with `sslmode=require`. Copy the host and username from **Connect** and percent-encode special characters in the password. |
 | `FRONTEND_URL` | Public frontend origin, such as `https://sabtrack.example.com` |
 | `CORS_ORIGINS` | JSON array of allowed frontend origins, such as `["https://sabtrack.example.com"]` |
@@ -329,6 +328,6 @@ Before deploying the updated code, run the migration from `apps/api` with `DATAB
 python -m alembic upgrade head
 ```
 
-After redeploying both projects, open `/api/v1/health` on the frontend and confirm the database is connected. Sign in from the frontend domain, submit a report with a phone photo and reopen it, run a real ID scan and fresh face capture with consent, and send a diagnostic email from the staff or admin portal. The backend cron runs daily at midnight Manila time to dispatch schedule reminders and remove expired verification images. Portal updates use polling on Vercel.
+After redeploying both projects, open `/api/v1/health` on the frontend and confirm `database` is `connected` and `serverless` is `true`. Sign in from the frontend domain, submit a report with a phone photo and reopen it, run a real ID scan and fresh face capture with consent, and send a diagnostic email from the staff or admin portal. The backend cron runs daily at midnight Manila time to dispatch schedule reminders and remove expired verification images. Portal updates use polling on Vercel.
 
 New biometric enrollment images persist in Postgres. On Vercel, new evidence photos use the private Supabase Storage bucket when `SUPABASE_URL` and `SUPABASE_STORAGE_SERVICE_ROLE_KEY` are configured, and fall back to Postgres if the bucket is unavailable. Set `EVIDENCE_STORAGE_BUCKET` if your bucket uses a name other than `report-evidence`. Existing report photos and facial templates stored on a previous server's disk require the original files for migration. Residents without a reachable template can still sign in with their password.

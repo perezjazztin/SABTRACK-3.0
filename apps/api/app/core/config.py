@@ -87,13 +87,14 @@ class Settings(BaseSettings):
         description="Comma-separated list of Gemini API keys for zero-cost quota rotation"
     )
 
-    # Post-validation hook to automatically enforce HTTPS-only cookies in production.
     @model_validator(mode="after")
-    def adjust_secure_cookie(self) -> "Settings":
+    def configure_runtime(self) -> "Settings":
         for scheme in ("postgres://", "postgresql://"):
             if self.DATABASE_URL.startswith(scheme):
                 self.DATABASE_URL = "postgresql+psycopg://" + self.DATABASE_URL[len(scheme):]
                 break
+        # Vercel can omit system environment variables from the Python process.
+        self.VERCEL = self.VERCEL or _API_DIR.is_relative_to(Path("/var/task"))
         if self.VERCEL:
             self.MAX_UPLOAD_SIZE_BYTES = min(self.MAX_UPLOAD_SIZE_BYTES, 4 * 1024 * 1024)
         if self.VERCEL or self.ENVIRONMENT.lower() == "production":
