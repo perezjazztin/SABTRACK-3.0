@@ -67,6 +67,7 @@ async def lifespan(app: FastAPI):
     setup_logging()
     logger.info("Initializing %s v%s (%s)", settings.PROJECT_NAME, settings.VERSION, settings.ENVIRONMENT)
     if settings.VERCEL:
+        logger.info("Serverless runtime active. Scheduled maintenance runs through the cron endpoint.")
         yield
         return
     try:

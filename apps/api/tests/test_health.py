@@ -12,6 +12,7 @@ def test_health_endpoint_structure(client):
     assert "timestamp" in data
     assert "database" in data
     assert data["database"] in ["connected", "disconnected"]
+    assert isinstance(data["serverless"], bool)
 
     # Ensure sensitive system details are not leaked
     assert "password" not in str(data).lower()
@@ -37,3 +38,29 @@ def test_not_found_returns_structured_error(client):
     assert "error" in data
     assert data["error"]["code"] == "HTTP_404"
     assert "message" in data["error"]
+
+
+def test_serverless_runtime_does_not_initialize_local_storage(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+
+    from app.core import config
+    from app.main import app
+
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setattr(config, "_API_DIR", Path("/var/task"))
+    serverless = config.Settings(_env_file=None)
+    assert serverless.VERCEL is True
+    assert serverless.SESSION_COOKIE_SECURE is True
+    assert serverless.MAX_UPLOAD_SIZE_BYTES == 4 * 1024 * 1024
+
+    monkeypatch.setattr(config.settings, "VERCEL", serverless.VERCEL)
+    monkeypatch.setattr(config.settings, "STORAGE_UPLOAD_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(config.settings, "STORAGE_EMAIL_DIR", tmp_path / "emails")
+    with TestClient(app):
+        assert not config.settings.STORAGE_UPLOAD_DIR.exists()
+        assert not config.settings.STORAGE_EMAIL_DIR.exists()
+
+    monkeypatch.setattr(config, "_API_DIR", tmp_path)
+    assert config.Settings(_env_file=None).VERCEL is False
