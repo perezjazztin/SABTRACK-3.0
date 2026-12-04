@@ -423,13 +423,13 @@ function AdminAnalyticsContent() {
 
         {/* Consistent Analytical Filter Bar */}
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-800 flex-shrink-0">
               <Filter className="h-4 w-4 text-emerald-700" />
               <span>Dataset &amp; Model Filters</span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 flex-1 max-w-5xl text-xs">
+            <div className="flex flex-wrap items-center gap-2 flex-1 text-xs">
               <select
                 aria-label="Date Range Filter"
                 value={daysFilter}
