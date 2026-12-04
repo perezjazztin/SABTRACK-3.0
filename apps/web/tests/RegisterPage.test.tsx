@@ -118,7 +118,9 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Capture Face Photo/i }));
 
     expect(await screen.findByText(/Face Matches ID Photograph/i)).toBeInTheDocument();
-    expect(verify).toHaveBeenCalledWith('temp_sess_999', expect.any(Blob), expect.arrayContaining([expect.any(Blob)]));
+    expect(verify).toHaveBeenCalledWith(
+      'temp_sess_999', expect.any(Blob), expect.arrayContaining([expect.any(Blob)]), expect.any(File),
+    );
     expect(verify.mock.calls[0][2]).toHaveLength(5);
     fireEvent.click(screen.getByRole('button', { name: /Continue to account details/i }));
     expect(screen.getByTestId('personal-info-section')).toBeInTheDocument();
