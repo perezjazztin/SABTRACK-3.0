@@ -112,7 +112,7 @@ def test_live_smtp_dispatch_with_mock(monkeypatch):
 
 
 def test_schedule_notification_endpoint_triggers_email(client, test_area, tmp_path, monkeypatch):
-    """Verifies POST /api/v1/schedules/{id}/notify triggers background email creation."""
+    """Verifies POST /api/v1/schedules/{id}/notify reports whether the confirmation email was sent."""
     monkeypatch.setattr(settings, "SMTP_ENABLED", False)
     monkeypatch.setattr(settings, "STORAGE_EMAIL_DIR", tmp_path)
 
@@ -147,6 +147,7 @@ def test_schedule_notification_endpoint_triggers_email(client, test_area, tmp_pa
     )
     assert res_notif.status_code == 200
     assert res_notif.json()["recipient_email"] == target_email
+    assert res_notif.json()["confirmation_sent"] is True
 
     # 3. Verify preview email was created in storage
     files = list(tmp_path.glob("*.html"))

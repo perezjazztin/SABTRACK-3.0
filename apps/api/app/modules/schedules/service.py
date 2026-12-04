@@ -318,8 +318,8 @@ def subscribe_schedule_reminder(
     user_id: Optional[int] = None,
     resident_name: Optional[str] = None,
     now_local: Optional[datetime] = None,
-) -> Tuple[ScheduleNotificationSubscription, str, date]:
-    """Persists reminder subscription and determines immediate email stage (DAY_BEFORE, ON_DAY, or CONFIRMED)."""
+) -> Tuple[ScheduleNotificationSubscription, str, date, bool]:
+    """Save the subscription and send its first email before reporting the result."""
     clean_email = recipient_email.strip().lower()
     sub = db.scalar(
         select(ScheduleNotificationSubscription).where(
@@ -351,13 +351,11 @@ def subscribe_schedule_reminder(
     if tomorrow.weekday() == target_wd:
         if sub.last_day_before_sent_for_date != tomorrow:
             stage, target_date = "DAY_BEFORE", tomorrow
-            sub.last_day_before_sent_for_date = tomorrow
         else:
             stage, target_date = "CONFIRMED", tomorrow
     elif today.weekday() == target_wd and not _is_past_collection_end(schedule.end_time, current):
         if sub.last_on_day_sent_for_date != today:
             stage, target_date = "ON_DAY", today
-            sub.last_on_day_sent_for_date = today
         else:
             stage, target_date = "CONFIRMED", today
     else:
@@ -365,8 +363,23 @@ def subscribe_schedule_reminder(
         stage, target_date = "CONFIRMED", _next_collection_date(schedule.day_of_week, search_start)
 
     db.commit()
-    db.refresh(sub)
-    return sub, stage, target_date
+    sent = email_service.send_schedule_reminder(
+        to_email=clean_email,
+        resident_name=resident_name,
+        day_of_week=schedule.day_of_week.value,
+        waste_type=schedule.waste_type.value,
+        collection_time=f"{schedule.start_time} - {schedule.end_time}",
+        area_name=schedule.area.name if schedule.area else "All Barangay Sectors",
+        reminder_stage=stage,
+        collection_date_str=target_date.strftime("%B %d, %Y"),
+    )
+    if sent and stage in ("DAY_BEFORE", "ON_DAY"):
+        if stage == "DAY_BEFORE":
+            sub.last_day_before_sent_for_date = target_date
+        else:
+            sub.last_on_day_sent_for_date = target_date
+        db.commit()
+    return sub, stage, target_date, sent
 
 
 def dispatch_due_schedule_reminders(

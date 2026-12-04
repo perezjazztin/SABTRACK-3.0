@@ -336,7 +336,7 @@ function ReminderButton({
       }`}
     >
       {isSubscribed ? <Check className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
-      {isSubscribed ? 'Notified' : 'Notify me'}
+      {isSubscribed ? 'Subscribed' : 'Notify me'}
     </button>
   );
 }
@@ -523,6 +523,7 @@ export default function ResidentSchedulesPage() {
       const updated = { ...subscribedScheduleIds };
       let firstMessage: string | undefined;
       let firstError: unknown;
+      let deliveryFailed = false;
       let failed = 0;
 
       for (let i = 0; i < results.length; i += 1) {
@@ -530,6 +531,7 @@ export default function ResidentSchedulesPage() {
         if (result.status === 'fulfilled') {
           updated[notifyGroup.items[i].id] = result.value.recipient_email;
           firstMessage = firstMessage ?? result.value.message;
+          deliveryFailed ||= result.value.confirmation_sent === false;
         } else {
           failed += 1;
           firstError = firstError ?? result.reason;
@@ -543,7 +545,12 @@ export default function ResidentSchedulesPage() {
         // Storage quota
       }
 
-      if (failed === 0) {
+      if (failed === 0 && deliveryFailed) {
+        setNotificationFeedback({
+          type: 'error',
+          message: 'Subscription saved, but SABTRACK could not send every confirmation email.',
+        });
+      } else if (failed === 0) {
         setNotificationFeedback({
           type: 'success',
           message:
@@ -595,7 +602,7 @@ export default function ResidentSchedulesPage() {
     </div>
   ) : null;
 
-  // A row counts as "Notified" only when every waste type in it is subscribed
+  // A row counts as "Subscribed" only when every waste type in it is subscribed
   const groupSubscribedEmail = (group: ScheduleGroup) =>
     group.items.every((i) => subscribedScheduleIds[i.id])
       ? subscribedScheduleIds[group.items[0].id]
