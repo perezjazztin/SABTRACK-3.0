@@ -287,6 +287,24 @@ export default function RegisterPage() {
       const result = await verifyFaceBiometrics(scan.temp_verification_id, face, poses);
       if (result.status !== 'VERIFIED' || !result.verification_token) {
         throw new Error(result.message || 'Face verification failed. Please try again.');
+      if (!idFile) {
+        throw new Error('Please rescan the front of your government ID.');
+      }
+
+      const res = await verifyFaceBiometrics(
+        tempVerificationId,
+        faceBlob,
+        additionalBlobs,
+        idFile
+      );
+
+      setVerificationToken(res.verification_token);
+      setMatchScore(res.match_score);
+      if (res.details) {
+        setVerificationDetails(res.details);
+      }
+      if (res.limitations_notice) {
+        setLimitationsNotice(res.limitations_notice);
       }
       setMatch(result);
       setIdFile(null);

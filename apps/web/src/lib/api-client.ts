@@ -1,5 +1,5 @@
 import { ChatQueryRequest, ChatQueryResponse, QuickPromptItem } from '@/types/chatbot';
-import { API_BASE_URL } from './config';
+import { API_BASE_URL as CONFIGURED_API_BASE_URL } from './config';
 import { HealthResponse } from '@/types/api';
 import { LoginCredentials, SessionUserResponse, RegisterPayload, User } from '@/types/auth';
 import {
@@ -22,6 +22,10 @@ import {
   ScanIdResponse,
   VerifyFaceResponse,
 } from '@/types/verification';
+const API_BASE_URL =
+  typeof window !== 'undefined' && process.env.NODE_ENV === 'production'
+    ? ''
+    : CONFIGURED_API_BASE_URL;
 
 // Custom error class capturing HTTP status codes and structured validation errors from backend.
 export class ApiClientError extends Error {
@@ -308,10 +312,12 @@ export async function scanGovernmentId(
 export async function verifyFaceBiometrics(
   tempVerificationId: string,
   liveFaceBlob: Blob,
-  additionalFaces?: Blob[]
+  additionalFaces: Blob[] | undefined,
+  originalId: File
 ): Promise<VerifyFaceResponse> {
   const formData = new FormData();
   formData.append('temp_verification_id', tempVerificationId);
+  formData.append('original_id', originalId);
   formData.append('live_face', liveFaceBlob, 'live_face.jpg');
   if (additionalFaces && additionalFaces.length > 0) {
     additionalFaces.forEach((blob, idx) => {

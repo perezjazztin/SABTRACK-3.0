@@ -1,4 +1,6 @@
 import secrets
+from hashlib import sha256
+from hmac import compare_digest
 from datetime import datetime, timezone, timedelta, date
 from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
@@ -22,45 +24,9 @@ from app.modules.identity_verification.schemas import (
 from app.modules.identity_verification.services.ocr_service import IdOcrService
 from app.modules.identity_verification.services.face_matching_service import FaceMatchingService
 
+from app.modules.identity_verification.services.biometric_storage import save_template, template_key
+
 router = APIRouter()
-
-# Ephemeral storage for raw ID card bytes between Step 2 and Step 4
-# Stored in-memory with file-backed survival across server process reloads
-_TEMP_ID_IMAGES: Dict[str, bytes] = {}
-TEMP_VERIFICATION_DIR = settings.STORAGE_UPLOAD_DIR / "temp_id_verifications"
-try:
-    TEMP_VERIFICATION_DIR.mkdir(parents=True, exist_ok=True)
-except Exception:
-    pass
-
-
-def _purge_temp_id_artifacts(temp_verification_id: str) -> None:
-    """Immediately purges ephemeral raw ID image bytes from memory and disk."""
-    _TEMP_ID_IMAGES.pop(temp_verification_id, None)
-    _TEMP_ID_IMAGES.pop(f"{temp_verification_id}_back", None)
-    try:
-        (TEMP_VERIFICATION_DIR / f"{temp_verification_id}.bin").unlink(missing_ok=True)
-        (TEMP_VERIFICATION_DIR / f"{temp_verification_id}_back.bin").unlink(missing_ok=True)
-    except Exception:
-        pass
-
-
-def _purge_expired_temp_id_images(max_age_seconds: int = 900) -> None:
-    """Cleans up abandoned temporary ID image artifacts older than the 15-minute session TTL."""
-    try:
-        cutoff = datetime.now(timezone.utc).timestamp() - max_age_seconds
-        if TEMP_VERIFICATION_DIR.is_dir():
-            for path in TEMP_VERIFICATION_DIR.glob("*.bin"):
-                try:
-                    if path.stat().st_mtime < cutoff:
-                        stem = path.stem.removesuffix("_back")
-                        _TEMP_ID_IMAGES.pop(stem, None)
-                        _TEMP_ID_IMAGES.pop(f"{stem}_back", None)
-                        path.unlink(missing_ok=True)
-                except Exception:
-                    continue
-    except Exception:
-        pass
 
 
 def _calculate_age(dob_str: str | None) -> int | None:
@@ -87,7 +53,6 @@ async def scan_government_id(
     back_file: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
 ) -> ScanIdResponse:
-    _purge_expired_temp_id_images()
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
@@ -125,7 +90,7 @@ async def scan_government_id(
         )
 
     # Generate temporary session ID
-    temp_verification_id = f"temp_{secrets.token_urlsafe(32)}"
+    temp_verification_id = f"temp_{secrets.token_urlsafe(32)}.{sha256(content).hexdigest()}"
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
 
     dob_val = None
@@ -165,22 +130,6 @@ async def scan_government_id(
         db.add(verification)
     db.commit()
 
-    # Cache cleaned ID image ephemerally for face matching with disk persistence
-    _TEMP_ID_IMAGES[temp_verification_id] = content
-    try:
-        temp_file = TEMP_VERIFICATION_DIR / f"{temp_verification_id}.bin"
-        temp_file.write_bytes(content)
-    except Exception as err:
-        logger.warning("Could not persist temporary ID image: %s", err)
-
-    if back_content:
-        _TEMP_ID_IMAGES[f"{temp_verification_id}_back"] = back_content
-        try:
-            back_temp_file = TEMP_VERIFICATION_DIR / f"{temp_verification_id}_back.bin"
-            back_temp_file.write_bytes(back_content)
-        except Exception as err:
-            logger.warning("Could not persist temporary back ID image: %s", err)
-
     age = _calculate_age(extracted.dob)
 
     return ScanIdResponse(
@@ -209,6 +158,7 @@ async def scan_government_id(
 async def verify_face_biometrics(
     temp_verification_id: str = Form(...),
     live_face: UploadFile = File(...),
+    original_id: UploadFile = File(...),
     additional_faces: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
 ) -> VerifyFaceResponse:
@@ -242,29 +192,15 @@ async def verify_face_biometrics(
     if expires and expires.tzinfo is None:
         expires = expires.replace(tzinfo=timezone.utc)
     if expires and now > expires:
-        _purge_temp_id_artifacts(temp_verification_id)
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
             detail="Verification session has timed out (15 minute limit). Please rescan your ID.",
         )
 
-    # Retrieve cached ID image from memory or persistent temp directory
-    id_bytes = _TEMP_ID_IMAGES.get(temp_verification_id)
-    if not id_bytes:
-        temp_file = TEMP_VERIFICATION_DIR / f"{temp_verification_id}.bin"
-        if temp_file.is_file():
-            try:
-                id_bytes = temp_file.read_bytes()
-                _TEMP_ID_IMAGES[temp_verification_id] = id_bytes
-            except Exception as err:
-                logger.warning("Failed to read cached ID file: %s", err)
-                id_bytes = None
-
-    if not id_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Original government ID image not found for this verification session. Please rescan your ID card.",
-        )
+    id_bytes = await original_id.read()
+    _, separator, expected = temp_verification_id.rpartition(".")
+    if not id_bytes or not separator or not compare_digest(sha256(id_bytes).hexdigest(), expected):
+        raise HTTPException(400, "The ID image differs from the original scan. Please rescan your ID.")
 
     matcher = FaceMatchingService()
     result = matcher.compare_faces(id_bytes, live_bytes, is_id_comparison=True)
@@ -282,25 +218,15 @@ async def verify_face_biometrics(
             detail=f"Face does not match the person shown on the uploaded ID. {result.details}",
         )
 
-    # Immediately purge temporary raw images upon successful verification (RA 10173 ephemeral compliance)
-    _purge_temp_id_artifacts(temp_verification_id)
-    _purge_expired_temp_id_images()
-
-    # Cache verified face templates for biometric login capability
-    try:
-        template_dir = settings.STORAGE_UPLOAD_DIR / "biometric_templates"
-        template_dir.mkdir(parents=True, exist_ok=True)
-        (template_dir / f"temp_{verification.id}.jpg").write_bytes(live_bytes)
-        for idx, pose_bytes in enumerate(additional_bytes_list, start=1):
-            (template_dir / f"temp_{verification.id}_pose_{idx}.jpg").write_bytes(pose_bytes)
-    except Exception as err:
-        logger.warning("Failed to cache verified face biometric template: %s", err)
-
-    # Generate final single-use verification token for registration
     raw_token = f"sab_ver_{secrets.token_urlsafe(32)}"
+    token_hash = hash_token(raw_token)
+    save_template(template_key(verification.id, token_hash), live_bytes)
+    for index, pose in enumerate(additional_bytes_list, start=1):
+        save_template(template_key(verification.id, token_hash, index), pose)
+
     verification.status = VerificationStatus.VERIFIED
     verification.match_score = result.match_score
-    verification.verification_token_hash = hash_token(raw_token)
+    verification.verification_token_hash = token_hash
     verification.token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
     db.commit()
 
