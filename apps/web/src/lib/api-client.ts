@@ -1,5 +1,5 @@
 import { ChatQueryRequest, ChatQueryResponse, QuickPromptItem } from '@/types/chatbot';
-import { API_BASE_URL } from './config';
+import { API_BASE_URL, SAME_ORIGIN_API } from './config';
 import { HealthResponse } from '@/types/api';
 import { LoginCredentials, SessionUserResponse, RegisterPayload, User } from '@/types/auth';
 import {
@@ -254,6 +254,30 @@ export async function registerResident(payload: RegisterPayload): Promise<User> 
 /**
  * Upload and scan government ID (Step 1 & 2).
  */
+async function fitImageForUpload(file: File, maxBytes: number): Promise<File> {
+  if (!SAME_ORIGIN_API || file.size <= maxBytes) return file;
+
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Could not resize the image. Please choose a smaller photo.');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+    const resized = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!resized || resized.size > maxBytes) throw new Error('Please choose a smaller photo.');
+    return new File([resized], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+  } finally {
+    bitmap.close();
+  }
+}
+
 export async function scanGovernmentId(
   file: File,
   idType: SupportedIdType,
@@ -261,9 +285,10 @@ export async function scanGovernmentId(
 ): Promise<ScanIdResponse> {
   const formData = new FormData();
   formData.append('id_type', idType);
-  formData.append('file', file);
+  const photoBudget = (backFile ? 2 : 4) * 1024 * 1024;
+  formData.append('file', await fitImageForUpload(file, photoBudget));
   if (backFile) {
-    formData.append('back_file', backFile);
+    formData.append('back_file', await fitImageForUpload(backFile, photoBudget));
   }
 
   const res = await fetch(`${API_BASE_URL}/api/v1/identity-verification/scan-id`, {
@@ -766,7 +791,7 @@ export async function uploadEvidencePhoto(
 ): Promise<{ file_url: string; filename: string }> {
   const url = `${API_BASE_URL}/api/v1/uploads`;
   const formData = new FormData();
-  formData.append('file', file);
+  formData.append('file', await fitImageForUpload(file, 4 * 1024 * 1024));
 
   const headers: Record<string, string> = {
     Accept: 'application/json',

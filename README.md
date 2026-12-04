@@ -297,3 +297,38 @@ SABTRACK strictly complies with the **Philippine Data Privacy Act of 2012 (RA 10
 - **Data Minimization:** Complainant identities are strictly shielded from public view and restricted to authorized officials.
 - **Secure Tokenization:** User passwords use Argon2id hashing; authentication tokens are stored exclusively as SHA-256 hashes at rest in the database.
 - **Synthetic Demonstration:** All development and demonstration accounts operate on synthetic data (`is_demo_data=True`).
+
+## Deploying on Vercel with Supabase Postgres
+
+Create two Vercel projects for this repository.
+
+| Vercel project | Root directory | Framework |
+| --- | --- | --- |
+| Backend | `apps/api` | FastAPI |
+| Frontend | `apps/web` | Next.js |
+
+Set these environment variables on the **backend** project before deploying.
+
+| Variable | Value |
+| --- | --- |
+| `ENVIRONMENT` | `production` |
+| `VERCEL` | `1` (Vercel normally supplies this automatically) |
+| `DATABASE_URL` | Supabase **Transaction pooler** URL with `sslmode=require`. Copy the host and username from **Connect** and percent-encode special characters in the password. |
+| `FRONTEND_URL` | Public frontend origin, such as `https://sabtrack.example.com` |
+| `CORS_ORIGINS` | JSON array of allowed frontend origins, such as `["https://sabtrack.example.com"]` |
+| `GEMINI_API_KEY` | Server-side key for live government ID OCR and the existing Vision face matcher |
+| `RESEND_API_KEY` | Resend sending key |
+| `SMTP_FROM_EMAIL` | From address on your verified Resend domain |
+| `CRON_SECRET` | Long random secret for the backend maintenance cron |
+
+For SMTP delivery instead of Resend, set `SMTP_ENABLED=true` and the SMTP host, port, credentials and sender on the backend. Port 587 with TLS or 465 with SSL is supported. SABTRACK uses its own FastAPI authentication and direct SQL, so the frontend needs only `INTERNAL_API_URL` set to the backend's reachable HTTPS origin. Vercel's backend deployment protection must allow requests from the frontend rewrite. Keep all provider credentials on the backend.
+
+Before deploying the updated code, run the migration from `apps/api` with `DATABASE_URL` pointing to the target Supabase project. Use the Supabase **Session pooler** URL for this one-time migration. Keep the application's Supabase schema accessible only to trusted database roles. If this project has no other consumers of the Supabase Data API, disable it.
+
+```sh
+python -m alembic upgrade head
+```
+
+After redeploying both projects, open `/api/v1/health` on the frontend and confirm the database is connected. Sign in from the frontend domain, submit a report with a phone photo and reopen it, run a real ID scan and fresh face capture with consent, and send a diagnostic email from the staff or admin portal. The backend cron runs daily at midnight Manila time to dispatch schedule reminders and remove expired verification images. Portal updates use polling on Vercel.
+
+New evidence photos and biometric enrollment images persist in Postgres. Existing report photos and facial templates stored on a previous server's disk require the original files for migration. Residents without a reachable template can still sign in with their password.

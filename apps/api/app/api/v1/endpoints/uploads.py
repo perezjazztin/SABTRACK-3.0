@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
+from pathlib import Path
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -10,6 +11,7 @@ from app.core.security import UserRole
 from app.modules.gamification.models import ParticipationClaim
 from app.modules.identity.models import User as UserModel
 from app.modules.reports.models import Report
+from app.modules.storage.models import StoredImage
 from app.modules.storage.service import StorageService
 
 router = APIRouter()
@@ -31,6 +33,7 @@ class UploadResponse(BaseModel):
 )
 async def upload_image(
     file: UploadFile = File(...),
+    db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user),
 ):
     """Uploads an evidence photo (JPEG, PNG, WebP up to 30MB).
@@ -38,7 +41,7 @@ async def upload_image(
     Automatically strips all EXIF metadata (GPS telemetry, timestamps, camera hardware serials)
     to ensure compliance with RA 10173 (Data Privacy Act of 2012).
     """
-    result = await StorageService.sanitize_and_save_image(file, owner_id=current_user.id)
+    result = await StorageService.sanitize_and_save_image(file, owner_id=current_user.id, db=db)
     return UploadResponse(**result)
 
 
@@ -81,7 +84,9 @@ def get_uploaded_image(
 
     Guards against path traversal, unauthenticated access, and cross-user IDOR.
     """
-    file_path = StorageService.resolve_upload_path(filename)
+    StorageService.validate_filename(filename)
+    stored = db.get(StoredImage, f"upload/{filename}")
+    file_path = None if stored else StorageService.resolve_upload_path(filename)
     if not _user_can_access_upload(db, current_user, filename):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -89,14 +94,18 @@ def get_uploaded_image(
         )
     
     media_type = "image/jpeg"
-    ext = file_path.suffix.lower()
+    ext = Path(filename).suffix.lower()
     if ext == ".png":
         media_type = "image/png"
     elif ext == ".webp":
         media_type = "image/webp"
 
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    if stored:
+        return Response(stored.content, media_type=media_type, headers=headers)
     return FileResponse(
         path=file_path,
+        headers=headers,
         media_type=media_type,
         filename=filename,
         content_disposition_type="inline",

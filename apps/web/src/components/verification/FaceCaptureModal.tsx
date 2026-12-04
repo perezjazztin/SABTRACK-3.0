@@ -176,8 +176,9 @@ export default function FaceCaptureModal({
     const video = videoRef.current;
     const canvas = canvasRef.current || document.createElement('canvas');
     if (video && video.videoWidth && video.videoHeight) {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.save();
@@ -307,8 +308,9 @@ export default function FaceCaptureModal({
       const canvas = canvasRef.current || document.createElement('canvas');
 
       if (video && video.videoWidth && video.videoHeight) {
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
+        const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
         const ctx = canvas.getContext('2d');
         if (ctx) {
           // Horizontal flip for true selfie mirroring

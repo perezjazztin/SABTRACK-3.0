@@ -2,8 +2,6 @@ from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 import re
-import shutil
-import threading
 from typing import Dict, Tuple
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from app.modules.notifications.service import email_service
@@ -11,6 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from app.core.config import settings
+from app.modules.storage.models import StoredImage
 from app.core.database import get_db
 from app.core.security import (
     ROLE_PERMISSIONS,
@@ -165,7 +164,7 @@ def register(
             )
         token_hash = hash_token(payload.verification_token)
         verification_record = db.execute(
-            select(IdentityVerification).where(IdentityVerification.verification_token_hash == token_hash)
+            select(IdentityVerification).where(IdentityVerification.verification_token_hash == token_hash).with_for_update()
         ).scalar_one_or_none()
 
         if not verification_record:
@@ -218,6 +217,18 @@ def register(
         is_active=True,
     )
     db.add(new_user)
+    db.flush()
+    if verification_record:
+        verification_record.user_id = new_user.id
+        verification_record.submitted_full_name = new_user.full_name
+        verification_record.is_user_corrected = (
+            new_user.full_name.upper() != verification_record.ocr_full_name.strip().upper()
+        )
+        for kind in ("face", "pose"):
+            pending = db.get(StoredImage, f"pending-{kind}/{token_hash}")
+            if pending:
+                db.add(StoredImage(key=f"{kind}/{new_user.id}", content=pending.content))
+                db.delete(pending)
     db.commit()
     db.refresh(new_user)
 
@@ -248,31 +259,6 @@ def register(
         message=new_user.email,
     )
 
-    if verification_record:
-        verification_record.user_id = new_user.id
-        verification_record.submitted_full_name = payload.full_name.strip()
-        verification_record.is_user_corrected = (
-            payload.full_name.strip().upper() != verification_record.ocr_full_name.strip().upper()
-        )
-        db.commit()
-
-        # Persist biometric template(s) for facial biometric sign-in
-        try:
-            template_dir = settings.STORAGE_UPLOAD_DIR / "biometric_templates"
-            temp_template = template_dir / f"temp_{verification_record.id}.jpg"
-            if temp_template.is_file():
-                user_template = template_dir / f"user_{new_user.id}.jpg"
-                email_template = template_dir / f"email_{clean_email}.jpg"
-                shutil.copy2(temp_template, user_template)
-                shutil.copy2(temp_template, email_template)
-            for idx, pose_file in enumerate(
-                sorted(template_dir.glob(f"temp_{verification_record.id}_pose_*.jpg")),
-                start=1,
-            ):
-                shutil.copy2(pose_file, template_dir / f"user_{new_user.id}_pose_{idx}.jpg")
-        except Exception as err:
-            logger.warning("Failed to link biometric template to registered user: %s", err)
-
     audit_entry = SecurityAuditLog(
         actor_id=new_user.id,
         event_type="RESIDENT_REGISTERED",
@@ -282,18 +268,11 @@ def register(
     db.add(audit_entry)
     db.commit()
 
-    # Queue welcome email to resident asynchronously in background thread so HTTP response is instant
-    def _send_welcome_email_worker(recipient: str, recipient_name: str) -> None:
-        try:
-            email_service.send_welcome_email(to_email=recipient, full_name=recipient_name)
-        except Exception as err:
-            logger.warning("Background welcome email dispatch failed: %s", err)
-
-    threading.Thread(
-        target=_send_welcome_email_worker,
-        args=(clean_email, new_user.full_name),
-        daemon=True,
-    ).start()
+    send_welcome = email_service.send_welcome_email
+    if settings.VERCEL:
+        send_welcome(to_email=clean_email, full_name=new_user.full_name)
+    else:
+        background_tasks.add_task(send_welcome, to_email=clean_email, full_name=new_user.full_name)
 
     return new_user
 
@@ -452,22 +431,12 @@ async def login_with_face(
         )
 
     template_dir = settings.STORAGE_UPLOAD_DIR / "biometric_templates"
-    template_dir.mkdir(parents=True, exist_ok=True)
-    user_template = template_dir / f"user_{user.id}.jpg"
-    email_template = template_dir / f"email_{clean_email}.jpg"
-
-    ref_bytes = None
-    if user_template.is_file():
-        ref_bytes = user_template.read_bytes()
-    elif email_template.is_file():
-        ref_bytes = email_template.read_bytes()
-    elif clean_email == "resident@sabtrack.test":
-        # Seeded demo test account only: enroll on first test fixture login
-        user_template.write_bytes(live_bytes)
-        email_template.write_bytes(live_bytes)
-        ref_bytes = live_bytes
-        logger.info("Enrolled initial biometric template for demo resident user %s", user.id)
-    else:
+    template = db.get(StoredImage, f"face/{user.id}")
+    legacy_template = template_dir / f"user_{user.id}.jpg"
+    ref_bytes = template.content if template else None
+    if ref_bytes is None and legacy_template.is_file():
+        ref_bytes = legacy_template.read_bytes()
+    if ref_bytes is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No enrolled facial biometric profile found for this account. Please complete identity verification or sign in with your password.",
@@ -478,11 +447,13 @@ async def login_with_face(
 
     # Only fall back to the straight-on pose template if the primary reference image itself was unclear
     if not result.is_match and result.is_unclear:
-        straight_pose = template_dir / f"user_{user.id}_pose_1.jpg"
-        if straight_pose.is_file():
-            result = matcher.compare_faces(
-                straight_pose.read_bytes(), live_bytes, is_id_comparison=False
-            )
+        pose = db.get(StoredImage, f"pose/{user.id}")
+        legacy_pose = template_dir / f"user_{user.id}_pose_1.jpg"
+        pose_bytes = pose.content if pose else None
+        if pose_bytes is None and legacy_pose.is_file():
+            pose_bytes = legacy_pose.read_bytes()
+        if pose_bytes:
+            result = matcher.compare_faces(pose_bytes, live_bytes, is_id_comparison=False)
 
     if not result.is_match:
         lockout_secs = _record_login_failure(db, client_ip, clean_email)
@@ -648,14 +619,18 @@ def forgot_password(
         db.commit()
 
         reset_url = f"{_resolve_frontend_base_url(request)}/forgot-password?token={raw_token}"
-        background_tasks.add_task(
-            email_service.send_password_reset_email,
+        send_reset = email_service.send_password_reset_email
+        email_details = dict(
             to_email=user.email,
             full_name=user.full_name,
             reset_url=reset_url,
             reset_token=raw_token,
             expires_minutes=PASSWORD_RESET_EXPIRE_MINUTES,
         )
+        if settings.VERCEL:
+            send_reset(**email_details)
+        else:
+            background_tasks.add_task(send_reset, **email_details)
 
     # Generic response prevents user enumeration
     return MessageResponse(

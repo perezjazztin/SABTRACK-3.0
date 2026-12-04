@@ -237,7 +237,7 @@ def test_verify_face_accepts_multiple_captured_facial_images(client):
 def test_verify_face_purges_expired_temp_id_artifacts(client, db_session):
     """Expired verification sessions must return 410 and purge ephemeral temp ID image bytes."""
     from datetime import datetime, timedelta, timezone
-    from app.api.v1.endpoints import identity_verification as iv_ep
+    from app.modules.storage.models import StoredImage
     from app.core.security import hash_token
     from app.modules.identity_verification.models import IdentityVerification
 
@@ -256,7 +256,7 @@ def test_verify_face_purges_expired_temp_id_artifacts(client, db_session):
     )
     assert scan_res.status_code == 200
     temp_id = scan_res.json()["temp_verification_id"]
-    assert temp_id in iv_ep._TEMP_ID_IMAGES
+    assert db_session.get(StoredImage, f"id/{hash_token(temp_id)}") is not None
 
     rec = db_session.query(IdentityVerification).filter(
         IdentityVerification.verification_token_hash == hash_token(temp_id)
@@ -270,5 +270,4 @@ def test_verify_face_purges_expired_temp_id_artifacts(client, db_session):
         files={"live_face": ("live.png", sample_id, "image/png")},
     )
     assert verify_res.status_code == 410
-    assert temp_id not in iv_ep._TEMP_ID_IMAGES
-    assert not (iv_ep.TEMP_VERIFICATION_DIR / f"{temp_id}.bin").exists()
+    assert db_session.get(StoredImage, f"id/{hash_token(temp_id)}") is None

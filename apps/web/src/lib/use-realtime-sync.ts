@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { API_BASE_URL } from './config';
+import { API_BASE_URL, SAME_ORIGIN_API } from './config';
 
 export interface RealtimeSyncOptions {
   entity?: 'reports' | 'announcements' | 'schedules' | 'claims' | 'initiatives' | 'notifications' | '*';
@@ -83,7 +83,7 @@ export function useRealtimeSync(
       }
     };
 
-    connectWs();
+    if (!SAME_ORIGIN_API) connectWs();
 
     // Instant hydration on window focus or tab visibility change
     const handleVisibilityOrFocus = () => {

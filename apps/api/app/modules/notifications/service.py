@@ -2,6 +2,8 @@ import os
 import re
 import smtplib
 import ssl
+
+import httpx
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from html import escape
@@ -27,6 +29,14 @@ class EmailService:
         sender_email = (settings.SMTP_FROM_EMAIL or settings.SMTP_USER or "noreply@sabtrack.local").strip()
         sender_name = settings.SMTP_FROM_NAME or "SABTRACK - Barangay Sabang"
         return f"{sender_name} <{sender_email}>"
+
+    @property
+    def delivery_mode(self) -> str:
+        if settings.RESEND_API_KEY and settings.SMTP_FROM_EMAIL:
+            return "resend"
+        if settings.SMTP_ENABLED and settings.SMTP_USER and settings.SMTP_PASSWORD:
+            return "live_smtp"
+        return "unconfigured" if settings.VERCEL or settings.ENVIRONMENT == "production" else "dev_simulator"
 
     # Injects notification content into an official LGU memorandum HTML template.
     def render_base_email(
@@ -257,6 +267,30 @@ class EmailService:
             or domain in ("example.com", "example.org", "example.net")
         )
 
+        if self.delivery_mode == "resend" and not is_test_domain:
+            payload = {
+                "from": self._get_sender(),
+                "to": [clean_to],
+                "subject": subject,
+                "html": html_body,
+            }
+            if text_body:
+                payload["text"] = text_body
+            if reply_to and "@" in reply_to:
+                payload["reply_to"] = reply_to.strip()
+            try:
+                response = httpx.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
+                    json=payload,
+                    timeout=10.0,
+                )
+                response.raise_for_status()
+                return True
+            except httpx.HTTPError as exc:
+                logger.error("Resend delivery failed: %s", exc)
+                return False
+
         # Live SMTP sending branch (strictly for real, routable domains)
         if settings.SMTP_ENABLED and settings.SMTP_USER and settings.SMTP_PASSWORD and not is_test_domain:
             try:
@@ -290,6 +324,10 @@ class EmailService:
             except Exception as exc:
                 logger.error("Failed to send email via SMTP to %s: %s", clean_to, exc)
                 return False
+
+        if settings.VERCEL or settings.ENVIRONMENT == "production":
+            logger.warning("Email delivery unavailable for mode %s or recipient domain", self.delivery_mode)
+            return False
 
         # Offline / Dev Simulation Branch (Zero Cost, No Credentials Needed)
         try:

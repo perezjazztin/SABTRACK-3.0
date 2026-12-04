@@ -1,6 +1,7 @@
 from typing import Generator, Dict, Any
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
+from sqlalchemy.pool import NullPool
 from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import settings
 from app.core.logging import logger
@@ -17,13 +18,14 @@ connect_args = {}
 if "sqlite" in settings.DATABASE_URL:
     connect_args = {"check_same_thread": False}
 elif "psycopg" in settings.DATABASE_URL:
-    connect_args = {"connect_timeout": 3}
+    connect_args = {"connect_timeout": 5, "prepare_threshold": None}
 
 # Initializes the database engine; pool_pre_ping checks connection health before issuing queries.
 engine = create_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,
     connect_args=connect_args,
+    **({"poolclass": NullPool} if settings.VERCEL else {}),
 )
 
 # Factory for creating new database sessions with explicit transaction control.

@@ -2,6 +2,7 @@ import pytest
 from datetime import datetime, timezone, timedelta
 from app.modules.identity_verification.models import IdentityVerification, VerificationStatus, SupportedIdType
 from app.core.security import hash_token
+from app.modules.storage.models import StoredImage
 
 def test_registration_with_valid_verification_token_succeeds(client, db_session):
     raw_token = "valid_test_token_1234567890abcdef1234567890"
@@ -17,6 +18,7 @@ def test_registration_with_valid_verification_token_succeeds(client, db_session)
         is_demo_data=True,
     )
     db_session.add(verification)
+    db_session.add(StoredImage(key=f"pending-face/{hash_token(raw_token)}", content=b"verified-face"))
     db_session.commit()
 
     payload = {
@@ -33,6 +35,8 @@ def test_registration_with_valid_verification_token_succeeds(client, db_session)
     db_session.refresh(verification)
     assert verification.user_id is not None
     assert verification.is_user_corrected is False
+    assert db_session.get(StoredImage, f"face/{verification.user_id}").content == b"verified-face"
+    assert db_session.get(StoredImage, f"pending-face/{hash_token(raw_token)}") is None
 
 def test_registration_with_divergent_name_rejected(client, db_session):
     raw_token = "valid_test_token_divergent_9876543210abcdef"
