@@ -282,8 +282,8 @@ export async function registerResident(payload: RegisterPayload): Promise<User> 
 /**
  * Upload and scan government ID (Step 1 & 2).
  */
-async function fitImageForUpload(file: File, maxBytes: number): Promise<File> {
-  if (!SAME_ORIGIN_API || file.size <= maxBytes) return file;
+async function fitImageForUpload(file: File, maxBytes: number, reencode = false): Promise<File> {
+  if (!reencode && (!SAME_ORIGIN_API || file.size <= maxBytes)) return file;
 
   const bitmap = await createImageBitmap(file).catch(() => {
     throw new ApiClientError('Could not read the photo. Try a smaller JPEG, PNG, or WebP.');
@@ -806,7 +806,9 @@ export async function uploadEvidencePhoto(
 ): Promise<{ file_url: string; filename: string }> {
   const url = `${API_BASE_URL}/api/v1/uploads`;
   const formData = new FormData();
-  formData.append('file', await fitImageForUpload(file, 4 * 1024 * 1024));
+  const imageBudget = 4 * 1024 * 1024;
+  const prepared = await fitImageForUpload(file, imageBudget);
+  formData.append('file', prepared);
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -850,6 +852,17 @@ export async function uploadEvidencePhoto(
       } catch {
         // Fall through
       }
+    }
+
+    if (
+      !isRetry &&
+      prepared === file &&
+      response.status === 400 &&
+      error.message === 'Uploaded file is corrupt or not a valid image.' &&
+      typeof createImageBitmap === 'function'
+    ) {
+      const jpeg = await fitImageForUpload(file, imageBudget, true);
+      return uploadEvidencePhoto(jpeg, true);
     }
 
     handleUnauthorizedResponse(response.status, '/api/v1/uploads');
