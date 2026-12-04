@@ -41,7 +41,6 @@ from app.modules.gamification.schemas import (
     AwarenessStatusResponse,
 )
 from app.modules.identity.models import User
-from app.modules.areas.models import Area
 from app.modules.reports.models import Report, ReportStatus
 from app.core.security import UserRole
 
@@ -1044,23 +1043,9 @@ def get_my_redemptions(db: Session, resident_id: int) -> List[RedemptionRequestR
 # Civic Tasks & Leaderboard Services
 # ---------------------------------------------------------------------------
 
-def _mask_name_for_privacy(full_name: str) -> str:
-    """Formats resident name according to RA 10173 privacy (e.g. Maria S. or Juan D.)."""
-    cleaned = full_name.replace("(fictional)", "").replace("(synthetic)", "").strip()
-    parts = cleaned.split()
-    if not parts:
-        return "Civic Resident"
-    if len(parts) == 1:
-        return parts[0]
-    first = parts[0]
-    last_initial = parts[-1][0].upper()
-    return f"{first} {last_initial}."
-
-
 def get_leaderboard(db: Session, current_user_id: int, limit: int = 20) -> List[LeaderboardEntry]:
-    # Query all residents (area_id is a column, not a relationship — no joinedload needed)
-    residents = db.scalars(
-        select(User)
+    residents = db.execute(
+        select(User.id, User.display_name)
         .where(User.role == UserRole.RESIDENT, User.is_active == True)
     ).all()
 
@@ -1086,13 +1071,10 @@ def get_leaderboard(db: Session, current_user_id: int, limit: int = 20) -> List[
         ).all()
     )
 
-    # Fetch areas for area name lookup
-    areas = {a.id: a.name for a in db.scalars(select(Area)).all()}
-
     entries = []
-    for res in residents:
-        pts = int(points_map.get(res.id, 0))
-        verified_count = int(claims_map.get(res.id, 0))
+    for resident_id, display_name in residents:
+        pts = int(points_map.get(resident_id, 0))
+        verified_count = int(claims_map.get(resident_id, 0))
 
         if pts >= 200:
             tier = "Gold Barangay Champion"
@@ -1101,18 +1083,12 @@ def get_leaderboard(db: Session, current_user_id: int, limit: int = 20) -> List[
         else:
             tier = "Bronze Eco-Citizen"
 
-        is_current = (res.id == current_user_id)
-        display_name = f"{res.full_name} (You)" if is_current else _mask_name_for_privacy(res.full_name)
-        purok = areas.get(res.area_id, "Barangay Sabang Proper")
-
         entries.append({
-            "resident_id": res.id,
+            "resident_id": resident_id,
             "display_name": display_name,
-            "purok_name": purok,
             "total_points": pts,
             "tier": tier,
             "verified_activities_count": verified_count,
-            "is_current_user": is_current,
         })
 
     entries.sort(
@@ -1123,20 +1099,18 @@ def get_leaderboard(db: Session, current_user_id: int, limit: int = 20) -> List[
         )
     )
 
-    # Assign 1-based ranks
-    ranked = []
-    for idx, e in enumerate(entries[:limit], start=1):
-        ranked.append(LeaderboardEntry(rank=idx, **e))
-
-    # If current user is not in top limit, make sure they know their relative standing
-    current_entry = next((e for e in ranked if e.is_current_user), None)
-    if not current_entry:
-        for idx, e in enumerate(entries, start=1):
-            if e["is_current_user"]:
-                ranked.append(LeaderboardEntry(rank=idx, **e))
-                break
-
-    return ranked
+    return [
+        LeaderboardEntry(
+            rank=rank,
+            display_name=entry["display_name"] or f"Civic Resident #{rank}",
+            total_points=entry["total_points"],
+            tier=entry["tier"],
+            verified_activities_count=entry["verified_activities_count"],
+            is_current_user=entry["resident_id"] == current_user_id,
+        )
+        for rank, entry in enumerate(entries, start=1)
+        if rank <= limit or entry["resident_id"] == current_user_id
+    ]
 
 
 def get_civic_tasks(db: Session, resident_id: int) -> List[CivicTaskItem]:

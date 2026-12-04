@@ -14,6 +14,7 @@ from app.modules.gamification.models import (
     TransactionType,
 )
 from app.modules.identity.models import User
+from app.modules.identity_verification.models import IdentityVerification, SupportedIdType, VerificationStatus
 
 
 def _login(client: TestClient, email: str, password: str = "TestSecretPassword123!"):
@@ -104,25 +105,80 @@ def test_civic_tasks_endpoint_returns_expected_missions(client: TestClient):
     assert "reporting_violations_with_evidence" in task_ids
 
 
-def test_leaderboard_endpoint_ranks_residents_and_masks_pii(client: TestClient):
-    csrf_token, session_cookie = _login(client, "resident@sabtrack.test")
-    res = client.get(
-        "/api/v1/gamification/leaderboard",
-        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+def test_resident_display_name_lifecycle_and_leaderboard_privacy(client: TestClient, db_session: Session):
+    primary = db_session.scalar(select(User).where(User.email == "resident@sabtrack.test"))
+    other = User(email="other@sabtrack.test", hashed_password=primary.hashed_password, full_name="Rosalinda")
+    verification = IdentityVerification(
+        user_id=primary.id,
+        id_type=SupportedIdType.PHILIPPINE_NATIONAL_ID,
+        id_number_hash="a" * 64,
+        id_number_masked="****1234",
+        ocr_full_name=primary.full_name,
+        submitted_full_name=primary.full_name,
+        match_score=0.94,
+        status=VerificationStatus.VERIFIED,
     )
-    assert res.status_code == 200
-    board = res.json()
-    assert len(board) >= 1
-    # The current resident must be flagged
-    current = next((b for b in board if b["is_current_user"]), None)
-    assert current is not None
-    assert "(You)" in current["display_name"]
-    # Ensure emails are NOT exposed on the leaderboard (RA 10173 privacy)
-    for entry in board:
-        assert "@" not in entry["display_name"]
-        assert "rank" in entry
-        assert "purok_name" in entry
-        assert "total_points" in entry
+    db_session.add_all([other, verification])
+    db_session.commit()
+    _seed_points(db_session, primary.email, 60)
+
+    path = "/api/v1/auth/me/display-name"
+    board_path = "/api/v1/gamification/leaderboard"
+    assert client.get(board_path).status_code == 401
+    csrf, _ = _login(client, primary.email)
+    headers = {"x-csrf-token": csrf}
+    assert client.patch(path, json={"display_name": "River Hero"}).status_code == 403
+    for invalid in (" ", "X", "A" * 33, "<script>alert(1)</script>", "S A B Träck", "4d-m1n", "Test-Resident"):
+        assert client.patch(path, json={"display_name": invalid}, headers=headers).status_code == 422
+    assert client.patch(path, json={"display_name": "River Hero", "user_id": other.id}, headers=headers).status_code == 422
+    assert client.patch(path, json={"display_name": "River Hero", "full_name": "Changed Name"}, headers=headers).status_code == 422
+    assert client.patch(f"{path}?expected_account_id={other.id}", json={"display_name": "River Hero"}, headers=headers).status_code == 409
+
+    saved = client.patch(f"{path}?expected_account_id={primary.id}", json={"display_name": "  Niño  Verde "}, headers=headers)
+    assert saved.status_code == 200
+    assert saved.json() == {"display_name": "Niño Verde"}
+    assert other.display_name is None
+    csrf, _ = _login(client, primary.email)
+    session_user = client.get("/api/v1/auth/me").json()["user"]
+    assert session_user["display_name"] == "Niño Verde"
+    assert session_user["full_name"] == "Test Resident"
+
+    response = client.get(board_path)
+    assert response.headers["cache-control"] == "private, no-store"
+    own_board = response.json()
+    assert own_board == [
+        {"rank": 1, "display_name": "Niño Verde", "total_points": 60, "tier": "Silver Eco-Warrior", "verified_activities_count": 0, "is_current_user": True},
+        {"rank": 2, "display_name": "Civic Resident #2", "total_points": 0, "tier": "Bronze Eco-Citizen", "verified_activities_count": 0, "is_current_user": False},
+    ]
+    updated = client.patch(path, json={"display_name": "River Hero"}, headers={"x-csrf-token": csrf})
+    assert updated.status_code == 200
+
+    csrf, _ = _login(client, other.email)
+    other_board = client.get(board_path).json()
+    assert [entry["display_name"] for entry in other_board] == ["River Hero", "Civic Resident #2"]
+    assert [entry["is_current_user"] for entry in other_board] == [False, True]
+    assert client.get("/api/v1/users").status_code == 403
+    assert client.patch(path, json={"display_name": "River Hero"}, headers={"x-csrf-token": csrf}).status_code == 200
+
+    csrf, _ = _login(client, "admin@sabtrack.test")
+    assert client.get(board_path).status_code == 403
+    assert client.patch(path, json={"display_name": "River Hero"}, headers={"x-csrf-token": csrf}).status_code == 403
+    directory = client.get("/api/v1/users").json()["items"]
+    assert next(user["full_name"] for user in directory if user["id"] == primary.id) == "Test Resident"
+    assert next(user["full_name"] for user in directory if user["id"] == other.id) == "Rosalinda"
+
+    csrf, _ = _login(client, primary.email)
+    assert client.patch(path, json={"display_name": None}, headers={"x-csrf-token": csrf}).status_code == 200
+    assert client.get("/api/v1/auth/me").json()["user"]["display_name"] is None
+    assert client.get(board_path).json() == [
+        {**own_board[0], "display_name": "Civic Resident #1"},
+        {**own_board[1], "display_name": "River Hero"},
+    ]
+    db_session.refresh(verification)
+    assert verification.ocr_full_name == verification.submitted_full_name == "Test Resident"
+    assert verification.id_number_hash == "a" * 64
+    assert verification.match_score == 0.94
+    assert verification.status == VerificationStatus.VERIFIED
 
 
 def test_redemption_rejects_insufficient_balance_without_writes(
@@ -565,7 +621,7 @@ def test_waste_warrior_awards_100_points_on_tenth_new_segregation_claim_only(
     assert warrior["progress_current"] == 10
 
 
-def test_leaderboard_orders_points_masks_names_and_includes_true_current_rank(
+def test_leaderboard_orders_points_preserves_tie_break_and_includes_true_current_rank(
     client: TestClient, db_session: Session
 ):
     _, resident_cookie = _login(client, "resident@sabtrack.test")
@@ -583,6 +639,7 @@ def test_leaderboard_orders_points_masks_names_and_includes_true_current_rank(
             email=f"leader{index}@sabtrack.test",
             hashed_password="synthetic-test-hash",
             full_name=f"Civic Person {index} Family",
+            display_name=f"Tree Planter {index}",
             area_id=area.id,
             is_active=True,
         )
@@ -590,7 +647,6 @@ def test_leaderboard_orders_points_masks_names_and_includes_true_current_rank(
     ]
     db_session.add_all(tied_residents)
     db_session.flush()
-    tied_ids = [resident.id for resident in tied_residents]
     db_session.add(
         PointsLedger(
             resident_id=current_resident.id,
@@ -608,17 +664,11 @@ def test_leaderboard_orders_points_masks_names_and_includes_true_current_rank(
 
     assert response.status_code == 200
     board = response.json()
-    assert [entry["resident_id"] for entry in board[:20]] == tied_ids[:20]
+    assert [entry["display_name"] for entry in board[:20]] == [f"Tree Planter {index}" for index in range(20)]
     current_entry = next(entry for entry in board if entry["is_current_user"])
     assert current_entry["rank"] == 22
-    assert current_entry["display_name"] == "Test Resident (You)"
-    assert current_entry["purok_name"] == "Sabang Purok Test"
-    assert all(entry["purok_name"] == "Sabang Purok Test" for entry in board)
-    for entry in board:
-        assert "@" not in entry["display_name"]
-        if not entry["is_current_user"]:
-            assert "Civic Person" not in entry["display_name"]
-            assert entry["display_name"].endswith("F.")
+    assert current_entry["display_name"] == "Civic Resident #22"
+    assert current_entry["total_points"] == -5
 
 
 def test_rewards_and_tasks_include_image_url(client: TestClient, db_session: Session):

@@ -49,6 +49,9 @@ describe('Verification API Client', () => {
     });
 
     const res = await verifyFaceBiometrics('temp_12345', mockBlob);
+    const body = vi.mocked(global.fetch).mock.calls[0][1]?.body as FormData;
+    expect(body.get('temp_verification_id')).toBe('temp_12345');
+    expect(body.has('original_id')).toBe(false);
     expect(res.verification_token).toBe('token_secret_998877');
     expect(res.match_score).toBe(0.88);
     expect(res.status).toBe('VERIFIED');

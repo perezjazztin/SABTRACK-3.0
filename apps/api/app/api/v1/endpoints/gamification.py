@@ -1,5 +1,5 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
@@ -203,10 +203,12 @@ def get_my_points_endpoint(
     summary="Get community civic action leaderboard",
 )
 def get_leaderboard_endpoint(
+    response: Response,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_role(UserRole.RESIDENT)),
 ):
-    """Returns top participating residents ranked by verified SAB-Points and purok."""
+    """Returns community display names ranked by verified SAB-Points."""
+    response.headers["Cache-Control"] = "private, no-store"
     return get_leaderboard(db, current_user.id)
 
 

@@ -8,6 +8,7 @@ export interface User {
   id: number;
   email: string;
   full_name: string;
+  display_name?: string | null;
   role: UserRole;
   area_id?: number | null;
   resident_id_num?: string | null;

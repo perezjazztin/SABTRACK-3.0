@@ -27,9 +27,7 @@ const summary: ResidentPointsSummary = {
 const leaderboard: LeaderboardEntry[] = [
   {
     rank: 1,
-    resident_id: 10,
-    display_name: 'Re***t',
-    purok_name: 'Purok 1',
+    display_name: 'River Hero',
     total_points: 300,
     tier: 'Silver Eco-Warrior',
     verified_activities_count: 2,
@@ -37,10 +35,16 @@ const leaderboard: LeaderboardEntry[] = [
   },
   {
     rank: 2,
-    resident_id: 20,
-    display_name: 'Ma***a P***z',
-    purok_name: 'Purok 2',
+    display_name: 'Civic Resident #2',
     total_points: 250,
+    tier: 'Silver Eco-Warrior',
+    verified_activities_count: 1,
+    is_current_user: false,
+  },
+  {
+    rank: 3,
+    display_name: 'Tree Planter',
+    total_points: 100,
     tier: 'Silver Eco-Warrior',
     verified_activities_count: 1,
     is_current_user: false,
@@ -119,12 +123,14 @@ describe('ResidentPointsPage', () => {
     expect(screen.getByRole('button', { name: 'My Claims & Vouchers' })).toBeInTheDocument();
   });
 
-  it('identifies the resident while showing only the masked leaderboard name for others', async () => {
+  it('renders leaderboard nicknames and fallback aliases with a separate You badge', async () => {
     render(<ResidentPointsPage />);
 
     expect(await screen.findByText('You')).toBeInTheDocument();
-    expect(screen.getByText('Re***t')).toBeInTheDocument();
-    expect(screen.getByText('Ma***a P***z')).toBeInTheDocument();
+    expect(screen.getByText('River Hero')).toBeInTheDocument();
+    expect(screen.getByText('Civic Resident #2')).toBeInTheDocument();
+    expect(screen.getByText('R')).toBeInTheDocument();
+    expect(screen.queryByText(/Purok/)).not.toBeInTheDocument();
     expect(screen.queryByText('Maria Perez')).not.toBeInTheDocument();
   });
 
