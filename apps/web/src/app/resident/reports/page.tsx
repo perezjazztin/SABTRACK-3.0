@@ -14,7 +14,7 @@ import { MarkAllReadButton, UnreadDotPill } from '@/components/dashboard/UnreadC
 import { WasteReport, ReportCategory, ReportStatus } from '@/types/reports';
 import { ImageUpload } from '@/components/ImageUpload';
 import { PhotoZoomModal } from '@/components/PhotoZoomModal';
-import { PortalNavigationSkeleton, SkeletonCardList } from '@/components/ui/SystemStates';
+import { EmptyState, PortalNavigationSkeleton, SkeletonCardList } from '@/components/ui/SystemStates';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
 const D = 'font-[family-name:var(--font-display)]';
@@ -403,22 +403,18 @@ const inputClass =
       {loading && reports.length === 0 ? (
         <SkeletonCardList count={3} />
       ) : filteredReports.length === 0 ? (
-        <div className="rounded-3xl border border-dashed border-emerald-900/20 bg-white/70 p-10 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
-            <FileText className="h-6 w-6" />
-          </div>
-          <h3 className={`${D} text-base font-bold text-[#082f23]`}>No reports here yet</h3>
-          <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-slate-500">
-            {filterStatus === 'ALL'
-              ? 'Seen uncollected garbage or illegal dumping? Send a report with a photo and staff will follow up.'
-              : `You have no reports marked “${statusLabel(filterStatus)}”.`}
-          </p>
-          {filterStatus === 'ALL' && !showForm && (
-            <button onClick={() => setShowForm(true)} className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#0b5d3f] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#0a6b48]">
-              <Plus className="h-4 w-4" /> New report
+        <EmptyState
+          icon={FileText}
+          title="No reports here yet"
+          description={filterStatus === 'ALL'
+            ? 'Seen uncollected garbage or illegal dumping? Send a report with a photo and staff will follow up.'
+            : `You have no reports marked “${statusLabel(filterStatus)}”.`}
+          action={filterStatus === 'ALL' && !showForm && (
+            <button type="button" onClick={() => setShowForm(true)} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700">
+              <Plus className="h-4 w-4" aria-hidden="true" /> New report
             </button>
           )}
-        </div>
+        />
       ) : (
         <div className="space-y-3">
           {filteredReports.map((report) => {

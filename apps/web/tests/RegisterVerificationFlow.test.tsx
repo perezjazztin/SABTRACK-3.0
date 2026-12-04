@@ -20,6 +20,7 @@ async function completeGuidedFaceCapture() {
 describe('RegisterPage Integrated Identity Verification Flow', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     localStorage.clear();
 
     // Mock mediaDevices for direct ID camera scanning
@@ -34,7 +35,7 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     });
   });
 
-  it('displays supported government IDs, requires consent, shows Personal Information, and gates Final Verification until verified', () => {
+  it('displays supported government IDs, requires consent and shows only the ID step before verification', () => {
     render(<RegisterPage />);
 
     // Supported government IDs
@@ -44,14 +45,13 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     expect(screen.getAllByText(/UMID/i).length).toBeGreaterThan(0);
 
     // Options for both file upload and direct camera scanning
-    expect(screen.getByText(/Choose ID File/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Choose ID File/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Scan with Camera/i })).toBeInTheDocument();
 
     // Consent checkbox must be checked before upload/camera works
     expect(screen.getByTestId('biometric-consent-checkbox')).toBeInTheDocument();
-    expect(screen.getByTestId('personal-info-section')).toBeInTheDocument();
-    expect(screen.getByLabelText(/Full legal name/i)).toBeInTheDocument();
-    expect(screen.getByTestId('final-verification-locked-hint')).toBeInTheDocument();
+    expect(screen.queryByTestId('personal-info-section')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Continue to account details/i })).not.toBeInTheDocument();
   });
 
   it('allows user to delete a chosen ID image', async () => {
@@ -75,7 +75,7 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     });
   });
 
-  it('scans ID via camera, immediately shows extracted Personal Info, and unlocks Final Verification after face match', async () => {
+  it('scans ID via camera, displays extracted data, and prefills account details after face match', async () => {
     vi.spyOn(apiClient, 'scanGovernmentId').mockResolvedValue({
       temp_verification_id: 'camera_sess_456',
       extracted_data: {
@@ -104,7 +104,9 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     expect(await screen.findByRole('heading', { name: /Scan Government ID with Camera/i })).toBeInTheDocument();
 
     // Capture front ID photo
-    fireEvent.click(screen.getByRole('button', { name: /Capture ID Photo/i }));
+    const captureFront = screen.getByRole('button', { name: /Capture ID Photo/i });
+    await waitFor(() => expect(captureFront).toBeEnabled());
+    fireEvent.click(captureFront);
     await waitFor(() => {
       expect(screen.getByText('id_camera_scan.jpg')).toBeInTheDocument();
     });
@@ -112,29 +114,22 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     // Scan & Process ID
     fireEvent.click(screen.getByRole('button', { name: /Scan & Process ID/i }));
 
-    // Extracted personal info & OCR summary appear immediately after Scan & Process ID
-    await waitFor(() => {
-      const fullNameInput = screen.getByLabelText(/Full legal name/i) as HTMLInputElement;
-      const residentIdInput = screen.getByLabelText(/Resident ID number/i) as HTMLInputElement;
-      expect(fullNameInput.value).toBe('MARIA CLARA DE LOS SANTOS');
-      expect(residentIdInput.value).toBe('****-****-9876');
-      const summary = screen.getByTestId('ocr-extracted-summary');
-      expect(summary).toHaveTextContent('MARIA CLARA DE LOS SANTOS');
-      expect(summary).toHaveTextContent('1998-05-20 (28 yrs)');
-      expect(summary).toHaveTextContent('PUROK 3, BARANGAY SABANG');
-      expect(summary).toHaveTextContent('****-****-9876');
-      expect(screen.getByTestId('final-verification-locked-hint')).toBeInTheDocument();
-    });
+    const summary = await screen.findByTestId('ocr-extracted-summary');
+    fireEvent.click(screen.getByText(/Details read from your Philippine National ID/i));
+    expect(summary).toHaveTextContent('MARIA CLARA DE LOS SANTOS');
+    expect(summary).toHaveTextContent('1998-05-20 (28 yrs)');
+    expect(summary).toHaveTextContent('PUROK 3, BARANGAY SABANG');
+    expect(summary).toHaveTextContent('****-****-9876');
+    expect(screen.queryByTestId('personal-info-section')).not.toBeInTheDocument();
 
-    // Capture face to complete Step 3 & 4
+    fireEvent.click(screen.getByRole('button', { name: /Start Face Verification/i }));
     await completeGuidedFaceCapture();
-
-    // Final verification unlock indicator clears after face match
-    await waitFor(() => {
-      expect(screen.getByText(/Verified \(94%\)/i)).toBeInTheDocument();
-      expect(screen.queryByTestId('final-verification-locked-hint')).not.toBeInTheDocument();
-    });
+    fireEvent.click(await screen.findByRole('button', { name: /Continue to account details/i }));
+    expect(screen.getByLabelText(/Full legal name/i)).toHaveValue('MARIA CLARA DE LOS SANTOS');
+    expect(screen.getByLabelText(/Resident ID number/i)).toHaveValue('****-****-9876');
+    expect(screen.getByLabelText(/Purok/i)).toHaveValue('3');
   });
+
 
   it('handles ID scan failure gracefully and provides retry controls', async () => {
     const scanSpy = vi
@@ -208,14 +203,12 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /Scan & Process ID/i }));
 
     // Face capture
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Start Face Verification/i })).toBeInTheDocument();
-    });
+    fireEvent.click(await screen.findByRole('button', { name: /Start Face Verification/i }));
     await completeGuidedFaceCapture();
 
     // Verified state
     await waitFor(() => {
-      expect(screen.getByText(/Verified \(91%\)/i)).toBeInTheDocument();
+      expect(screen.getByTestId('face-match-notification')).toHaveTextContent(/Face Matches ID Photograph/i);
       expect(screen.getByRole('button', { name: /Re-verify/i })).toBeInTheDocument();
     });
 
@@ -224,8 +217,8 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Scan & Process ID/i })).toBeInTheDocument();
-      expect(screen.queryByText(/Verified \(91%\)/i)).not.toBeInTheDocument();
-      expect(screen.getByTestId('final-verification-locked-hint')).toBeInTheDocument();
+      expect(screen.queryByTestId('face-match-notification')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Continue to account details/i })).not.toBeInTheDocument();
     });
   });
 
@@ -246,8 +239,8 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     render(<RegisterPage />);
     fireEvent.click(screen.getByTestId('biometric-consent-checkbox'));
 
-    expect(screen.getByText(/^Front of ID$/i)).toBeInTheDocument();
-    expect(screen.getByText(/^Back of ID$/i)).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: /Front of ID Required/i })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: /Back of ID Optional/i })).toBeInTheDocument();
 
     const frontInput = screen.getByTestId('id-upload-input');
     const frontFile = new File(['front_data'], 'front_id.png', { type: 'image/png' });
@@ -272,7 +265,9 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     expect(await screen.findByRole('heading', { name: /Scan Government ID with Camera/i })).toBeInTheDocument();
     expect(screen.getByText('Back of Official ID')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Capture Back ID Photo/i }));
+    const captureBack = screen.getByRole('button', { name: /Capture Back ID Photo/i });
+    await waitFor(() => expect(captureBack).toBeEnabled());
+    fireEvent.click(captureBack);
     await waitFor(() => {
       expect(screen.getByText('id_camera_scan_back.jpg')).toBeInTheDocument();
     });
@@ -331,11 +326,11 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     await waitFor(() => {
       expect(scanSpy).toHaveBeenCalledTimes(2);
       expect(scanSpy.mock.calls[1][1]).toBe('DRIVERS_LICENSE');
-      expect(screen.getByText(/Driver's License \(LTO\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Details read from your Driver's License \(LTO\)/i)).toBeInTheDocument();
     });
   });
 
-  it('automatically activates face registration camera with guided instructions after successful ID scan', async () => {
+  it('asks before opening the face camera and provides guided instructions after a successful ID scan', async () => {
     vi.spyOn(apiClient, 'scanGovernmentId').mockResolvedValue({
       temp_verification_id: 'auto_cam_sess_001',
       extracted_data: {
@@ -358,6 +353,9 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Scan & Process ID/i }));
 
+    const startCamera = await screen.findByRole('button', { name: /Start Face Verification/i });
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    fireEvent.click(startCamera);
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Facial Liveness Verification/i })).toBeInTheDocument();
       expect(screen.getByText(/Move closer to the camera/i)).toBeInTheDocument();
@@ -407,12 +405,14 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     render(<RegisterPage />);
     fireEvent.click(screen.getByTestId('biometric-consent-checkbox'));
 
-    // Scan ID first (automatically opens FaceCaptureModal)
+    // Scan the ID and start the face camera explicitly
     const fileInput = screen.getByTestId('id-upload-input');
     fireEvent.change(fileInput, {
       target: { files: [new File(['mock_id'], 'id.png', { type: 'image/png' })] },
     });
     fireEvent.click(screen.getByRole('button', { name: /Scan & Process ID/i }));
+
+    fireEvent.click(await screen.findByRole('button', { name: /Start Face Verification/i }));
 
     // 1. First capture is unclear (422) -> displays unclear notification + retry options; Final Verification stays gated
     await completeGuidedFaceCapture();
@@ -422,7 +422,7 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
       expect(notification).toHaveTextContent(/Captured Image Is Unclear/i);
       expect(screen.getByRole('button', { name: /Repeat Face Capture/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Re-upload \/ Rescan ID/i })).toBeInTheDocument();
-      expect(screen.getByTestId('final-verification-locked-hint')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Continue to account details/i })).not.toBeInTheDocument();
     });
 
     // 2. Repeat capture -> mismatch (400) -> displays mismatch notification; Final Verification stays gated
@@ -432,7 +432,7 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     await waitFor(() => {
       const notification = screen.getByTestId('face-match-notification');
       expect(notification).toHaveTextContent(/Face Does Not Match ID Photograph/i);
-      expect(screen.getByTestId('final-verification-locked-hint')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Continue to account details/i })).not.toBeInTheDocument();
     });
 
     // 3. Repeat capture -> match (200) -> unlocks Final Verification
@@ -443,9 +443,7 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
       expect(verifySpy).toHaveBeenCalledTimes(3);
       const notification = screen.getByTestId('face-match-notification');
       expect(notification).toHaveTextContent(/Face Matches ID Photograph/i);
-      expect(screen.getByText(/Verified \(93%\)/i)).toBeInTheDocument();
-      expect(screen.getByTestId('personal-info-section')).toBeInTheDocument();
-      expect(screen.queryByTestId('final-verification-locked-hint')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Continue to account details/i })).toBeEnabled();
     });
   });
 });

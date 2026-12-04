@@ -163,7 +163,6 @@ export default function ResidentProfilePage() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editForm, setEditForm] = useState<ResidentPreferences>(DEFAULT_PREFERENCES);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
-  const [savedResidentId, setSavedResidentId] = useState<string | null>(null);
 
   // Load preferences from localStorage on mount
   useEffect(() => {
@@ -177,11 +176,6 @@ export default function ResidentProfilePage() {
         }
       } catch {
         // Fallback to default preferences
-      }
-      try {
-        setSavedResidentId(localStorage.getItem('sabtrack_registered_resident_id'));
-      } catch {
-        // Ignore storage access errors
       }
     }
   }, []);
@@ -245,10 +239,9 @@ export default function ResidentProfilePage() {
     setTimeout(() => setSaveSuccessNotice(false), 4000);
   };
 
-  // Formatted Resident ID (prioritizes backend resident_id_num or locally saved registration ID)
+  // Formatted Resident ID for the authenticated profile
   const residentId =
     user?.resident_id_num ||
-    savedResidentId ||
     (user?.id ? `SAB-2026-${String(user.id).padStart(4, '0')}` : 'SAB-2026-0001');
   const pointsBalance = pointsSummary?.total_points ?? 150;
   const ecoTier = pointsSummary?.tier ?? 'Green Champion';

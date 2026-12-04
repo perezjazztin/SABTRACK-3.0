@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { UserRole } from '@/types/auth';
-import { AuthStateCard, PortalNavigationSkeleton } from '@/components/ui/SystemStates';
+import { AuthStateCard, PortalNavigationSkeleton, SystemErrorState } from '@/components/ui/SystemStates';
 import { getPortalBasePath } from '@/lib/portal-routes';
+import { useAccountSwitch } from '@/lib/use-account-switch';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -32,30 +33,20 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     hasRole,
     hasPermission,
     logout,
+    authStatus,
+    refreshSession,
   } = useAuth();
   const router = useRouter();
-  const [switching, setSwitching] = useState(false);
+  const { switchAccount, switching, switchError } = useAccountSwitch(logout);
 
   // Redirect unauthenticated users (including after logout + browser Back or pasted protected URLs) to /login.
   useEffect(() => {
-    if (!loading && !isLoggingOut && (!isAuthenticated || !user)) {
+    if (!loading && !isLoggingOut && authStatus !== 'unavailable' && (!isAuthenticated || !user)) {
       if (typeof router?.replace === 'function') {
         router.replace(sessionExpired ? '/login?expired=1' : '/login');
       }
     }
-  }, [loading, isLoggingOut, isAuthenticated, user, sessionExpired, router]);
-
-  const handleSwitchAccount = async () => {
-    setSwitching(true);
-    try {
-      await logout();
-    } catch (err) {
-      console.warn('Logout error during account switch:', err);
-    }
-    if (typeof window !== 'undefined') {
-      window.location.href = '/register';
-    }
-  };
+  }, [loading, isLoggingOut, isAuthenticated, user, sessionExpired, authStatus, router]);
 
   if (isLoggingOut) {
     return <AuthStateCard variant="signing_out" />;
@@ -70,11 +61,23 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     );
   }
 
+  if (authStatus === 'unavailable') {
+    return <SystemErrorState
+      code=""
+      page={loadingMode !== 'content'}
+      kind="network"
+      title="We could not verify your session"
+      message="Check your connection, then try again to open your workspace."
+      onRetry={refreshSession}
+    />;
+  }
+
   if (!isAuthenticated || !user) {
     return (
       <AuthStateCard
         variant={sessionExpired ? 'session_expired' : 'unauthenticated'}
         moduleName={moduleName}
+        page={loadingMode !== 'content'}
       />
     );
   }
@@ -82,17 +85,15 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   const portalHref = getPortalBasePath(user.role);
 
   if (requiredRole && !hasRole(requiredRole)) {
-    const rolesStr = Array.isArray(requiredRole) ? requiredRole.join(' or ') : requiredRole;
     return (
       <AuthStateCard
         variant="forbidden_role"
         moduleName={moduleName}
-        userEmail={user.email}
-        userRole={user.role}
-        requiredRoleText={rolesStr}
         portalHref={portalHref}
-        onSwitchAccount={handleSwitchAccount}
+        onSwitchAccount={switchAccount}
         switching={switching}
+        switchError={switchError}
+        page={loadingMode !== 'content'}
       />
     );
   }
@@ -102,10 +103,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       <AuthStateCard
         variant="forbidden_permission"
         moduleName={moduleName}
-        requiredPermission={requiredPermission}
         portalHref={portalHref}
-        onSwitchAccount={handleSwitchAccount}
+        onSwitchAccount={switchAccount}
         switching={switching}
+        switchError={switchError}
       />
     );
   }

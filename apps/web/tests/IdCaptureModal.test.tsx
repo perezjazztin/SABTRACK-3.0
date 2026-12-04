@@ -8,7 +8,8 @@ describe('IdCaptureModal Component', () => {
   const mockOnClose = vi.fn();
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.restoreAllMocks();
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
 
     // Mock mediaDevices
     Object.defineProperty(global.navigator, 'mediaDevices', {
@@ -47,6 +48,7 @@ describe('IdCaptureModal Component', () => {
     );
 
     const captureBtn = screen.getByRole('button', { name: /Capture ID Photo/i });
+    await waitFor(() => expect(captureBtn).toBeEnabled());
     fireEvent.click(captureBtn);
 
     await waitFor(() => {
@@ -72,6 +74,7 @@ describe('IdCaptureModal Component', () => {
     expect(screen.getByText(/Position the back of your ID card within this frame/i)).toBeInTheDocument();
 
     const captureBtn = screen.getByRole('button', { name: /Capture Back ID Photo/i });
+    await waitFor(() => expect(captureBtn).toBeEnabled());
     fireEvent.click(captureBtn);
 
     await waitFor(() => {
@@ -96,5 +99,22 @@ describe('IdCaptureModal Component', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Close modal/i }));
     expect(mockOnClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops a camera stream that resolves after closing the dialog', async () => {
+    const stop = vi.fn();
+    let resolveCamera!: (stream: MediaStream) => void;
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockReturnValue(
+      new Promise<MediaStream>((resolve) => { resolveCamera = resolve; }),
+    );
+    const { rerender } = render(
+      <IdCaptureModal isOpen onCapture={mockOnCapture} onClose={mockOnClose} />,
+    );
+
+    expect(screen.getByRole('button', { name: /Capture ID Photo/i })).toBeDisabled();
+    rerender(<IdCaptureModal isOpen={false} onCapture={mockOnCapture} onClose={mockOnClose} />);
+    resolveCamera({ getTracks: () => [{ stop }] } as unknown as MediaStream);
+    await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+    expect(mockOnCapture).not.toHaveBeenCalled();
   });
 });

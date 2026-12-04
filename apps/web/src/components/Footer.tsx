@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { isAuthRoute } from '@/lib/auth-routes';
 import { Bricolage_Grotesque, Figtree } from 'next/font/google';
 import { ArrowRight, ArrowUp, Clock, Leaf, Mail, Phone, ShieldCheck, Scale } from 'lucide-react';
 export { DashboardFooter } from './DashboardFooter';
@@ -42,11 +43,7 @@ export const Footer: React.FC = () => {
     pathname.startsWith('/admin') ||
     pathname.startsWith('/staff') ||
     pathname.startsWith('/resident');
-  const isAuthPage =
-    pathname === '/register' ||
-    pathname.startsWith('/register') ||
-    pathname === '/login' ||
-    pathname.startsWith('/login');
+  const isAuthPage = isAuthRoute(pathname);
 
   // Dashboards and full-screen auth pages do not render the main landing footer
   if (isDashboard || isAuthPage) {

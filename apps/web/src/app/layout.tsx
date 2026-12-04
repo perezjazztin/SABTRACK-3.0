@@ -4,6 +4,7 @@ import { AuthProvider } from '@/lib/auth-context';
 import { Header } from '@/components/Header';
 import { Footer } from '@/components/Footer';
 import { EcoBotWidget } from '@/components/EcoBotWidget';
+import { EcoBotSlotProvider } from '@/components/auth/EcoBotSlot';
 import './globals.css';
 
 const figtree = Figtree({
@@ -34,12 +35,14 @@ export default function RootLayout({
       <body className="min-h-screen flex flex-col bg-civic-sand font-sans text-slate-800 antialiased">
         {/* Global authentication context provider wrapping all client routes */}
         <AuthProvider>
-          <Header />
-          <main className="flex-1 w-full flex flex-col">
-            {children}
-          </main>
-          <Footer />
-          <EcoBotWidget />
+          <EcoBotSlotProvider>
+            <Header />
+            <main className="flex-1 w-full flex flex-col">
+              {children}
+            </main>
+            <Footer />
+            <EcoBotWidget />
+          </EcoBotSlotProvider>
         </AuthProvider>
       </body>
     </html>

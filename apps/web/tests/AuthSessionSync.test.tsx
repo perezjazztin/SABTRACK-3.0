@@ -21,7 +21,8 @@ vi.mock('@/lib/use-realtime-sync', () => ({
   useRealtimeSync: vi.fn(),
 }));
 
-vi.mock('@/lib/api-client', () => ({
+vi.mock('@/lib/api-client', async (importOriginal) => ({
+  ...await importOriginal<typeof apiClient>(),
   getMe: vi.fn(),
   login: vi.fn(),
   loginWithFace: vi.fn(),
@@ -191,7 +192,7 @@ describe('Cross-tab Auth Session Sync & Resident Active Reports', () => {
         permissions: ['reports:read:self'],
         csrf_token: 'csrf-res',
       })
-      .mockRejectedValueOnce(new Error('Unauthorized'));
+      .mockRejectedValueOnce(new apiClient.ApiClientError('Unauthorized', 401));
 
     vi.mocked(apiClient.getMyReports).mockResolvedValue({ items: [], total: 0 });
 

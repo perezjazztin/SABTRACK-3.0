@@ -1,0 +1,140 @@
+.shell {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto 1fr;
+  background: white;
+  font-family: var(--font-sans), system-ui, sans-serif;
+}
+
+.brand {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  color: white;
+  background:
+    radial-gradient(ellipse at 20% 65%, rgb(163 230 53 / 14%), transparent 60%),
+    linear-gradient(155deg, #064e3b, #087252 55%, #022c22);
+}
+
+.brandContent {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 5.75rem 1.5rem 2.35rem;
+}
+
+.mark {
+  display: grid;
+  width: 2.625rem;
+  height: 2.625rem;
+  place-items: center;
+  border: 1px solid rgb(217 249 157 / 54%);
+  border-radius: 50%;
+  background: rgb(236 252 203 / 13%);
+  color: #d9f99d;
+}
+
+.waveHorizontal,
+.waveVertical {
+  position: absolute;
+  pointer-events: none;
+}
+
+.waveHorizontal {
+  bottom: -1px;
+  width: 100%;
+  height: 1.4rem;
+}
+
+.waveVertical {
+  display: none;
+}
+
+.workspace {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  padding: 1.5rem 1.25rem 1.75rem;
+}
+
+.support:not(:empty) {
+  min-width: 0;
+  margin-top: 1.5rem;
+}
+
+input.field:is(:autofill, :-webkit-autofill) {
+  -webkit-text-fill-color: #0f172a;
+  caret-color: #0f172a;
+  box-shadow: inset 0 0 0 1000px #fff;
+}
+
+input.field:is(:autofill, :-webkit-autofill):disabled {
+  -webkit-text-fill-color: #475569;
+  box-shadow: inset 0 0 0 1000px #f8fafc;
+}
+
+input.field:is(:autofill, :-webkit-autofill):focus {
+  outline: 2px solid rgb(4 120 87 / 40%);
+  outline-offset: 1px;
+}
+
+@media (min-width: 640px) {
+  .workspace {
+    padding-inline: 2.5rem;
+  }
+}
+
+@media (min-width: 768px) {
+  .shell {
+    grid-template-columns: minmax(0, 36fr) minmax(0, 64fr);
+    grid-template-rows: 1fr;
+  }
+
+  .brand {
+    display: block;
+  }
+
+  .brandContent {
+    position: sticky;
+    top: 0;
+    min-height: clamp(23rem, 85vh, 55rem);
+    min-height: clamp(23rem, 85svh, 55rem);
+    justify-content: center;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 5rem clamp(2.25rem, 6vw, 7rem) 1rem clamp(1rem, 3vw, 4rem);
+    text-align: center;
+  }
+
+  .mark {
+    width: 4.5rem;
+    height: 4.5rem;
+    margin: 0 auto 1.15rem;
+    box-shadow: 0 0 0 0.55rem rgb(217 249 157 / 7%);
+  }
+
+  .waveHorizontal {
+    display: none;
+  }
+
+  .waveVertical {
+    display: block;
+    inset: 0 -1px 0 auto;
+    width: clamp(3.2rem, 7vw, 7.5rem);
+    height: 100%;
+  }
+
+  .workspace {
+    /* Header overlaps the shell by 4.75rem and sits 1rem below the viewport top. */
+    padding: calc(4.75rem + 1rem + 3.5rem) clamp(1.75rem, 5vw, 5rem) 2rem;
+  }
+
+  .centered {
+    grid-template-rows: minmax(min-content, 1fr) auto;
+  }
+
+  .centered > :first-child {
+    align-self: center;
+  }
+}
