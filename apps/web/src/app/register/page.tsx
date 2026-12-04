@@ -284,11 +284,7 @@ export default function RegisterPage() {
     setError(null);
     setPending('face');
     try {
-      if (!idFile) {
-        throw new Error('Please rescan the front of your government ID.');
-      }
-
-      const result = await verifyFaceBiometrics(scan.temp_verification_id, face, poses, idFile);
+      const result = await verifyFaceBiometrics(scan.temp_verification_id, face, poses);
       if (result.status !== 'VERIFIED' || !result.verification_token) {
         throw new Error(result.message || 'Face verification failed. Please try again.');
       }

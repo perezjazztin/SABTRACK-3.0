@@ -48,10 +48,10 @@ describe('Verification API Client', () => {
       }),
     });
 
-    const originalId = new File(['mock_id_content'], 'id.png', { type: 'image/png' });
-    const res = await verifyFaceBiometrics('temp_12345', mockBlob, undefined, originalId);
+    const res = await verifyFaceBiometrics('temp_12345', mockBlob);
     const body = vi.mocked(global.fetch).mock.calls[0][1]?.body as FormData;
-    expect(body.get('original_id')).toBe(originalId);
+    expect(body.get('temp_verification_id')).toBe('temp_12345');
+    expect(body.has('original_id')).toBe(false);
     expect(res.verification_token).toBe('token_secret_998877');
     expect(res.match_score).toBe(0.88);
     expect(res.status).toBe('VERIFIED');
@@ -75,8 +75,7 @@ describe('Verification API Client', () => {
       }),
     });
 
-    const originalId = new File(['mock_id_content'], 'id.png', { type: 'image/png' });
-    const res = await verifyFaceBiometrics('temp_multi', primaryBlob, extraBlobs, originalId);
+    const res = await verifyFaceBiometrics('temp_multi', primaryBlob, extraBlobs);
     expect(res.captured_images_count).toBe(3);
 
     const fetchCall = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
