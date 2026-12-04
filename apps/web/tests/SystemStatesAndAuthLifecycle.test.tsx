@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import LoginPage from '@/app/login/page';
+import GlobalError from '@/app/global-error';
+import StaffPortalError from '@/app/staff/error';
 import {
   EmptyState,
   NotFoundState,
@@ -19,12 +22,13 @@ import * as authContext from '@/lib/auth-context';
 import type { User } from '@/types/auth';
 
 const mockPush = vi.fn();
+const mockReplace = vi.fn();
 const mockPrefetch = vi.fn();
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
     push: mockPush,
-    replace: vi.fn(),
+    replace: mockReplace,
     refresh: vi.fn(),
     prefetch: mockPrefetch,
   }),
@@ -194,11 +198,26 @@ describe('SystemStates & Auth Lifecycle', () => {
       );
 
       expect(screen.getByText(/403 — Missing Permission/i)).toBeInTheDocument();
-      expect(screen.getByText('analytics:read')).toBeInTheDocument();
+      expect(screen.queryByText('analytics:read')).not.toBeInTheDocument();
+      expect(screen.getByText('Business Analytics')).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Return to Authorized Dashboard/i })).toHaveAttribute(
         'href',
         '/staff'
       );
+    });
+
+    it('offers session recovery without redirecting or rendering protected content when verification is unavailable', () => {
+      const refreshSession = vi.fn();
+      vi.spyOn(authContext, 'useAuth').mockReturnValue(buildAuthMock({
+        authStatus: 'unavailable',
+        refreshSession,
+      }));
+      render(<ProtectedRoute requiredRole="RESIDENT"><div>Protected content</div></ProtectedRoute>);
+      expect(screen.queryByText('Protected content')).not.toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent(/could not verify your session/i);
+      expect(mockReplace).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: /Try again/i }));
+      expect(refreshSession).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -264,6 +283,24 @@ describe('SystemStates & Auth Lifecycle', () => {
   });
 
   describe('Reusable error, 404, empty, and skeleton components', () => {
+    it('renders the global fallback without providers or private diagnostics', () => {
+      const markup = renderToStaticMarkup(<GlobalError error={new Error('/internal/private/diagnostic')} />);
+      expect(markup).toContain('<html');
+      expect(markup).toContain('Unexpected system error');
+      expect(markup).toContain('href="/"');
+      expect(markup).not.toContain('/internal/private/diagnostic');
+    });
+
+    it('uses the App Router retry and offers staff dashboard recovery', () => {
+      const retry = vi.fn();
+      const reset = vi.fn();
+      render(<StaffPortalError error={new Error('private diagnostic')} retry={retry} reset={reset} />);
+      expect(screen.getByRole('link', { name: /Return to Overview/i })).toHaveAttribute('href', '/staff');
+      expect(screen.queryByText('private diagnostic')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Try again/i }));
+      expect(retry).toHaveBeenCalledTimes(1);
+      expect(reset).not.toHaveBeenCalled();
+    });
     it('renders SystemErrorState with alert semantics and working retry handler', () => {
       const onRetry = vi.fn();
       render(

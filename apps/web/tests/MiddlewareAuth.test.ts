@@ -113,4 +113,16 @@ describe('Next.js Server-Side Middleware Authorization', () => {
       expect(res.headers.get('location')).toBeNull();
     }
   });
+
+  it('keeps protected routes closed when session verification is unavailable', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new TypeError('network down'))
+      .mockResolvedValueOnce(new Response('upstream unavailable', { status: 502 }));
+
+    for (const route of ['/admin/missing', '/resident/missing']) {
+      const response = await middleware(makeRequest(route, 'unverified-token'));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('x-middleware-rewrite')).toBe('http://localhost:3000/service-unavailable');
+    }
+  });
 });

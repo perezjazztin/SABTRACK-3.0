@@ -1,4 +1,6 @@
 import secrets
+from hashlib import sha256
+from hmac import compare_digest
 from datetime import datetime, timezone, timedelta, date
 from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
@@ -85,7 +87,7 @@ async def scan_government_id(
         )
 
     # Generate temporary session ID
-    temp_verification_id = f"temp_{secrets.token_urlsafe(32)}"
+    temp_verification_id = f"temp_{secrets.token_urlsafe(32)}.{sha256(content).hexdigest()}"
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
 
     dob_val = None
@@ -164,6 +166,7 @@ async def scan_government_id(
 async def verify_face_biometrics(
     temp_verification_id: str = Form(...),
     live_face: UploadFile = File(...),
+    original_id: Optional[UploadFile] = File(None),
     additional_faces: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
 ) -> VerifyFaceResponse:
@@ -208,6 +211,13 @@ async def verify_face_biometrics(
     id_image = db.get(StoredImage, f"id/{temp_hash}")
     id_bytes = id_image.content if id_image else None
 
+    if not id_bytes and original_id:
+        candidate = await original_id.read()
+        _, separator, expected = temp_verification_id.rpartition(".")
+        if not candidate or not separator or not compare_digest(sha256(candidate).hexdigest(), expected):
+            raise HTTPException(400, "The ID image differs from the original scan. Please rescan your ID.")
+        id_bytes = IdOcrService.strip_exif_metadata(candidate)
+
     if not id_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -230,7 +240,8 @@ async def verify_face_biometrics(
             detail=f"Face does not match the person shown on the uploaded ID. {result.details}",
         )
 
-    db.delete(id_image)
+    if id_image:
+        db.delete(id_image)
     raw_token = f"sab_ver_{secrets.token_urlsafe(32)}"
     token_hash = hash_token(raw_token)
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)

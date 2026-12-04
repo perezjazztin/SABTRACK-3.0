@@ -53,6 +53,8 @@ from app.modules.identity.schemas import (
     UserCreate,
 )
 
+from app.modules.identity_verification.services.biometric_storage import read_template, remote_biometric_storage_configured, template_key
+
 router = APIRouter()
 
 
@@ -436,22 +438,36 @@ async def login_with_face(
     ref_bytes = template.content if template else None
     if ref_bytes is None and legacy_template.is_file():
         ref_bytes = legacy_template.read_bytes()
-    if ref_bytes is None:
+    remote_key = None
+    if ref_bytes is None and remote_biometric_storage_configured():
+        verification = db.scalars(
+            select(IdentityVerification)
+            .where(
+                IdentityVerification.user_id == user.id,
+                IdentityVerification.status == VerificationStatus.VERIFIED,
+                IdentityVerification.verification_token_hash.is_not(None),
+            )
+            .order_by(IdentityVerification.id.desc())
+        ).first()
+        if verification:
+            remote_key = (verification.id, verification.verification_token_hash)
+            ref_bytes = read_template(template_key(*remote_key))
+    if not ref_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No enrolled facial biometric profile found for this account. Please complete identity verification or sign in with your password.",
+            detail="No enrolled facial biometric profile found for this account. Sign in with your password.",
         )
 
     matcher = FaceMatchingService()
     result = matcher.compare_faces(ref_bytes, live_bytes, is_id_comparison=False)
-
-    # Only fall back to the straight-on pose template if the primary reference image itself was unclear
     if not result.is_match and result.is_unclear:
         pose = db.get(StoredImage, f"pose/{user.id}")
         legacy_pose = template_dir / f"user_{user.id}_pose_1.jpg"
         pose_bytes = pose.content if pose else None
         if pose_bytes is None and legacy_pose.is_file():
             pose_bytes = legacy_pose.read_bytes()
+        if pose_bytes is None and remote_key:
+            pose_bytes = read_template(template_key(*remote_key, 1))
         if pose_bytes:
             result = matcher.compare_faces(pose_bytes, live_bytes, is_id_comparison=False)
 

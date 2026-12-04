@@ -86,13 +86,14 @@ def get_uploaded_image(
     """
     StorageService.validate_filename(filename)
     stored = db.get(StoredImage, f"upload/{filename}")
-    file_path = None if stored else StorageService.resolve_upload_path(filename)
+    remote_enabled = StorageService.remote_storage_configured()
+    file_path = None if stored or remote_enabled else StorageService.resolve_upload_path(filename)
     if not _user_can_access_upload(db, current_user, filename):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access forbidden: You do not have permission to view this file.",
         )
-    
+
     media_type = "image/jpeg"
     ext = Path(filename).suffix.lower()
     if ext == ".png":
@@ -103,8 +104,12 @@ def get_uploaded_image(
     headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
     if stored:
         return Response(stored.content, media_type=media_type, headers=headers)
+    if remote_enabled:
+        remote = StorageService.read_remote_upload(filename)
+        if remote is not None:
+            return Response(remote, media_type=media_type, headers=headers)
     return FileResponse(
-        path=file_path,
+        path=file_path or StorageService.resolve_upload_path(filename),
         headers=headers,
         media_type=media_type,
         filename=filename,

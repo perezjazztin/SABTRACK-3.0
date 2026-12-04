@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { usePathname } from 'next/navigation';
 import {
   Bot,
   Sparkles,
@@ -18,6 +20,8 @@ import {
   GripHorizontal,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
+import { isAuthRoute } from '@/lib/auth-routes';
+import { useAuthEcoBotSlot } from '@/components/auth/EcoBotSlot';
 import { queryEcoBot, getEcoBotPrompts } from '@/lib/api-client';
 import {
   ChatQueryResponse,
@@ -66,6 +70,8 @@ const DEFAULT_PROMPTS: QuickPromptItem[] = [
 // Floating chat widget providing resident access to EcoBot AI for upcycling guides and schedules.
 export const EcoBotWidget: React.FC = () => {
   const { user } = useAuth();
+  const inline = isAuthRoute(usePathname());
+  const authSlot = useAuthEcoBotSlot();
   // State variables managing chat window expansion, user inputs, and asynchronous loading.
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
@@ -116,30 +122,26 @@ export const EcoBotWidget: React.FC = () => {
     };
   };
 
-  // Re-clamp on window resize or when toggling between open/closed/minimized
+  // Re-clamp the floating widget when its size or the viewport changes.
   useEffect(() => {
-    if (position && containerRef.current) {
-      const rect = containerRef.current.getBoundingClientRect();
-      const clamped = clamp(position.x, position.y, rect.width, rect.height);
-      if (clamped.x !== position.x || clamped.y !== position.y) {
-        setPosition(clamped);
-      }
-    }
-  }, [isOpen, isMinimized]);
-
-  useEffect(() => {
+    if (inline) return;
     const handleResize = () => {
-      if (position && containerRef.current) {
-        const rect = containerRef.current.getBoundingClientRect();
-        setPosition(clamp(position.x, position.y, rect.width, rect.height));
-      }
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setPosition((current) => {
+        if (!current) return current;
+        const next = clamp(current.x, current.y, rect.width, rect.height);
+        return next.x === current.x && next.y === current.y ? current : next;
+      });
     };
+    handleResize();
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [position]);
+  }, [inline, isOpen, isMinimized]);
 
   // Unified drag starter for mouse and touch
   const handleDragStart = (e: React.MouseEvent | React.TouchEvent) => {
+    if (inline) return;
     if ('button' in e && e.button !== 0) return;
 
     const target = e.target as HTMLElement;
@@ -429,12 +431,13 @@ export const EcoBotWidget: React.FC = () => {
     });
   };
 
-  return (
+  const widget = (
     <div
       ref={containerRef}
       data-testid="ecobot-container"
+      data-ecobot-widget
       style={
-        position
+        !inline && position
           ? {
               left: `${position.x}px`,
               top: `${position.y}px`,
@@ -443,9 +446,7 @@ export const EcoBotWidget: React.FC = () => {
             }
           : undefined
       }
-      className={`fixed z-50 font-sans select-none ${
-        position ? '' : 'bottom-5 right-5'
-      }`}
+      className={`font-sans select-none ${inline ? 'grid justify-items-end' : `fixed z-50 ${position ? '' : 'bottom-5 right-5'}`}`}
     >
       {/* Floating Trigger Button (When Closed) — Draggable */}
       {!isOpen && (
@@ -458,10 +459,10 @@ export const EcoBotWidget: React.FC = () => {
           }}
           onMouseDown={handleDragStart}
           onTouchStart={handleDragStart}
-          onDoubleClick={() => setPosition(null)}
+          onDoubleClick={inline ? undefined : () => setPosition(null)}
           aria-label="Open EcoBot Chat Assistant"
-          title="Drag to reposition • Click to chat • Double-click to reset"
-          className="neu-button flex items-center gap-2.5 pl-2.5 pr-4 py-2 rounded-full bg-gradient-to-r from-white to-white border border-slate-200/80 shadow-neu-raised hover:shadow-neu-raised-hover hover:scale-105 active:scale-95 transition-all group cursor-grab active:cursor-grabbing"
+          title={inline ? undefined : 'Drag to reposition • Click to chat • Double-click to reset'}
+          className={`neu-button flex items-center gap-2.5 rounded-full border border-slate-200/80 bg-white py-2 pl-2.5 pr-4 shadow-neu-raised transition-all group ${inline ? 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700' : 'hover:shadow-neu-raised-hover hover:scale-105 active:scale-95 cursor-grab active:cursor-grabbing'}`}
         >
           {/* Avatar with Pinned Online Indicator */}
           <div className="relative flex-shrink-0">
@@ -490,7 +491,7 @@ export const EcoBotWidget: React.FC = () => {
       {isOpen && (
         <div
           ref={chatWindowRef}
-          className={`neu-card rounded-3xl border border-slate-200/80 shadow-neu-raised flex flex-col overflow-hidden transition-all duration-300 w-[94vw] sm:w-[420px] ${
+          className={`neu-card rounded-3xl border border-slate-200/80 shadow-neu-raised flex flex-col overflow-hidden transition-all duration-300 sm:w-[420px] ${inline ? 'w-full max-w-full' : 'w-[94vw]'} ${
             isMinimized ? 'h-16' : 'h-[600px] max-h-[88vh]'
           }`}
           role="dialog"
@@ -500,9 +501,9 @@ export const EcoBotWidget: React.FC = () => {
           <div
             onMouseDown={handleDragStart}
             onTouchStart={handleDragStart}
-            onDoubleClick={() => setPosition(null)}
-            title="Drag to reposition EcoBot • Double-click to reset"
-            className="px-4 py-3 bg-gradient-to-r from-emerald-50 to-teal-50/60 border-b border-slate-200/70 flex items-center justify-between shadow-neu-xs flex-shrink-0 cursor-grab active:cursor-grabbing select-none"
+            onDoubleClick={inline ? undefined : () => setPosition(null)}
+            title={inline ? undefined : 'Drag to reposition EcoBot • Double-click to reset'}
+            className={`px-4 py-3 bg-gradient-to-r from-emerald-50 to-teal-50/60 border-b border-slate-200/70 flex items-center justify-between shadow-neu-xs flex-shrink-0 select-none ${inline ? '' : 'cursor-grab active:cursor-grabbing'}`}
           >
             <div className="flex items-center space-x-3">
               <div className="relative">
@@ -528,9 +529,11 @@ export const EcoBotWidget: React.FC = () => {
             </div>
 
             {/* Subtle Grip Drag Handle Indicator */}
-            <div className="hidden sm:flex items-center justify-center pointer-events-none opacity-40 hover:opacity-80 transition-opacity">
-              <GripHorizontal className="w-5 h-5 text-slate-400" />
-            </div>
+            {!inline && (
+              <div className="hidden sm:flex items-center justify-center pointer-events-none opacity-40 hover:opacity-80 transition-opacity">
+                <GripHorizontal className="w-5 h-5 text-slate-400" />
+              </div>
+            )}
 
             <div className="flex items-center space-x-1">
               <button
@@ -806,4 +809,5 @@ export const EcoBotWidget: React.FC = () => {
       )}
     </div>
   );
+  return inline ? (authSlot && createPortal(widget, authSlot)) : widget;
 };

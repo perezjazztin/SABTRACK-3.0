@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import { Bricolage_Grotesque, Figtree } from 'next/font/google';
 import { useAuth } from '@/lib/auth-context';
+import { isAuthRoute } from '@/lib/auth-routes';
 import { getPortalBasePath } from '@/lib/portal-routes';
 import {
   ArrowRight,
@@ -57,11 +58,7 @@ export const Header: React.FC = () => {
   const router = useRouter();
   const pathname = usePathname() || '';
 
-  const isAuthPage =
-    pathname === '/login' ||
-    pathname.startsWith('/login') ||
-    pathname === '/register' ||
-    pathname.startsWith('/register');
+  const isAuthPage = isAuthRoute(pathname);
   const isPortalRoute =
     pathname === '/resident' ||
     pathname.startsWith('/resident/') ||

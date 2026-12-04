@@ -6,20 +6,22 @@ import { SystemErrorState } from '@/components/ui/SystemStates';
 export default function StaffPortalError({
   error,
   reset,
+  retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
+  retry?: () => void;
 }) {
   useEffect(() => {
-    console.error('Staff portal route error:', error);
+    if (process.env.NODE_ENV === 'development') console.error('Staff portal route error:', error);
   }, [error]);
 
   return (
     <SystemErrorState
       code="500"
       title="Operations module could not load"
-      message="An unexpected error occurred while rendering this Barangay Staff view. Try refreshing the module or return to Overview."
-      onRetry={reset}
+      message="This staff view could not load. Try again or return to Overview."
+      onRetry={retry ?? reset}
       homeHref="/staff"
       homeLabel="Return to Overview"
     />

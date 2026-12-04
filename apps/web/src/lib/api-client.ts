@@ -28,10 +28,77 @@ export class ApiClientError extends Error {
   constructor(
     message: string,
     public statusCode?: number,
-    public details?: unknown
+    public details?: unknown,
+    public retryAfterSeconds?: number
   ) {
     super(message);
     this.name = 'ApiClientError';
+  }
+}
+
+type ValidationDetail = { message?: unknown; msg?: unknown };
+type ErrorPayload = {
+  error?: { message?: unknown; details?: ValidationDetail[] };
+  detail?: unknown;
+  message?: unknown;
+};
+
+const statusMessages: Record<number, string> = {
+  400: 'Review the information you entered and try again.',
+  408: 'The request timed out. Check your connection before trying again.',
+  409: 'This conflicts with an existing record. Review your information and try again.',
+  413: 'This file is too large. Choose a smaller file and try again.',
+  422: 'Some information needs attention. Review the form and try again.',
+  429: 'Too many requests. Wait before trying again.',
+  502: 'A service SABTRACK depends on could not respond. Try again in a moment.',
+  503: 'This service is temporarily unavailable. Try again in a moment.',
+  504: 'The service took too long to respond. Check your connection before trying again.',
+};
+
+function safeClientMessage(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const message = value.trim();
+  if (!message || message.length > 300 || /[\r\n<>]|https?:\/\/|[\w.+-]+@[\w.-]+|[A-Z]:\\|(?:^|\s)\/(?:\w+\/)+|Traceback|SQLAlchemy|IntegrityError|\b(?:SELECT|INSERT INTO|UPDATE)\s.+\b(?:FROM|WHERE|SET|VALUES)\b|api[_ -]?key|(?:token|password|secret)\s*[:=]/i.test(message)) return undefined;
+  return message;
+}
+
+async function readResponseError(response: Response): Promise<ApiClientError> {
+  const status = response.status;
+  const fallback = statusMessages[status] ?? (status >= 500
+    ? 'Something went wrong while processing your request. Try again in a moment.'
+    : 'This request could not be completed. Review your information and try again.');
+  const retryAfter = response.headers?.get('Retry-After');
+  const retryDelay = retryAfter && (/^\d+$/.test(retryAfter)
+    ? Number(retryAfter)
+    : Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000));
+  const retryAfterSeconds = typeof retryDelay === 'number' && Number.isSafeInteger(retryDelay) && retryDelay > 0 ? retryDelay : undefined;
+  if (status >= 500 || status === 408) return new ApiClientError(fallback, status, undefined, retryAfterSeconds);
+
+  const payload = await response.json().catch(() => null) as ErrorPayload | null;
+  const details = payload?.error?.details ?? payload?.detail;
+  const messages = Array.isArray(details)
+    ? [...new Set(details.map((detail: ValidationDetail | null) => safeClientMessage(detail?.message ?? detail?.msg)).filter(Boolean))].slice(0, 3)
+    : [];
+  const message = messages.length > 0 ? messages.join(' ') :
+    safeClientMessage(payload?.error?.message) ?? safeClientMessage(payload?.detail) ?? safeClientMessage(payload?.message) ?? fallback;
+  return new ApiClientError(message, status, undefined, retryAfterSeconds);
+}
+
+async function fetchWithFeedback(url: string, options: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, options);
+  } catch (err) {
+    if (err instanceof Error && err.name === 'TimeoutError') throw new ApiClientError(statusMessages[408], 408);
+    throw new ApiClientError('Could not connect to SABTRACK. Check your connection and try again.', 0);
+  }
+}
+
+async function readResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) throw await readResponseError(response);
+  try {
+    return await response.json() as T;
+  } catch {
+    throw new ApiClientError('SABTRACK received an unexpected response. Try again in a moment.', 502);
   }
 }
 
@@ -98,9 +165,11 @@ function handleUnauthorizedResponse(status: number, endpoint: string): void {
   }
   setCsrfToken(null);
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('sabtrack:unauthorized'));
-    if (endpoint !== '/api/v1/auth/me' && endpoint !== '/api/v1/auth/logout') {
+    if (endpoint === '/api/v1/auth/me') return;
+    if (endpoint !== '/api/v1/auth/logout') {
       window.dispatchEvent(new CustomEvent('sabtrack:session-expired'));
+    } else {
+      window.dispatchEvent(new CustomEvent('sabtrack:unauthorized'));
     }
   }
 }
@@ -145,7 +214,7 @@ export async function apiFetch<T>(
   }
 
   try {
-    const response = await fetch(url, {
+    const response = await fetchWithFeedback(url, {
       ...options,
       headers: {
         ...headers,
@@ -157,49 +226,15 @@ export async function apiFetch<T>(
     });
 
     if (!response.ok) {
-      interface ApiErrorDetail {
-        message?: string;
-        field?: string;
-        msg?: string;
-        loc?: Array<string | number>;
-      }
-      interface ApiErrorPayload {
-        error?: { message?: string; details?: ApiErrorDetail[] };
-        detail?: string | ApiErrorDetail[];
-        message?: string;
-      }
-      let errorData: ApiErrorPayload;
-      try {
-        errorData = (await response.json()) as ApiErrorPayload;
-      } catch {
-        errorData = { message: response.statusText };
-      }
-
-      let errorMessage = `Request failed with status ${response.status}`;
-      if (errorData?.error?.details && Array.isArray(errorData.error.details)) {
-        const detailMsgs = errorData.error.details
-          .map((d) => (d.message ? `${d.field ? `${d.field}: ` : ''}${d.message}` : JSON.stringify(d)))
-          .join(', ');
-        errorMessage = `${errorData.error.message || 'Validation error'}: ${detailMsgs}`;
-      } else if (typeof errorData?.error?.message === 'string') {
-        errorMessage = errorData.error.message;
-      } else if (typeof errorData?.detail === 'string') {
-        errorMessage = errorData.detail;
-      } else if (Array.isArray(errorData?.detail)) {
-        errorMessage = errorData.detail
-          .map((d) => (d.msg ? `${d.loc ? `${d.loc.slice(1).join('.')}: ` : ''}${d.msg}` : JSON.stringify(d)))
-          .join(', ');
-      } else if (errorData?.message) {
-        errorMessage = String(errorData.message);
-      }
+      const error = await readResponseError(response);
 
       // If CSRF validation failed and we haven't retried yet, refresh token from /auth/me and retry once
       if (
         response.status === 403 &&
         !isRetry &&
         isMutating &&
-        typeof errorMessage === 'string' &&
-        errorMessage.toLowerCase().includes('csrf')
+        typeof error.message === 'string' &&
+        error.message.toLowerCase().includes('csrf')
       ) {
         try {
           const me = await getMe();
@@ -214,20 +249,13 @@ export async function apiFetch<T>(
 
       handleUnauthorizedResponse(response.status, endpoint);
 
-      throw new ApiClientError(errorMessage, response.status, errorData);
-    }
-
-    return (await response.json()) as T;
-  } catch (error) {
-    if (error instanceof ApiClientError) {
       throw error;
     }
-    const message =
-      error instanceof Error ? error.message : 'Network request failed';
-    throw new ApiClientError(
-      `Unable to reach API backend at ${API_BASE_URL}. (${message})`,
-      0
-    );
+
+    return await readResponse<T>(response);
+  } catch (error) {
+    if (error instanceof ApiClientError) throw error;
+    throw new ApiClientError('The request could not be completed. Try again in a moment.', 500);
   }
 }
 
@@ -291,17 +319,12 @@ export async function scanGovernmentId(
     formData.append('back_file', await fitImageForUpload(backFile, photoBudget));
   }
 
-  const res = await fetch(`${API_BASE_URL}/api/v1/identity-verification/scan-id`, {
+  const res = await fetchWithFeedback(`${API_BASE_URL}/api/v1/identity-verification/scan-id`, {
     method: 'POST',
     body: formData,
   });
 
-  const data = await res.json();
-  if (!res.ok) {
-    const errorMsg = data?.error?.message || data?.detail || 'Failed to scan government ID.';
-    throw new ApiClientError(errorMsg, res.status, data);
-  }
-  return data as ScanIdResponse;
+  return readResponse<ScanIdResponse>(res);
 }
 
 /**
@@ -321,17 +344,12 @@ export async function verifyFaceBiometrics(
     });
   }
 
-  const res = await fetch(`${API_BASE_URL}/api/v1/identity-verification/verify-face`, {
+  const res = await fetchWithFeedback(`${API_BASE_URL}/api/v1/identity-verification/verify-face`, {
     method: 'POST',
     body: formData,
   });
 
-  const data = await res.json();
-  if (!res.ok) {
-    const errorMsg = data?.error?.message || data?.detail || 'Face biometric verification failed.';
-    throw new ApiClientError(errorMsg, res.status, data);
-  }
-  return data as VerifyFaceResponse;
+  return readResponse<VerifyFaceResponse>(res);
 }
 
 export async function login(credentials: LoginCredentials): Promise<SessionUserResponse> {
@@ -350,22 +368,17 @@ export async function loginWithFace(email: string, liveFaceBlob: Blob): Promise<
   formData.append('email', email);
   formData.append('live_face', liveFaceBlob, 'live_face.jpg');
 
-  const res = await fetch(`${API_BASE_URL}/api/v1/auth/login-face`, {
+  const res = await fetchWithFeedback(`${API_BASE_URL}/api/v1/auth/login-face`, {
     method: 'POST',
     body: formData,
     credentials: 'include',
   });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const errorMsg = data.detail || 'Facial verification login failed.';
-    throw new ApiClientError(errorMsg, res.status, data);
-  }
-
+  const data = await readResponse<SessionUserResponse>(res);
   if (data?.csrf_token) {
     setCsrfToken(data.csrf_token);
   }
-  return data as SessionUserResponse;
+  return data;
 }
 
 /**
@@ -809,7 +822,7 @@ export async function uploadEvidencePhoto(
     headers['X-CSRF-Token'] = token;
   }
 
-  const response = await fetch(url, {
+  const response = await fetchWithFeedback(url, {
     method: 'POST',
     headers,
     body: formData,
@@ -818,22 +831,13 @@ export async function uploadEvidencePhoto(
   });
 
   if (!response.ok) {
-    let errorData;
-    try {
-      errorData = await response.json();
-    } catch {
-      errorData = { message: response.statusText };
-    }
-    const errorMessage =
-      errorData?.error?.message ||
-      errorData?.detail ||
-      `Upload failed with status ${response.status}`;
+    const error = await readResponseError(response);
 
     if (
       response.status === 403 &&
       !isRetry &&
-      typeof errorMessage === 'string' &&
-      errorMessage.toLowerCase().includes('csrf')
+      typeof error.message === 'string' &&
+      error.message.toLowerCase().includes('csrf')
     ) {
       try {
         const me = await getMe();
@@ -848,10 +852,10 @@ export async function uploadEvidencePhoto(
 
     handleUnauthorizedResponse(response.status, '/api/v1/uploads');
 
-    throw new ApiClientError(errorMessage, response.status, errorData);
+    throw error;
   }
 
-  return (await response.json()) as { file_url: string; filename: string };
+  return readResponse<{ file_url: string; filename: string }>(response);
 }
 
 export function resolveImageUrl(url: string | null | undefined): string {

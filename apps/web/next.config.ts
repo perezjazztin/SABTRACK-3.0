@@ -15,7 +15,7 @@ const NO_CACHE_HEADERS = [
   },
 ];
 
-const apiOrigin = (process.env.INTERNAL_API_URL || (process.env.VERCEL && process.env.NEXT_PUBLIC_API_URL))?.replace(/\/+$/, "");
+const apiOrigin = (process.env.INTERNAL_API_URL || (process.env.VERCEL && (process.env.NEXT_PUBLIC_API_URL || "https://sabtrack-api.vercel.app")))?.replace(/\/+$/, "");
 
 const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_SAME_ORIGIN_API: apiOrigin ? "1" : "0" },

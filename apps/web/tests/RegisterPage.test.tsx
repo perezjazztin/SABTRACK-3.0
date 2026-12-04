@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import RegisterPage from '@/app/register/page';
@@ -20,36 +20,45 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
     localStorage.clear();
   });
 
-  it('requires consent, shows Personal Information, and gates Final Verification before verification', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('requires consent and keeps account details and final verification gated', () => {
     render(<RegisterPage />);
 
     // Brand and Page Headings
     expect(screen.getByRole('heading', { name: /Register as a Resident/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /^SABTRACK$/i })).toBeInTheDocument();
 
-    // Stepper removed from register page
-    expect(screen.queryByTestId('verification-stepper')).not.toBeInTheDocument();
-
-    // Consent-based verification gate
-    const consentCheckbox = screen.getByTestId('biometric-consent-checkbox');
-    expect(consentCheckbox).not.toBeChecked();
+    const progress = screen.getByRole('list', { name: /Registration progress/i });
+    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent('Government ID');
+    expect(screen.getByTestId('biometric-consent-checkbox')).not.toBeChecked();
     expect(screen.getByTestId('id-upload-input')).toBeDisabled();
-    expect(screen.getByRole('button', { name: /Scan with Camera/i })).toBeDisabled();
-
-    // Personal Information is visible at registration, while Final Verification & account creation stay gated
-    expect(screen.getByTestId('personal-info-section')).toBeInTheDocument();
-    expect(screen.getByLabelText(/Full legal name/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Resident ID number/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Email address/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/^Password$/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Proceed to Final Verification/i })).toBeDisabled();
-    expect(screen.getByTestId('final-verification-locked-hint')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Scan with camera/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Scan & Process ID/i })).toBeDisabled();
+    expect(screen.queryByTestId('personal-info-section')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Proceed to Final Verification/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Create Resident Account/i })).not.toBeInTheDocument();
 
     expect(screen.getByRole('link', { name: /Sign in/i })).toBeInTheDocument();
   });
 
-  it('completes full 6-step verified registration with limitations disclosure and Final Verification', async () => {
+  it('completes four-step verified registration with limitations disclosure and Final Verification', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] }) },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(480);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      save: vi.fn(), restore: vi.fn(), translate: vi.fn(), scale: vi.fn(), drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => {
+      callback(new Blob(['captured frame'], { type: 'image/jpeg' }));
+    });
+
     vi.spyOn(apiClient, 'scanGovernmentId').mockResolvedValue({
       temp_verification_id: 'temp_sess_999',
       extracted_data: {
@@ -63,7 +72,7 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
       message: 'ID scanned successfully.',
     });
 
-    vi.spyOn(apiClient, 'verifyFaceBiometrics').mockResolvedValue({
+    const verify = vi.spyOn(apiClient, 'verifyFaceBiometrics').mockResolvedValue({
       verification_token: 'valid_token_0842',
       match_score: 0.95,
       status: 'VERIFIED',
@@ -84,10 +93,10 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
 
     render(<RegisterPage />);
 
-    // Step 0: Give RA 10173 biometric & ID consent
+    // Give RA 10173 biometric and ID consent.
     fireEvent.click(screen.getByTestId('biometric-consent-checkbox'));
 
-    // Step 1 & 2: Upload and scan ID
+    // Upload and scan the ID.
     const fileInput = screen.getByTestId('id-upload-input');
     const dummyFile = new File(['mock_id_content'], 'id.png', { type: 'image/png' });
     fireEvent.change(fileInput, { target: { files: [dummyFile] } });
@@ -95,50 +104,49 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Start Face Verification/i })).toBeInTheDocument();
-      // Personal Information & OCR summary are shown immediately after Scan & Process ID
-      expect(screen.getByTestId('personal-info-section')).toBeInTheDocument();
-      expect(screen.getByTestId('ocr-extracted-summary')).toBeInTheDocument();
-      expect(screen.getByDisplayValue('JUAN DELA CRUZ')).toBeInTheDocument();
-      expect(screen.getByDisplayValue('****-****-0842')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Proceed to Final Verification/i })).toBeDisabled();
+      expect(screen.queryByTestId('personal-info-section')).not.toBeInTheDocument();
+      expect(screen.getByTestId('ocr-extracted-summary')).toHaveTextContent('JUAN DELA CRUZ');
+      expect(screen.getByTestId('ocr-extracted-summary')).toHaveTextContent('****-****-0842');
+      expect(screen.queryByRole('button', { name: /Proceed to Final Verification/i })).not.toBeInTheDocument();
     });
 
-    // Step 3 & 4: Start face verification & complete guided pose steps
+    // Start face verification and complete the guided poses.
     fireEvent.click(screen.getByRole('button', { name: /Start Face Verification/i }));
     for (let step = 1; step <= 5; step++) {
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(`Capture Pose \\(${step}/6\\)`, 'i') }));
     }
     fireEvent.click(await screen.findByRole('button', { name: /Capture Face Photo/i }));
 
-    // Verified badge & Step 5 (Personal Information) unlock AFTER face matching succeeds
-    await waitFor(() => {
-      expect(screen.getByText(/Verified \(95%\)/i)).toBeInTheDocument();
-      expect(screen.getByTestId('personal-info-section')).toBeInTheDocument();
-      expect(screen.getByTestId('ocr-extracted-summary')).toBeInTheDocument();
-      expect(screen.getByDisplayValue('JUAN DELA CRUZ')).toBeInTheDocument();
-      expect(screen.getByDisplayValue('****-****-0842')).toBeInTheDocument();
-    });
+    expect(await screen.findByText(/Face Matches ID Photograph/i)).toBeInTheDocument();
+    expect(verify).toHaveBeenCalledWith('temp_sess_999', expect.any(Blob), expect.arrayContaining([expect.any(Blob)]));
+    expect(verify.mock.calls[0][2]).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: /Continue to account details/i }));
+    expect(screen.getByTestId('personal-info-section')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('JUAN DELA CRUZ')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('****-****-0842')).toBeInTheDocument();
 
-    // Step 5: Complete Personal Information fields (auto-capitalizes Resident ID)
+    // Complete account details, then check that an edit preserves the draft.
     fireEvent.change(screen.getByLabelText(/Resident ID number/i), {
       target: { value: 'sab-2026-0912' },
     });
     expect((screen.getByLabelText(/Resident ID number/i) as HTMLInputElement).value).toBe('SAB-2026-0912');
 
-    fireEvent.change(screen.getByLabelText(/Email address/i), {
-      target: { value: 'juan.delacruz@sabtrack.local' },
-    });
+    const email = screen.getByLabelText(/Email address/i);
+    fireEvent.change(email, { target: { value: 'juan.delacruz' } });
+    fireEvent.blur(email);
+    expect(email).toHaveAccessibleDescription('Enter a valid email address.');
+    fireEvent.change(email, { target: { value: 'juan.delacruz@sabtrack.local' } });
     fireEvent.change(screen.getByLabelText(/Purok \/ Barangay Zone/i), {
       target: { value: '1' },
     });
     fireEvent.change(screen.getByLabelText(/^Password$/i), {
       target: { value: 'ValidResidentPass2026!' },
     });
-    fireEvent.change(screen.getByLabelText(/Confirm password/i), {
+    fireEvent.change(screen.getByLabelText(/^Confirm password$/i), {
       target: { value: 'ValidResidentPass2026!' },
     });
 
-    // Proceed to Step 6: Final Verification
+    // Proceed to review and check that it shows the submitted values.
     fireEvent.click(screen.getByRole('button', { name: /Proceed to Final Verification/i }));
 
     await waitFor(() => {
@@ -148,11 +156,19 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
       );
     });
 
+    expect(screen.getByTestId('final-verification-section')).toHaveTextContent('Purok 1 - Zone North');
+    expect(screen.queryByDisplayValue('ValidResidentPass2026!')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Create Resident Account/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /Edit personal info/i }));
+    expect(screen.getByLabelText(/^Password$/i)).toHaveValue('ValidResidentPass2026!');
+    expect(screen.getByLabelText(/Email address/i)).toHaveValue('juan.delacruz@sabtrack.local');
+    fireEvent.click(screen.getByRole('button', { name: /Proceed to Final Verification/i }));
+
     // Accept final privacy & limitations consent
     const privacyCheckboxes = screen.getAllByRole('checkbox');
     fireEvent.click(privacyCheckboxes[privacyCheckboxes.length - 1]);
 
-    // Step 6: Submit form
+    // Submit the reviewed form.
     const submitBtn = screen.getByRole('button', { name: /Create Resident Account/i });
     expect(submitBtn).not.toBeDisabled();
     fireEvent.click(submitBtn);
@@ -168,7 +184,8 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
       });
     });
 
-    expect(localStorage.getItem('sabtrack_registered_resident_id')).toBe('SAB-2026-0912');
+    expect(localStorage.getItem('sabtrack_registered_resident_id')).toBeNull();
     expect(screen.getByText(/Resident identity verified and account registered successfully/i)).toBeInTheDocument();
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/login?email=juan.delacruz%40sabtrack.local&registered=true'));
   });
 });

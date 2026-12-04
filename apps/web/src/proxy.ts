@@ -15,24 +15,11 @@ export function getRequiredRolesForPath(pathname: string): string[] | null {
   return null;
 }
 
-export function getModuleNameForPath(pathname: string): string {
-  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
-    return 'Barangay Administrative Portal';
-  }
-  if (pathname === '/staff' || pathname.startsWith('/staff/')) {
-    return 'Barangay Staff Operations Portal';
-  }
-  if (pathname === '/resident' || pathname.startsWith('/resident/')) {
-    return 'Resident Environmental Portal';
-  }
-  return 'Protected Workspace';
-}
-
 function resolveServerApiBaseUrl(): string {
   const configured =
     process.env.INTERNAL_API_URL ||
     process.env.NEXT_PUBLIC_API_URL ||
-    'http://127.0.0.1:8000';
+    (process.env.VERCEL ? 'https://sabtrack-api.vercel.app' : 'http://127.0.0.1:8000');
   return configured.replace(/\/+$/, '');
 }
 
@@ -59,6 +46,7 @@ export async function proxy(request: NextRequest) {
         accept: 'application/json',
       },
       cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
     });
 
     if (authRes.status === 401 || authRes.status === 403) {
@@ -80,18 +68,16 @@ export async function proxy(request: NextRequest) {
 
       if (!requiredRoles.includes(user.role)) {
         const forbiddenUrl = new URL('/forbidden', request.url);
-        forbiddenUrl.searchParams.set('required', requiredRoles.join(' or '));
-        forbiddenUrl.searchParams.set('role', user.role);
-        forbiddenUrl.searchParams.set('module', getModuleNameForPath(pathname));
         // Rewrite with HTTP 403 so the user sees the branded 403 Forbidden screen while preserving server enforcement
         return NextResponse.rewrite(forbiddenUrl, { status: 403 });
       }
+      return NextResponse.next();
     }
   } catch {
-    // Allow client ProtectedRoute to render the branded service-unavailable state if API is down.
+    // The access check could not complete. Serve the recovery page below.
   }
 
-  return NextResponse.next();
+  return NextResponse.rewrite(new URL('/service-unavailable', request.url), { status: 503 });
 }
 
 export const config = {

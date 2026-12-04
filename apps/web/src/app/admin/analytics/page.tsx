@@ -4,8 +4,9 @@ import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { getPersonnelBasePath } from '@/lib/portal-routes';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
-import { PortalNavigationSkeleton, SkeletonAnalyticsWorkspace } from '@/components/ui/SystemStates';
+import { InlineSystemNotice, PortalNavigationSkeleton, SkeletonAnalyticsWorkspace } from '@/components/ui/SystemStates';
 import {
+  ApiClientError,
   getAnalyticsOverview,
   getReportNarrativeSummary,
   getScheduleAreas,
@@ -110,27 +111,17 @@ function InsufficientDataCard({
   details?: string[];
 }) {
   return (
-    <div
-      role="status"
-      className="rounded-2xl border border-amber-300/80 bg-amber-50/70 p-5 sm:p-6 space-y-2.5"
-    >
-      <div className="flex items-start gap-3">
-        <div className="rounded-xl bg-amber-100 p-2 text-amber-800 flex-shrink-0">
-          <AlertTriangle className="h-5 w-5" />
-        </div>
-        <div className="space-y-1">
-          <h3 className="text-sm font-extrabold text-amber-950">{title}</h3>
-          <p className="text-xs leading-relaxed text-amber-900/90">{message}</p>
-        </div>
-      </div>
+    <InlineSystemNotice tone="warning">
+      <h3 className="font-semibold">{title}</h3>
+      <p className="mt-1">{message}</p>
       {details && details.length > 0 && (
-        <ul className="ml-11 list-disc space-y-1 text-[11px] text-amber-900/80">
+        <ul className="ml-4 mt-2 list-disc space-y-1 text-xs">
           {details.map((d, idx) => (
             <li key={idx}>{d}</li>
           ))}
         </ul>
       )}
-    </div>
+    </InlineSystemNotice>
   );
 }
 
@@ -228,7 +219,7 @@ function AdminAnalyticsContent() {
         });
       } catch (err: unknown) {
         if (!silent) {
-          setError(err instanceof Error ? err.message : 'Failed to load analytics');
+          setError(err instanceof ApiClientError ? err.message : 'The analytics service did not respond. Try again.');
         }
       } finally {
         if (!silent) setLoading(false);
@@ -539,12 +530,14 @@ function AdminAnalyticsContent() {
         </div>
 
         {error && (
-          <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center justify-between">
-            <span>{error}</span>
-            <button onClick={() => fetchAnalytics()} className="font-bold underline">
+          <InlineSystemNotice action={
+            <button type="button" onClick={() => fetchAnalytics()} className="min-h-11 rounded-lg px-3 font-semibold underline focus-visible:outline focus-visible:outline-2">
               Retry
             </button>
-          </div>
+          }>
+            <p className="font-semibold">Analytics could not load</p>
+            <p>{error}</p>
+          </InlineSystemNotice>
         )}
 
         {/* ==================== INITIAL ANALYTICS SKELETON ==================== */}
