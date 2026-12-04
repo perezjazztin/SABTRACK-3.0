@@ -1,0 +1,47 @@
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, 60rem);
+  overflow: hidden;
+}
+
+.art {
+  isolation: isolate;
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  color: #ecfccb;
+  background:
+    radial-gradient(ellipse at 16% 78%, rgb(163 230 53 / 20%), transparent 65%),
+    linear-gradient(145deg, #087252, #064e3b 55%, #022c22);
+}
+
+.art::before,
+.art::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: auto -24% -3rem -12%;
+  height: 6rem;
+  border-radius: 48% 64% 0 0;
+  transform: rotate(-7deg);
+  background: rgb(217 249 157 / 14%);
+}
+
+.art::after {
+  inset: auto -14% -4rem -22%;
+  transform: rotate(7deg);
+}
+
+@media (min-width: 768px) {
+  .page {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .art {
+    padding: 2rem;
+  }
+}

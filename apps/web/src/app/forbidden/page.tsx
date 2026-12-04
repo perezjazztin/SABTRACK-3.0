@@ -1,62 +1,28 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { AuthStateCard } from '@/components/ui/SystemStates';
+import { AuthStateCard, PortalNavigationSkeleton } from '@/components/ui/SystemStates';
 import { getPortalBasePath } from '@/lib/portal-routes';
-
-function ForbiddenContent() {
-  const searchParams = useSearchParams();
-  const { user, logout } = useAuth();
-  const [switching, setSwitching] = useState(false);
-
-  const currentRole = user?.role || searchParams?.get('role') || 'UNKNOWN';
-  const requiredRoleText = searchParams?.get('required') || 'authorized';
-  const moduleName = searchParams?.get('module') || 'Protected Workspace';
-  const portalHref = getPortalBasePath(currentRole);
-
-  const handleSwitchAccount = async () => {
-    setSwitching(true);
-    try {
-      await logout();
-    } catch {
-      // Proceed to registration/login switch even if session is already cleared
-    }
-    if (typeof window !== 'undefined') {
-      window.location.href = '/login';
-    }
-  };
-
-  return (
-    <AuthStateCard
-      variant="forbidden_role"
-      moduleName={moduleName}
-      userEmail={user?.email || 'active account'}
-      userRole={currentRole}
-      requiredRoleText={requiredRoleText}
-      portalHref={portalHref}
-      onSwitchAccount={handleSwitchAccount}
-      switching={switching}
-    />
-  );
-}
+import { useAccountSwitch } from '@/lib/use-account-switch';
 
 export default function ForbiddenPage() {
+  const { user, loading, isLoggingOut, logout } = useAuth();
+  const { switchAccount, switching, switchError } = useAccountSwitch(logout);
+
   return (
-    <Suspense
-      fallback={
+    <div className="grid min-h-[65vh] place-items-center bg-civic-sand px-4 py-8">
+      {loading && !isLoggingOut ? (
+        <PortalNavigationSkeleton mode="card" label="Checking your session…" />
+      ) : (
         <AuthStateCard
-          variant="forbidden_role"
-          moduleName="Protected Workspace"
-          userEmail="active account"
-          userRole="UNKNOWN"
-          requiredRoleText="authorized"
-          portalHref="/"
+          page
+          variant={isLoggingOut ? 'signing_out' : 'forbidden_role'}
+          portalHref={user ? getPortalBasePath(user.role) : '/'}
+          onSwitchAccount={user ? switchAccount : undefined}
+          switching={switching}
+          switchError={switchError}
         />
-      }
-    >
-      <ForbiddenContent />
-    </Suspense>
+      )}
+    </div>
   );
 }

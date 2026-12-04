@@ -46,7 +46,7 @@ describe('ProtectedRoute Component Role Enforcement & Switch Account', () => {
     expect(screen.getByText('Protected Admin Content')).toBeInTheDocument();
   });
 
-  it('when role is insufficient: renders 403 and directs switch account to /register instead of portal overview', async () => {
+  it('shows role recovery without personal details and switches to login after signing out', async () => {
     const mockLogout = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(authContext, 'useAuth').mockReturnValue({
       user: {
@@ -73,7 +73,8 @@ describe('ProtectedRoute Component Role Enforcement & Switch Account', () => {
     );
 
     expect(screen.getByText(/403 — Access Forbidden/i)).toBeInTheDocument();
-    expect(screen.getByText(/staff\.demo@sabtrack\.local/i)).toBeInTheDocument();
+    expect(screen.queryByText(/staff\.demo@sabtrack\.local/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Return to Authorized Portal/i })).toHaveAttribute('href', '/staff');
 
     const switchBtn = screen.getByRole('button', { name: /Switch Account/i });
     expect(switchBtn).toBeInTheDocument();
@@ -81,10 +82,8 @@ describe('ProtectedRoute Component Role Enforcement & Switch Account', () => {
     fireEvent.click(switchBtn);
 
       await waitFor(() => {
-      expect(mockLogout).toHaveBeenCalledTimes(1);
-      // Confirms redirection directly to /register for the supposed account, not to overview (/admin)
-      expect(window.location.href).toBe('/register');
-      expect(window.location.href).not.toBe('/admin');
+      expect(mockLogout).toHaveBeenCalledExactlyOnceWith(true);
+      expect(window.location.href).toBe('/login');
     });
   });
 

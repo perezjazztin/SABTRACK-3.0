@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState, useRef } from 'react';
-import { Camera, Upload, CheckCircle2, AlertCircle, ShieldCheck } from 'lucide-react';
-import { uploadEvidencePhoto, resolveImageUrl } from '@/lib/api-client';
+import { Camera, Upload, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { ApiClientError, uploadEvidencePhoto, resolveImageUrl } from '@/lib/api-client';
+import { InlineSystemNotice } from '@/components/ui/SystemStates';
 
 interface ImageUploadProps {
   value?: string;
@@ -27,12 +28,14 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const uploadPending = useRef(false);
 
   const displayHelperText =
     helperText ??
     `JPEG, PNG, or WebP up to ${maxSizeMb}MB. EXIF GPS telemetry is stripped automatically per RA 10173.`;
 
   const handleFileProcess = async (file: File) => {
+    if (disabled || uploadPending.current) return;
     setError(null);
 
     // Validate MIME
@@ -48,22 +51,24 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
       return;
     }
 
+    uploadPending.current = true;
     setUploading(true);
     try {
       const result = await uploadEvidencePhoto(file);
       onChange(result.file_url);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to upload photo';
+      const msg = err instanceof ApiClientError ? err.message : 'The photo could not be uploaded. Choose the file again to retry.';
       setError(msg);
     } finally {
+      uploadPending.current = false;
       setUploading(false);
     }
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      handleFileProcess(e.target.files[0]);
-    }
+    const file = e.currentTarget.files?.[0];
+    if (file) void handleFileProcess(file);
+    e.currentTarget.value = '';
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -143,7 +148,6 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          onClick={() => !disabled && !uploading && inputRef.current?.click()}
           className={`flex flex-col items-center justify-center rounded-lg border-2 border-dashed p-4 text-center cursor-pointer transition-all ${
             dragActive
               ? 'border-emerald-500 bg-emerald-50/50'
@@ -160,24 +164,25 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
             disabled={disabled || uploading}
           />
 
-          <div className="flex items-center gap-2 text-slate-600 mb-1">
-            <Camera className="h-5 w-5 text-emerald-600" />
-            <Upload className="h-4 w-4 text-slate-500" />
+          <button
+            type="button"
+            disabled={disabled || uploading}
+            aria-busy={uploading}
+            onClick={() => inputRef.current?.click()}
+            className="mb-1 flex min-h-11 items-center gap-2 rounded-lg px-2 text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700"
+          >
+            <Camera className="h-5 w-5 text-emerald-700" aria-hidden="true" />
+            <Upload className="h-4 w-4 text-slate-600" aria-hidden="true" />
             <span className="text-xs font-medium">
               {uploading ? 'Sanitizing & Uploading...' : 'Click or drop photo here'}
             </span>
-          </div>
+          </button>
 
           <p className="text-[11px] text-slate-500">{displayHelperText}</p>
         </div>
       )}
 
-      {error && (
-        <div className="flex items-center gap-1.5 rounded-md bg-red-50 p-2 text-xs font-medium text-red-700">
-          <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <InlineSystemNotice>{error}</InlineSystemNotice>}
     </div>
   );
 };

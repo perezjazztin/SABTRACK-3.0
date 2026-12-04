@@ -1,12 +1,13 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { User, UserRole, LoginCredentials, SessionUserResponse } from '@/types/auth';
 import {
   login as apiLogin,
   loginWithFace as apiLoginWithFace,
   logout as apiLogout,
   getMe as apiGetMe,
+  ApiClientError,
 } from '@/lib/api-client';
 
 const AUTH_SYNC_STORAGE_KEY = 'sabtrack_auth_sync';
@@ -25,6 +26,7 @@ export type AuthLifecycleState =
   | 'authenticated'
   | 'unauthenticated'
   | 'session_expired'
+  | 'unavailable'
   | 'logging_out';
 
 interface AuthContextType {
@@ -38,7 +40,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   login: (credentials: LoginCredentials) => Promise<User>;
   loginWithFace: (email: string, faceBlob: Blob) => Promise<User>;
-  logout: () => Promise<void>;
+  logout: (requireConfirmation?: boolean) => Promise<void>;
   hasPermission: (permission: string) => boolean;
   hasRole: (roles: UserRole | UserRole[]) => boolean;
   refreshSession: () => Promise<void>;
@@ -57,32 +59,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState<boolean>(true);
   const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
   const [sessionExpired, setSessionExpired] = useState<boolean>(false);
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sessionRequest = useRef(0);
+  const authMutation = useRef(false);
 
-  // Queries /auth/me to restore active user session from HTTP-only cookie on page mount.
-  const refreshSession = useCallback(async () => {
-    try {
+  const checkSession = useCallback(async (showLoading: boolean) => {
+    if (authMutation.current) return;
+    const request = ++sessionRequest.current;
+    if (showLoading) {
       setLoading(true);
       setError(null);
-      const data: SessionUserResponse = await apiGetMe();
-      setUser(data.user);
-      setPermissions(data.permissions || []);
-      setSessionExpired(false);
-    } catch {
-      // Unauthenticated state is normal when no session cookie exists
-      setUser(null);
-      setPermissions([]);
-    } finally {
-      setLoading(false);
     }
-  }, []);
-
-  // Silently reconciles in-memory user state when another browser tab switches or clears the session cookie.
-  const syncSession = useCallback(async () => {
     try {
       const data: SessionUserResponse = await apiGetMe();
+      if (request !== sessionRequest.current) return;
       setUser((prev) =>
-        prev &&
+        !showLoading && prev &&
         prev.id === data.user.id &&
         prev.role === data.user.role &&
         prev.is_active === data.user.is_active
@@ -90,11 +83,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : data.user
       );
       setPermissions(data.permissions || []);
-    } catch {
-      setUser((prev) => (prev === null ? prev : null));
-      setPermissions((prev) => (prev.length === 0 ? prev : []));
+      setSessionExpired(false);
+      setSessionUnavailable(false);
+    } catch (err) {
+      if (request !== sessionRequest.current) return;
+      setSessionUnavailable(!(err instanceof ApiClientError && [401, 403].includes(err.statusCode ?? -1)));
+      setUser(null);
+      setPermissions([]);
+    } finally {
+      if (request === sessionRequest.current) setLoading(false);
     }
   }, []);
+
+  const refreshSession = useCallback(() => checkSession(true), [checkSession]);
+  const syncSession = useCallback(() => checkSession(false), [checkSession]);
 
   useEffect(() => {
     refreshSession();
@@ -105,6 +107,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleExpired = () => {
+      sessionRequest.current++;
+      if (!authMutation.current) setLoading(false);
+      setSessionUnavailable(false);
       setUser((prevUser) => {
         if (prevUser) {
           setSessionExpired(true);
@@ -124,6 +129,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
     const handleUnauthorized = () => {
+      setSessionUnavailable(false);
       setUser((prev) => (prev === null ? prev : null));
       setPermissions((prev) => (prev.length === 0 ? prev : []));
     };
@@ -154,6 +160,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [syncSession]);
 
   const login = async (credentials: LoginCredentials): Promise<User> => {
+    authMutation.current = true;
+    sessionRequest.current++;
     setLoading(true);
     setError(null);
     setSessionExpired(false);
@@ -161,6 +169,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const data = await apiLogin(credentials);
       setUser(data.user);
       setPermissions(data.permissions || []);
+      setSessionUnavailable(false);
       broadcastAuthSync();
       return data.user;
     } catch (err) {
@@ -168,11 +177,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setError(message);
       throw err;
     } finally {
+      authMutation.current = false;
       setLoading(false);
     }
   };
 
   const loginWithFace = async (email: string, faceBlob: Blob): Promise<User> => {
+    authMutation.current = true;
+    sessionRequest.current++;
     setLoading(true);
     setError(null);
     setSessionExpired(false);
@@ -180,6 +192,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const data = await apiLoginWithFace(email, faceBlob);
       setUser(data.user);
       setPermissions(data.permissions || []);
+      setSessionUnavailable(false);
       broadcastAuthSync();
       return data.user;
     } catch (err) {
@@ -187,22 +200,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setError(message);
       throw err;
     } finally {
+      authMutation.current = false;
       setLoading(false);
     }
   };
 
-  const logout = async () => {
+  const logout = async (requireConfirmation = false) => {
+    authMutation.current = true;
+    sessionRequest.current++;
     setIsLoggingOut(true);
     setSessionExpired(false);
     setLoading(true);
+    let confirmed = false;
     try {
       await apiLogout();
+      confirmed = true;
     } catch (err) {
-      console.warn('Logout notification error:', err);
+      confirmed = err instanceof ApiClientError && err.statusCode === 401;
+      if (!confirmed && requireConfirmation) throw err;
+      if (!confirmed && process.env.NODE_ENV === 'development') console.warn('Logout failed:', err);
     } finally {
-      setUser(null);
-      setPermissions([]);
-      broadcastAuthSync();
+      authMutation.current = false;
+      if (confirmed || !requireConfirmation) {
+        setUser(null);
+        setPermissions([]);
+        setSessionUnavailable(false);
+        broadcastAuthSync();
+      }
       setLoading(false);
       const isTest = typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
       setTimeout(() => {
@@ -231,6 +255,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ? 'logging_out'
     : loading
     ? 'loading'
+    : sessionUnavailable
+    ? 'unavailable'
     : user
     ? 'authenticated'
     : sessionExpired

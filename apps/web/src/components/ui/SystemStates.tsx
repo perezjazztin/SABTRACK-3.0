@@ -21,6 +21,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import styles from './SystemStates.module.css';
 
 const displayFont = Bricolage_Grotesque({
   subsets: ['latin'],
@@ -33,11 +34,10 @@ const DISPLAY_CLS = 'font-[family-name:var(--font-display)]';
 const SURFACE_CARD =
   'rounded-3xl border border-emerald-900/10 bg-white/95 shadow-[0_16px_42px_-20px_rgba(6,78,59,0.24)]';
 
-const PRIMARY_ACTION_CLS =
-  'inline-flex items-center justify-center gap-1.5 rounded-2xl bg-[#0b5d3f] px-5 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#084c33] disabled:opacity-50';
+const ACTION_CLS = 'inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:opacity-60';
+const PRIMARY_ACTION_CLS = cn(ACTION_CLS, 'bg-emerald-800 text-white hover:bg-emerald-950');
 
-const SECONDARY_ACTION_CLS =
-  'inline-flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50';
+const SECONDARY_ACTION_CLS = cn(ACTION_CLS, 'border border-emerald-800/30 bg-white text-emerald-900 hover:bg-emerald-50');
 
 type StatusTone = 'emerald' | 'amber' | 'rose';
 
@@ -66,6 +66,9 @@ function StatusStateCard({
   actions,
   role,
   ariaLive,
+  code,
+  page = false,
+  recovery = true,
 }: {
   icon: React.ElementType;
   tone: StatusTone;
@@ -76,49 +79,55 @@ function StatusStateCard({
   actions?: React.ReactNode;
   role?: 'alert' | 'status';
   ariaLive?: 'polite' | 'assertive';
+  code?: string;
+  page?: boolean;
+  recovery?: boolean;
 }) {
-  const styles = STATUS_TONE_STYLES[tone];
+  const colors = STATUS_TONE_STYLES[tone];
 
   return (
     <div
-      role={role}
-      aria-live={ariaLive}
+      data-system-recovery={recovery ? '' : undefined}
       className={cn(
         displayFont.variable,
         SURFACE_CARD,
-        'mx-auto my-12 w-full max-w-lg p-8 sm:p-10 text-center space-y-5 sab-page-enter'
+        'mx-auto my-6 w-full sab-page-enter',
+        page ? styles.page : 'max-w-xl'
       )}
     >
-      <div
-        className={cn(
-          'mx-auto flex h-14 w-14 items-center justify-center rounded-3xl ring-1',
-          styles.icon
-        )}
-      >
-        <Icon className="h-7 w-7" aria-hidden="true" />
-      </div>
-      <div className="space-y-2">
-        <span
-          className={cn(
-            'inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-wider ring-1',
-            styles.badge
-          )}
-        >
-          {badge}
-        </span>
-        <h1 className={cn(DISPLAY_CLS, 'text-2xl font-extrabold text-emerald-950')}>
-          {title}
-        </h1>
-        <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">
-          {message}
-        </p>
-      </div>
-      {details}
-      {actions && (
-        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-          {actions}
+      {page && (
+        <div className={styles.art} aria-hidden="true">
+          <Icon className="h-10 w-10 rounded-xl border border-lime-100/40 bg-lime-100/10 p-2" />
+          {code && <span className={cn(DISPLAY_CLS, 'text-5xl font-extrabold leading-none tracking-tight md:text-7xl')}>{code}</span>}
         </div>
       )}
+      <div className={cn('space-y-4 p-5 sm:p-8', page ? 'self-center text-left md:p-10' : 'text-center')}>
+        {!page && (
+          <div className={cn('mx-auto grid h-12 w-12 place-items-center rounded-2xl ring-1', colors.icon)}>
+            <Icon className="h-6 w-6" aria-hidden="true" />
+          </div>
+        )}
+        <div className="space-y-2" role={role} aria-live={ariaLive}>
+          <span
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-wider ring-1',
+              colors.badge
+            )}
+          >
+            {badge}
+          </span>
+          <h1 className={cn(DISPLAY_CLS, 'text-[clamp(1.5rem,4vw,2.125rem)] font-extrabold leading-tight tracking-tight text-emerald-950')}>
+            {title}
+          </h1>
+          <p className="text-sm leading-relaxed text-slate-700 sm:text-base">{message}</p>
+        </div>
+        {details}
+        {actions && (
+          <div className={cn('flex flex-wrap items-center gap-2.5 pt-1', !page && 'justify-center')}>
+            {actions}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -437,13 +446,11 @@ export function PortalNavigationSkeleton({
 export function AuthStateCard({
   variant,
   moduleName = 'Protected Module',
-  userEmail,
-  userRole,
-  requiredRoleText,
-  requiredPermission,
   portalHref = '/',
   onSwitchAccount,
   switching = false,
+  switchError,
+  page = false,
 }: {
   variant:
     | 'signing_out'
@@ -452,13 +459,11 @@ export function AuthStateCard({
     | 'forbidden_role'
     | 'forbidden_permission';
   moduleName?: string;
-  userEmail?: string;
-  userRole?: string;
-  requiredRoleText?: string;
-  requiredPermission?: string;
   portalHref?: string;
   onSwitchAccount?: () => void;
   switching?: boolean;
+  switchError?: string | null;
+  page?: boolean;
 }) {
   if (variant === 'signing_out') {
     return (
@@ -470,6 +475,7 @@ export function AuthStateCard({
         badge="Closing Session"
         title="Signing out securely…"
         message="Closing your active SABTRACK session and clearing portal credentials."
+        recovery={false}
       />
     );
   }
@@ -480,6 +486,8 @@ export function AuthStateCard({
       <StatusStateCard
         icon={isExpired ? Clock : Lock}
         tone={isExpired ? 'amber' : 'emerald'}
+        code="401"
+        page={page}
         badge={isExpired ? '401 • Session Expired' : '401 • Sign In Required'}
         title={isExpired ? 'Your session has expired' : 'Authentication Required'}
         message={
@@ -513,6 +521,8 @@ export function AuthStateCard({
       role="alert"
       icon={ShieldAlert}
       tone={isRoleDeny ? 'rose' : 'amber'}
+      code="403"
+      page={page}
       badge={isRoleDeny ? '403 — Access Forbidden' : '403 — Missing Permission'}
       title={
         isRoleDeny
@@ -529,24 +539,7 @@ export function AuthStateCard({
           </>
         )
       }
-      details={
-        isRoleDeny ? (
-          <div className="rounded-2xl border border-rose-200/80 bg-rose-50/70 p-4 text-xs text-rose-900 space-y-1.5">
-            <p>
-              Signed in as <span className="font-mono font-semibold">{userEmail}</span> (
-              <span className="font-mono font-semibold">{userRole}</span>).
-            </p>
-            <p>
-              Viewing <span className="font-semibold">{moduleName}</span> is limited to{' '}
-              <span className="font-mono font-semibold">{requiredRoleText}</span> accounts.
-            </p>
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900">
-            Required capability: <code className="font-mono font-semibold">{requiredPermission}</code>
-          </div>
-        )
-      }
+      details={switchError && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-900">{switchError}</p>}
       actions={
         <>
           {onSwitchAccount && (
@@ -560,7 +553,7 @@ export function AuthStateCard({
             </button>
           )}
           <Link href={portalHref} className={SECONDARY_ACTION_CLS}>
-            {isRoleDeny ? 'Return to Authorized Portal' : 'Return to Authorized Dashboard'}
+            {portalHref === '/' ? 'Go to Home' : isRoleDeny ? 'Return to Authorized Portal' : 'Return to Authorized Dashboard'}
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </>
@@ -572,43 +565,54 @@ export function AuthStateCard({
 export function SystemErrorState({
   code = '500',
   title = 'Something went wrong on our end',
-  message = 'We ran into an unexpected hiccup loading this view. Your data is safe — please try again.',
+  message = 'This view could not load. Try again or return to a working page.',
   kind = 'server',
   onRetry,
   homeHref = '/',
   homeLabel = 'Back to Home',
+  page = false,
+  hardNavigation = false,
 }: {
   code?: string;
   title?: string;
   message?: string;
   kind?: 'server' | 'network' | 'analytics';
-  onRetry?: () => void;
+  onRetry?: () => void | Promise<void>;
   homeHref?: string;
   homeLabel?: string;
+  page?: boolean;
+  hardNavigation?: boolean;
 }) {
   const Icon =
     kind === 'network' ? WifiOff : kind === 'analytics' ? BarChart3 : AlertTriangle;
+  const [retrying, startRetry] = React.useTransition();
 
   return (
     <StatusStateCard
       role="alert"
       icon={Icon}
       tone="rose"
-      badge={`Status ${code}`}
+      badge={code ? `Status ${code}` : 'Connection issue'}
+      code={code}
+      page={page}
       title={title}
       message={message}
       actions={
         <>
           {onRetry && (
-            <button type="button" onClick={onRetry} className={PRIMARY_ACTION_CLS}>
+            <button type="button" disabled={retrying} aria-busy={retrying} onClick={() => startRetry(async () => { await onRetry(); })} className={PRIMARY_ACTION_CLS}>
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Try Again
+              {retrying ? 'Trying again…' : 'Try Again'}
             </button>
           )}
-          <Link href={homeHref} className={SECONDARY_ACTION_CLS}>
-            <Home className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-            {homeLabel}
-          </Link>
+          {hardNavigation ? (
+            <a href={homeHref} className={SECONDARY_ACTION_CLS}>{homeLabel}</a>
+          ) : (
+            <Link href={homeHref} className={SECONDARY_ACTION_CLS} prefetch={false}>
+              <Home className="h-4 w-4" aria-hidden="true" />
+              {homeLabel}
+            </Link>
+          )}
         </>
       }
     />
@@ -618,32 +622,44 @@ export function SystemErrorState({
 export function NotFoundState({
   homeHref = '/',
   portalHref,
+  page = false,
 }: {
   homeHref?: string;
   portalHref?: string;
+  page?: boolean;
 }) {
   return (
     <StatusStateCard
       icon={FileSearch}
       tone="emerald"
+      code="404"
+      page={page}
       badge="404 • Page Not Found"
       title="We couldn't find that page"
-      message="The link may have moved or been mistyped. Choose a verified Barangay Sabang destination below."
+      message="The address may be wrong, or the page may have moved. Use the links below to get back to SABTRACK."
       actions={
         <>
-          <Link href={homeHref} className={PRIMARY_ACTION_CLS}>
-            <Home className="h-4 w-4" aria-hidden="true" />
-            Go to Home
-          </Link>
+          {!portalHref && (
+            <Link href={homeHref} className={PRIMARY_ACTION_CLS}>
+              <Home className="h-4 w-4" aria-hidden="true" />
+              Go to Home
+            </Link>
+          )}
           {portalHref ? (
-            <Link href={portalHref} className={SECONDARY_ACTION_CLS}>
-              <Compass className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+            <Link href={portalHref} className={PRIMARY_ACTION_CLS}>
+              <Compass className="h-4 w-4" aria-hidden="true" />
               Return to Portal
             </Link>
           ) : (
             <Link href="/login" className={SECONDARY_ACTION_CLS}>
               <LogIn className="h-4 w-4 text-emerald-700" aria-hidden="true" />
               Sign In
+            </Link>
+          )}
+          {portalHref && (
+            <Link href={homeHref} className={SECONDARY_ACTION_CLS}>
+              <Home className="h-4 w-4" aria-hidden="true" />
+              Go to Home
             </Link>
           )}
         </>
@@ -667,7 +683,7 @@ export function EmptyState({
     <div
       className={cn(
         displayFont.variable,
-        'rounded-3xl border border-dashed border-emerald-900/20 bg-white/80 p-10 text-center space-y-3'
+        'space-y-3 rounded-3xl border border-dashed border-emerald-900/20 bg-emerald-50/40 p-5 text-center sm:p-8'
       )}
     >
       <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
@@ -675,11 +691,31 @@ export function EmptyState({
       </div>
       <div className="space-y-1">
         <h3 className={cn(DISPLAY_CLS, 'text-base font-bold text-emerald-950')}>{title}</h3>
-        <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-500">
+        <p className="mx-auto max-w-md text-sm leading-relaxed text-slate-700">
           {description}
         </p>
       </div>
       {action && <div className="pt-2">{action}</div>}
+    </div>
+  );
+}
+
+export function InlineSystemNotice({ children, action, tone = 'error' }: {
+  children: React.ReactNode;
+  action?: React.ReactNode;
+  tone?: 'error' | 'warning';
+}) {
+  const warning = tone === 'warning';
+  return (
+    <div className={cn(
+      'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border px-4 py-3 text-sm leading-relaxed',
+      warning ? 'border-amber-200 bg-amber-50 text-amber-950' : 'border-rose-200 bg-rose-50 text-rose-950'
+    )}>
+      <div role={warning ? 'status' : 'alert'} className="flex min-w-0 flex-1 items-start gap-2.5">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <div className="min-w-0 break-words">{children}</div>
+      </div>
+      {action}
     </div>
   );
 }

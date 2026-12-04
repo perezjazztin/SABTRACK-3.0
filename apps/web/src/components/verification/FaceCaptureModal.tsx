@@ -20,6 +20,7 @@ import {
   ZoomOut,
   ScanFace,
 } from 'lucide-react';
+import CaptureDialog, { cameraErrorMessage } from './CaptureDialog';
 
 interface FaceCaptureModalProps {
   isOpen: boolean;
@@ -175,6 +176,7 @@ export default function FaceCaptureModal({
   const captureStepPose = useCallback((stepId: string) => {
     const video = videoRef.current;
     const canvas = canvasRef.current || document.createElement('canvas');
+    const captures = capturedBlobsRef.current;
     if (video && video.videoWidth && video.videoHeight) {
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
@@ -187,9 +189,9 @@ export default function FaceCaptureModal({
         ctx.restore();
         canvas.toBlob(
           (blob) => {
-            if (blob) {
-              capturedBlobsRef.current[stepId] = blob;
-              setCapturedCount(Object.keys(capturedBlobsRef.current).length);
+            if (blob && videoRef.current === video && capturedBlobsRef.current === captures) {
+              captures[stepId] = blob;
+              setCapturedCount(Object.keys(captures).length);
             }
           },
           'image/jpeg',
@@ -198,21 +200,6 @@ export default function FaceCaptureModal({
       }
     }
   }, []);
-
-  // Sync active stream to video element whenever stream changes
-  useEffect(() => {
-    if (videoRef.current && stream) {
-      videoRef.current.srcObject = stream;
-      try {
-        const playPromise = videoRef.current.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-          playPromise.catch(() => {});
-        }
-      } catch {
-        // Ignore play errors in test environments
-      }
-    }
-  }, [stream]);
 
   // Evaluates whether a live video frame is bright, sharp, and detailed enough for matching.
   const assessFrameClarity = useCallback((video: HTMLVideoElement): string | null => {
@@ -319,6 +306,7 @@ export default function FaceCaptureModal({
           ctx.restore();
           canvas.toBlob(
             (blob) => {
+              if (videoRef.current !== video) return;
               const primaryBlob = blob || new Blob(['test_face'], { type: 'image/png' });
               onCapture(primaryBlob, additionalBlobs.length > 0 ? additionalBlobs : undefined);
               setIsCapturing(false);
@@ -349,10 +337,7 @@ export default function FaceCaptureModal({
   useEffect(() => {
     if (!isOpen) {
       clearScheduledCapture();
-      if (stream) {
-        stream.getTracks().forEach((track) => track.stop());
-        setStream(null);
-      }
+      setStream(null);
       hasCapturedRef.current = false;
       setCurrentStepIndex(0);
       setStageProgress(0);
@@ -379,11 +364,13 @@ export default function FaceCaptureModal({
     }
 
     let activeStream: MediaStream | null = null;
+    let cancelled = false;
 
     async function initCamera() {
       try {
         setIsInitializing(true);
         setCameraError(null);
+        setStream(null);
 
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           throw new Error('Camera access is not supported by your browser.');
@@ -398,33 +385,34 @@ export default function FaceCaptureModal({
           audio: false,
         });
 
-        setStream(activeStream);
-        if (videoRef.current) {
-          videoRef.current.srcObject = activeStream;
-          const playPromise = videoRef.current.play();
-          if (playPromise && typeof playPromise.catch === 'function') {
-            playPromise.catch(() => {});
-          }
+        if (cancelled) {
+          activeStream.getTracks().forEach((track) => track.stop());
+          return;
         }
-      } catch (err) {
-        setCameraError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to access your camera. Please allow camera permissions in your browser.'
-        );
+        setStream(activeStream);
+      } catch (error) {
+        if (!cancelled) setCameraError(cameraErrorMessage(error));
       } finally {
-        setIsInitializing(false);
+        if (!cancelled) setIsInitializing(false);
       }
     }
 
-    initCamera();
+    void initCamera();
 
     return () => {
-      if (activeStream) {
-        activeStream.getTracks().forEach((track) => track.stop());
-      }
+      cancelled = true;
+      activeStream?.getTracks().forEach((track) => track.stop());
     };
-  }, [isOpen, retryTrigger]);
+  }, [isOpen, retryTrigger, clearScheduledCapture]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!isOpen || !stream || !video) return;
+    video.srcObject = stream;
+    void video.play()?.catch(() => {});
+    return () => { video.srcObject = null; };
+  }, [isOpen, stream]);
+
 
   // Interactive instruction-guided liveness analysis (No auto-timer)
   useEffect(() => {
@@ -862,6 +850,7 @@ export default function FaceCaptureModal({
     isCompleted,
     cameraError,
     clearScheduledCapture,
+    recordStepBaseline,
     isLoginMode,
   ]);
 
@@ -905,22 +894,17 @@ export default function FaceCaptureModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="face-capture-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
-    >
-      <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-emerald-100/90 overflow-hidden flex flex-col max-h-[92vh]">
+    <CaptureDialog titleId="face-capture-modal-title" onClose={onClose}>
+      <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-emerald-100/90 overflow-hidden flex flex-col max-h-[calc(100dvh-1.5rem)]">
         {/* Modal Header — Matching SABTRACK Clean Header Style */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-white">
+        <div className="flex items-center justify-between gap-2 px-4 py-3 sm:px-6 border-b border-slate-100 bg-white">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/80 flex items-center justify-center font-bold text-sm shadow-sm">
               <Camera className="w-5 h-5 text-emerald-700" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h2 id="face-capture-modal-title" className="text-base font-bold text-slate-800">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id="face-capture-modal-title" className="font-[family-name:var(--font-display)] text-lg font-bold text-slate-800">
                   {isLoginMode ? 'Facial Verification Sign In' : 'Facial Liveness Verification'}
                 </h2>
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80 flex items-center gap-1">
@@ -938,15 +922,15 @@ export default function FaceCaptureModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 transition-colors"
-            aria-label="Close modal"
+            className="grid h-11 w-11 shrink-0 place-items-center text-slate-600 hover:text-slate-800 rounded-full hover:bg-slate-100 transition-colors"
+            aria-label="Close modal" data-camera-close
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
+        <div className="min-h-0 space-y-4 overflow-y-auto p-4 sm:p-6">
           {captureWarning && (
             <div
               role="alert"
@@ -971,12 +955,12 @@ export default function FaceCaptureModal({
           )}
           {cameraError ? (
             /* Permission Denied / Error State */
-            <div className="p-6 rounded-2xl bg-rose-50 border border-rose-200 text-center space-y-3 animate-in fade-in">
+            <div role="alert" className="p-4 sm:p-6 rounded-2xl bg-rose-50 border border-rose-200 text-center space-y-3 animate-in fade-in">
               <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 mx-auto flex items-center justify-center">
                 <AlertCircle className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-rose-900">Camera Access Denied</h3>
+                <h3 className="text-sm font-bold text-rose-900">Camera unavailable</h3>
                 <p className="text-xs text-rose-700 mt-1 max-w-sm mx-auto leading-relaxed">
                   {cameraError}
                 </p>
@@ -985,14 +969,14 @@ export default function FaceCaptureModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-5 py-2 text-xs font-semibold rounded-full bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 transition"
+                  className="min-h-11 px-4 py-2 text-sm font-semibold rounded-full bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 transition"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => setRetryTrigger((r) => r + 1)}
-                  className="px-5 py-2 text-xs font-semibold rounded-full bg-emerald-700 text-white hover:bg-emerald-800 transition flex items-center gap-1.5 shadow-sm"
+                  className="min-h-11 px-4 py-2 text-sm font-semibold rounded-full bg-emerald-700 text-white hover:bg-emerald-800 transition flex items-center gap-1.5 shadow-sm"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Try Again</span>
@@ -1014,7 +998,7 @@ export default function FaceCaptureModal({
 
               {/* Initializing Camera State Overlay */}
               {isInitializing && (
-                <div className="absolute inset-0 bg-slate-900/90 rounded-2xl flex flex-col items-center justify-center text-center p-6 space-y-3 z-30 pointer-events-none">
+                <div role="status" className="absolute inset-0 bg-slate-900/90 rounded-2xl flex flex-col items-center justify-center text-center p-6 space-y-3 z-30 pointer-events-none">
                   <Loader2 className="w-8 h-8 text-emerald-400 animate-spin" />
                   <p className="text-sm font-semibold text-white">Starting camera feed…</p>
                   <p className="text-xs text-slate-400">Please grant browser camera access if prompted</p>
@@ -1249,11 +1233,11 @@ export default function FaceCaptureModal({
         </div>
 
         {/* Modal Footer — Clean SABTRACK Button Pair */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50/70 gap-3">
+        <div className="flex items-center justify-between gap-2 px-4 py-3 sm:px-6 border-t border-slate-100 bg-slate-50/70 gap-3">
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2.5 text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 rounded-full hover:bg-slate-200/60 border border-slate-200 transition-colors shrink-0"
+            className="min-h-11 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:text-slate-900 rounded-full hover:bg-slate-200/60 border border-slate-200 transition-colors shrink-0"
           >
             Cancel
           </button>
@@ -1264,7 +1248,7 @@ export default function FaceCaptureModal({
               type="button"
               onClick={handleManualCapture}
               disabled={isCapturing}
-              className="px-6 py-2.5 text-xs sm:text-sm font-bold text-white bg-emerald-700 hover:bg-emerald-800 active:scale-95 rounded-full shadow-sm transition-all flex items-center gap-2 disabled:opacity-50"
+              className="min-h-11 px-4 py-2.5 text-sm font-bold text-white bg-emerald-700 hover:bg-emerald-800 active:scale-95 rounded-full shadow-sm transition-all flex items-center gap-2 disabled:opacity-50"
             >
               <Camera className="w-4 h-4" />
               <span>
@@ -1279,6 +1263,6 @@ export default function FaceCaptureModal({
         {/* Hidden Canvas for Frame Capture */}
         <canvas ref={canvasRef} className="hidden" />
       </div>
-    </div>
+    </CaptureDialog>
   );
 }
