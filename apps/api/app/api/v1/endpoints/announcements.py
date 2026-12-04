@@ -109,8 +109,7 @@ def create_announcement_endpoint(
         if row.email
     ]
     if recipients:
-        background_tasks.add_task(
-            email_service.send_announcement_broadcast,
+        broadcast_kwargs = dict(
             recipients=recipients,
             announcement_id=announcement.id,
             title=announcement.title,
@@ -119,6 +118,10 @@ def create_announcement_endpoint(
             author_name=announcement.author_name,
             is_pinned=announcement.is_pinned,
         )
+        if settings.VERCEL:
+            email_service.send_announcement_broadcast(**broadcast_kwargs)
+        else:
+            background_tasks.add_task(email_service.send_announcement_broadcast, **broadcast_kwargs)
 
     return announcement
 

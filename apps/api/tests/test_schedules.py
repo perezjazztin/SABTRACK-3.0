@@ -568,3 +568,70 @@ def test_advisory_broadcast_and_delete_notify_affected_users_by_email(
         cookies={settings.SESSION_COOKIE_NAME: session_cookie},
     )
     assert second_del.status_code == 404
+
+
+def test_vercel_sends_advisory_emails_inline_and_reminder_loop_isolates_errors(
+    client: TestClient,
+    db_session: Session,
+    test_area: Area,
+    monkeypatch,
+):
+    from datetime import datetime, timedelta, timezone
+    from fastapi import BackgroundTasks
+    from app.modules.notifications.service import email_service
+    from app.modules.schedules.models import Schedule, ScheduleNotificationSubscription, DayOfWeek, WasteType
+    from app.modules.schedules.service import dispatch_due_schedule_reminders
+
+    monkeypatch.setattr(settings, "VERCEL", True)
+    monkeypatch.setattr(BackgroundTasks, "add_task", lambda *args, **kwargs: pytest.fail("BackgroundTasks skipped on Vercel"))
+
+    adv_calls = []
+    monkeypatch.setattr(email_service, "send_advisory_broadcast", lambda **kw: adv_calls.append(kw) or 1)
+
+    csrf_token, session_cookie = _login(client, "admin@sabtrack.test")
+    adv_res = client.post(
+        "/api/v1/schedules/advisories",
+        json={
+            "area_id": test_area.id,
+            "title": "Inline Advisory Test",
+            "message": "Truck delayed by 30 mins.",
+            "advisory_type": "DELAY",
+            "effective_date": "2026-12-26",
+        },
+        headers={"x-csrf-token": csrf_token},
+        cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+    )
+    assert adv_res.status_code == 201
+    assert len(adv_calls) == 1
+
+    manila_tz = timezone(timedelta(hours=8))
+    sched = Schedule(
+        area_id=test_area.id,
+        day_of_week=DayOfWeek.FRIDAY,
+        waste_type=WasteType.BIODEGRADABLE,
+        start_time="06:00 AM",
+        end_time="09:00 AM",
+        is_active=True,
+    )
+    db_session.add(sched)
+    db_session.commit()
+    db_session.refresh(sched)
+
+    sub_fail = ScheduleNotificationSubscription(schedule_id=sched.id, recipient_email="fail@example.com", is_active=True)
+    sub_ok = ScheduleNotificationSubscription(schedule_id=sched.id, recipient_email="ok@example.com", is_active=True)
+    db_session.add_all([sub_fail, sub_ok])
+    db_session.commit()
+
+    def flaky_send(**kwargs):
+        if kwargs["to_email"] == "fail@example.com":
+            raise RuntimeError("transient error")
+        return True
+
+    monkeypatch.setattr(email_service, "send_schedule_reminder", flaky_send)
+    thursday = datetime(2026, 12, 3, 8, 0, tzinfo=manila_tz)
+    counts = dispatch_due_schedule_reminders(db_session, now_local=thursday)
+    assert counts == {"day_before_sent": 1, "on_day_sent": 0}
+    db_session.refresh(sub_fail)
+    db_session.refresh(sub_ok)
+    assert sub_fail.last_day_before_sent_for_date is None
+    assert sub_ok.last_day_before_sent_for_date is not None

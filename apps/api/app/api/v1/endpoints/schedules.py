@@ -309,8 +309,7 @@ def _queue_advisory_emails(
     if not recipients:
         return
     advisory_type = getattr(advisory.advisory_type, "value", str(advisory.advisory_type))
-    background_tasks.add_task(
-        email_service.send_advisory_broadcast,
+    advisory_kwargs = dict(
         recipients=recipients,
         advisory_id=advisory.id,
         title=advisory.title,
@@ -321,6 +320,10 @@ def _queue_advisory_emails(
         author_name=advisory.created_by_name,
         is_cancelled=is_cancelled,
     )
+    if settings.VERCEL:
+        email_service.send_advisory_broadcast(**advisory_kwargs)
+    else:
+        background_tasks.add_task(email_service.send_advisory_broadcast, **advisory_kwargs)
 
 
 @router.post(

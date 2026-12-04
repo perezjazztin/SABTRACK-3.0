@@ -32,9 +32,9 @@ class EmailService:
 
     @property
     def delivery_mode(self) -> str:
-        if settings.RESEND_API_KEY and settings.SMTP_FROM_EMAIL:
+        if (settings.RESEND_API_KEY or "").strip() and (settings.SMTP_FROM_EMAIL or "").strip():
             return "resend"
-        if settings.SMTP_ENABLED and settings.SMTP_USER and settings.SMTP_PASSWORD:
+        if settings.SMTP_ENABLED and (settings.SMTP_USER or "").strip() and settings.SMTP_PASSWORD:
             return "live_smtp"
         return "unconfigured" if settings.VERCEL or settings.ENVIRONMENT == "production" else "dev_simulator"
 
@@ -263,7 +263,7 @@ class EmailService:
         # Non-routable test/development domains (RFC 2606 / RFC 6761)
         domain = clean_to.split("@")[-1] if "@" in clean_to else ""
         is_test_domain = (
-            domain.endswith((".test", ".local", ".invalid", ".localhost"))
+            domain.endswith((".test", ".local", ".invalid", ".localhost", ".example"))
             or domain in ("example.com", "example.org", "example.net")
         )
 
@@ -281,7 +281,7 @@ class EmailService:
             try:
                 response = httpx.post(
                     "https://api.resend.com/emails",
-                    headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
+                    headers={"Authorization": f"Bearer {(settings.RESEND_API_KEY or '').strip()}"},
                     json=payload,
                     timeout=10.0,
                 )
@@ -289,10 +289,12 @@ class EmailService:
                 return True
             except httpx.HTTPError as exc:
                 logger.error("Resend delivery failed: %s", exc)
-                return False
+                if not (settings.SMTP_ENABLED and (settings.SMTP_USER or "").strip() and settings.SMTP_PASSWORD):
+                    return False
 
         # Live SMTP sending branch (strictly for real, routable domains)
-        if settings.SMTP_ENABLED and settings.SMTP_USER and settings.SMTP_PASSWORD and not is_test_domain:
+        smtp_user = (settings.SMTP_USER or "").strip()
+        if settings.SMTP_ENABLED and smtp_user and settings.SMTP_PASSWORD and not is_test_domain:
             try:
                 msg = EmailMessage()
                 msg["Subject"] = subject
@@ -309,14 +311,14 @@ class EmailService:
                 if settings.SMTP_PORT == 465:
                     context = ssl.create_default_context()
                     with smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, context=context, timeout=15) as server:
-                        server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                        server.login(smtp_user, settings.SMTP_PASSWORD)
                         server.send_message(msg)
                 else:
                     with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
                         if settings.SMTP_USE_TLS:
                             context = ssl.create_default_context()
                             server.starttls(context=context)
-                        server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                        server.login(smtp_user, settings.SMTP_PASSWORD)
                         server.send_message(msg)
 
                 logger.info("Successfully dispatched live SMTP email to %s (Subject: %s)", clean_to, subject)
