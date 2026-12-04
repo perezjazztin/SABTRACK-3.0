@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter, usePathname } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { Bricolage_Grotesque, Figtree } from 'next/font/google';
 import { useAuth } from '@/lib/auth-context';
 import { isAuthRoute } from '@/lib/auth-routes';
@@ -21,7 +21,6 @@ import {
   Compass,
   Globe2,
   PhoneCall,
-  CheckCircle2,
 } from 'lucide-react';
 import { RealTimeClock } from '@/components/RealTimeClock';
 
@@ -49,13 +48,11 @@ export const Header: React.FC = () => {
   const { user, isAuthenticated, logout, loading } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
-  const [signOutStep, setSignOutStep] = useState<'closing' | 'done'>('closing');
   const [scrolled, setScrolled] = useState(false);
   const [progress, setProgress] = useState(0);
   const [activeId, setActiveId] = useState('home');
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
   const navRef = useRef<HTMLElement>(null);
-  const router = useRouter();
   const pathname = usePathname() || '';
 
   const isAuthPage = isAuthRoute(pathname);
@@ -168,38 +165,11 @@ export const Header: React.FC = () => {
 
   const handleLogout = async () => {
     setIsSigningOut(true);
-    setSignOutStep('closing');
-    const isTest = typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
-
     try {
       await logout();
-    } catch (err) {
-      console.warn('Logout error:', err);
+    } finally {
+      setIsSigningOut(false);
     }
-
-    // Brief, snappy visual feedback on opaque white screen
-    if (!isTest) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
-
-    // Transition to completed state and navigate to home behind the white screen
-    setSignOutStep('done');
-    router.push('/');
-    if (typeof router.refresh === 'function') {
-      router.refresh();
-    }
-
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-      window.scrollTo(0, 0);
-    }
-
-    // Hold white screen briefly (180ms) while home page mounts invisibly
-    if (!isTest) {
-      await new Promise((resolve) => setTimeout(resolve, 180));
-    }
-
-    setIsSigningOut(false);
-    setSignOutStep('closing');
   };
 
   const isProcessingSignOut = isSigningOut;
@@ -564,15 +534,11 @@ export const Header: React.FC = () => {
         >
           <div className="flex max-w-xs animate-in fade-in flex-col items-center justify-center space-y-4 text-center duration-100">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl rounded-tr-md bg-gradient-to-br from-lime-300 to-emerald-500 text-emerald-950 shadow-lg shadow-emerald-900/20">
-              {signOutStep === 'done' ? (
-                <CheckCircle2 className="h-7 w-7 animate-in zoom-in-75 duration-100" />
-              ) : (
-                <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-950 border-t-transparent" />
-              )}
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-950 border-t-transparent" />
             </div>
             <div className="space-y-1">
               <h3 className={`${D} text-base font-extrabold tracking-tight text-slate-900`}>
-                {signOutStep === 'done' ? 'Signed out' : 'Signing out…'}
+                Signing out…
               </h3>
               <p className="text-xs text-slate-400">Barangay Sabang Civic Portal</p>
             </div>
