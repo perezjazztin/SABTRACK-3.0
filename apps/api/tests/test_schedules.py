@@ -342,7 +342,9 @@ def test_schedule_reminder_dispatches_day_before_and_on_day_without_duplicates(
 
     monkeypatch.setattr(email_service, "send_schedule_reminder", fake_send_schedule_reminder)
 
-    # Subscribe on a Tuesday via endpoint
+    # Subscribe on Tuesday before testing subsequent reminder dates.
+    tuesday = datetime(2026, 12, 1, 10, 0, tzinfo=manila_tz)
+    monkeypatch.setattr("app.modules.schedules.service.manila_now", lambda: tuesday)
     res = client.post(
         f"/api/v1/schedules/{sched.id}/notify",
         json={"email": "Weekly.Resident@example.com"},
@@ -363,7 +365,6 @@ def test_schedule_reminder_dispatches_day_before_and_on_day_without_duplicates(
     sent_calls.clear()
 
     # 1. Tuesday (3 days prior): nothing due
-    tuesday = datetime(2026, 12, 1, 10, 0, tzinfo=manila_tz)
     counts = dispatch_due_schedule_reminders(db_session, now_local=tuesday)
     assert counts == {"day_before_sent": 0, "on_day_sent": 0}
     assert len(sent_calls) == 0
@@ -429,9 +430,10 @@ def test_subscribing_on_day_before_or_collection_day_triggers_immediate_stage(
 
     # Subscribing on Tuesday (day before Wednesday 2026-12-02) -> immediate DAY_BEFORE
     tuesday = datetime(2026, 12, 1, 10, 0, tzinfo=manila_tz)
-    sub1, stage1, target1 = subscribe_schedule_reminder(
+    sub1, stage1, target1, sent1 = subscribe_schedule_reminder(
         db_session, sched, "eve@example.com", now_local=tuesday
     )
+    assert sent1 is True
     assert stage1 == "DAY_BEFORE"
     assert target1 == date(2026, 12, 2)
     assert sub1.last_day_before_sent_for_date == date(2026, 12, 2)
@@ -443,7 +445,7 @@ def test_subscribing_on_day_before_or_collection_day_triggers_immediate_stage(
 
     # Subscribing on Wednesday at 07:00 AM (during pickup window) -> immediate ON_DAY
     wednesday_7am = datetime(2026, 12, 2, 7, 0, tzinfo=manila_tz)
-    _, stage2, target2 = subscribe_schedule_reminder(
+    _, stage2, target2, _ = subscribe_schedule_reminder(
         db_session, sched, "morning@example.com", now_local=wednesday_7am
     )
     assert stage2 == "ON_DAY"
@@ -451,11 +453,26 @@ def test_subscribing_on_day_before_or_collection_day_triggers_immediate_stage(
 
     # Subscribing on Wednesday at 10:30 AM (after 09:00 AM end_time) -> CONFIRMED for next week
     wednesday_late = datetime(2026, 12, 2, 10, 30, tzinfo=manila_tz)
-    _, stage3, target3 = subscribe_schedule_reminder(
+    _, stage3, target3, _ = subscribe_schedule_reminder(
         db_session, sched, "late@example.com", now_local=wednesday_late
     )
     assert stage3 == "CONFIRMED"
     assert target3 == date(2026, 12, 9)
+
+    monkeypatch.setattr(email_service, "send_schedule_reminder", lambda **kwargs: False)
+    failed, _, _, sent = subscribe_schedule_reminder(
+        db_session, sched, "failed@example.com", now_local=tuesday
+    )
+    assert sent is False
+    assert failed.last_day_before_sent_for_date is None
+
+    monkeypatch.setattr(email_service, "send_schedule_reminder", lambda **kwargs: True)
+    retried, retry_stage, _, retry_sent = subscribe_schedule_reminder(
+        db_session, sched, "failed@example.com", now_local=tuesday
+    )
+    assert retry_stage == "DAY_BEFORE"
+    assert retry_sent is True
+    assert retried.last_day_before_sent_for_date == date(2026, 12, 2)
 
 
 def test_advisory_broadcast_and_delete_notify_affected_users_by_email(

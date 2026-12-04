@@ -90,6 +90,7 @@ class ScheduleNotificationRequest(BaseModel):
 # Response schema confirming reminder dispatch details.
 class ScheduleNotificationResponse(BaseModel):
     message: str
+    confirmation_sent: bool
     schedule_id: int
     recipient_email: str
     day_of_week: str

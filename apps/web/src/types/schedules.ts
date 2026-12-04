@@ -82,6 +82,7 @@ export interface ScheduleNotificationPayload {
 
 export interface ScheduleNotificationResponse {
   message: string;
+  confirmation_sent?: boolean;
   schedule_id: number;
   recipient_email: string;
   day_of_week: string;

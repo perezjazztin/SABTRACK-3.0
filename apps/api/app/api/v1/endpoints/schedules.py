@@ -194,7 +194,6 @@ def subscribe_schedule_notification_endpoint(
     schedule_id: int,
     payload: ScheduleNotificationRequest,
     request: Request,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     """Register an email address to receive collection day reminders for a schedule slot."""
@@ -236,7 +235,7 @@ def subscribe_schedule_notification_endpoint(
     resident_name = session_user.full_name if session_user else None
     user_id = session_user.id if session_user else None
 
-    _, reminder_stage, target_date = subscribe_schedule_reminder(
+    _, reminder_stage, target_date, confirmation_sent = subscribe_schedule_reminder(
         db=db,
         schedule=schedule,
         recipient_email=target_email,
@@ -255,23 +254,14 @@ def subscribe_schedule_notification_endpoint(
         target_date.isoformat(),
     )
 
-    background_tasks.add_task(
-        email_service.send_schedule_reminder,
-        to_email=target_email,
-        resident_name=resident_name,
-        day_of_week=schedule.day_of_week.value,
-        waste_type=schedule.waste_type.value,
-        collection_time=f"{schedule.start_time} - {schedule.end_time}",
-        area_name=area_name,
-        reminder_stage=reminder_stage,
-        collection_date_str=target_date.strftime("%B %d, %Y"),
-    )
-
     return ScheduleNotificationResponse(
         message=(
-            f"Reminder notification registered! Automated reminders will be sent to {target_email} "
-            f"the day before and on the day of {schedule.day_of_week.value} {schedule.start_time} pickup."
+            f"Reminder notification registered for {target_email} the day before and on the day of "
+            f"{schedule.day_of_week.value} pickup. Confirmation email submitted for delivery."
+            if confirmation_sent
+            else "Subscription saved, but SABTRACK could not send the confirmation email."
         ),
+        confirmation_sent=confirmation_sent,
         schedule_id=schedule.id,
         recipient_email=target_email,
         day_of_week=schedule.day_of_week.value,
