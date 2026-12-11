@@ -1,5 +1,7 @@
 'use client';
 
+import { Pagination } from '@/components/ui/Pagination';
+import { useLocalPagination } from '@/lib/pagination';
 import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { getPersonnelBasePath } from '@/lib/portal-routes';
@@ -156,6 +158,7 @@ function AdminAwarenessContent() {
     });
   }, [items, selectedCategory, selectedType, statusFilter, searchQuery]);
 
+  const catalogPage = useLocalPagination(filteredItems, JSON.stringify([selectedCategory, selectedType, statusFilter, searchQuery]));
   const stats = useMemo(() => {
     const published = items.filter((i) => i.isPublished !== false).length;
     const drafts = items.length - published;
@@ -458,7 +461,7 @@ function AdminAwarenessContent() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {filteredItems.map((item) => {
+            {catalogPage.items.map((item) => {
               const isPublished = item.isPublished !== false;
               return (
                 <article
@@ -564,6 +567,8 @@ function AdminAwarenessContent() {
             })}
           </div>
         )}
+
+        <Pagination {...catalogPage.controls} total={filteredItems.length} label="resources" />
 
         {/* Create / Edit Modal */}
         <AdminModal

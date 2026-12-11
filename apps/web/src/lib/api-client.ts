@@ -1,6 +1,9 @@
 import { ChatQueryRequest, ChatQueryResponse, QuickPromptItem } from '@/types/chatbot';
 import { API_BASE_URL } from './config';
+import { AUTH_SYNC_STORAGE_KEY } from './session-sync';
 import { HealthResponse } from '@/types/api';
+import type { PublicAnnouncement, PublicCollectionSchedules } from '@/types/public-services';
+import { appendPage, type PageRequest, type PagedItems } from './pagination';
 import { LoginCredentials, SessionUserResponse, RegisterPayload, User } from '@/types/auth';
 import {
   ReportCreatePayload,
@@ -161,6 +164,15 @@ const AUTH_PUBLIC_ENDPOINTS = new Set([
   '/api/v1/auth/register',
 ]);
 
+function sessionSignal(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage?.getItem(AUTH_SYNC_STORAGE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function handleUnauthorizedResponse(status: number, endpoint: string): void {
   if (status !== 401 || AUTH_PUBLIC_ENDPOINTS.has(endpoint)) {
     return;
@@ -186,6 +198,7 @@ export async function apiFetch<T>(
   options: RequestInit = {},
   isRetry = false
 ): Promise<T> {
+  const requestSession = sessionSignal();
   const url = `${API_BASE_URL}${endpoint}`;
   // Extracts HTTP verb (GET, POST, PUT, PATCH, DELETE) to determine whether CSRF token is required.
   const method = (options.method || 'GET').toUpperCase();
@@ -233,6 +246,7 @@ export async function apiFetch<T>(
       // If CSRF validation failed and we haven't retried yet, refresh token from /auth/me and retry once
       if (
         response.status === 403 &&
+        requestSession === sessionSignal() &&
         !isRetry &&
         isMutating &&
         typeof error.message === 'string' &&
@@ -240,7 +254,7 @@ export async function apiFetch<T>(
       ) {
         try {
           const me = await getMe();
-          if (me?.csrf_token) {
+          if (me?.csrf_token && requestSession === sessionSignal()) {
             setCsrfToken(me.csrf_token);
             return await apiFetch<T>(endpoint, options, true);
           }
@@ -249,7 +263,7 @@ export async function apiFetch<T>(
         }
       }
 
-      handleUnauthorizedResponse(response.status, endpoint);
+      if (requestSession === sessionSignal()) handleUnauthorizedResponse(response.status, endpoint);
 
       throw error;
     }
@@ -459,8 +473,9 @@ export async function logout(): Promise<void> {
  * Inspect active session identity and permissions.
  */
 export async function getMe(): Promise<SessionUserResponse> {
+  const requestSession = sessionSignal();
   const data = await apiFetch<SessionUserResponse>('/api/v1/auth/me');
-  if (data?.csrf_token) {
+  if (data?.csrf_token && requestSession === sessionSignal()) {
     setCsrfToken(data.csrf_token);
   }
   return data;
@@ -470,6 +485,17 @@ export async function updateDisplayName(accountId: number, displayName: string |
   return apiFetch(`/api/v1/auth/me/display-name?expected_account_id=${accountId}`, {
     method: 'PATCH',
     body: JSON.stringify({ display_name: displayName }),
+  });
+}
+
+export async function updateResidentialLocation(
+  accountId: number,
+  areaId: number,
+  residentialLocation: string
+): Promise<import('@/types/auth').User> {
+  return apiFetch(`/api/v1/auth/me/residential-location?expected_account_id=${accountId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ area_id: areaId, residential_location: residentialLocation }),
   });
 }
 
@@ -486,24 +512,38 @@ export async function createReport(payload: ReportCreatePayload): Promise<WasteR
 /**
  * Fetch reports submitted by current resident.
  */
-export async function getMyReports(): Promise<ReportListResponse> {
-  return apiFetch<ReportListResponse>('/api/v1/reports/my');
+export async function getMyReports(params?: PageRequest & { status?: string }): Promise<ReportListResponse> {
+  const query = new URLSearchParams();
+  if (params?.status) query.set('status', params.status);
+  appendPage(query, params);
+  return apiFetch<ReportListResponse>(`/api/v1/reports/my${query.size ? `?${query}` : ''}`);
 }
 
 /**
  * Fetch all reports for staff/admin review with optional filters.
  */
-export async function getAllReports(params?: {
+export async function getAllReports(params?: PageRequest & {
   category?: string;
   status?: string;
+  areaId?: number;
+  unassignedArea?: boolean;
   scope?: 'active' | 'inactive';
   includeMetrics?: boolean;
+  search?: string;
+  sort?: 'urgent' | 'newest' | 'oldest' | 'recently_updated';
+  completedOnly?: boolean;
 }): Promise<ReportListResponse> {
   const searchParams = new URLSearchParams();
   if (params?.category) searchParams.set('category', params.category);
   if (params?.status) searchParams.set('status', params.status);
+  if (params?.unassignedArea) searchParams.set('unassigned_area', 'true');
+  else if (params?.areaId !== undefined) searchParams.set('area_id', String(params.areaId));
   if (params?.scope) searchParams.set('scope', params.scope);
   if (params?.includeMetrics) searchParams.set('include_metrics', 'true');
+  if (params?.search) searchParams.set('search', params.search);
+  if (params?.sort) searchParams.set('sort', params.sort);
+  if (params?.completedOnly) searchParams.set('completed_only', 'true');
+  appendPage(searchParams, params);
   const queryString = searchParams.toString();
   const endpoint = `/api/v1/reports${queryString ? `?${queryString}` : ''}`;
   return apiFetch<ReportListResponse>(endpoint);
@@ -606,6 +646,13 @@ export async function deleteAdvisory(
   });
 }
 
+export function setAdvisoryPublicVisibility(advisoryId: number, isPublic: boolean) {
+  return apiFetch<{ is_public: boolean }>(`/api/v1/schedules/advisories/${advisoryId}/public-visibility`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_public: isPublic }),
+  });
+}
+
 
 export interface AreaItem {
   id: number;
@@ -634,11 +681,22 @@ import {
   AnnouncementItem,
   AnnouncementListResponse,
   AnnouncementCreatePayload,
+  AnnouncementUpdatePayload,
 } from '@/types/announcements';
 
-export async function getAnnouncements(category?: string): Promise<AnnouncementListResponse> {
+export async function getAnnouncements(category?: string, params?: PageRequest & {
+  search?: string;
+  management?: boolean;
+  statusFilter?: 'ACTIVE' | 'PUBLISHED' | 'ARCHIVED' | 'DRAFT' | 'SCHEDULED' | 'ALL';
+  priority?: import('@/types/announcements').AnnouncementPriority;
+}): Promise<AnnouncementListResponse> {
   const searchParams = new URLSearchParams();
   if (category) searchParams.set('category', category);
+  if (params?.search) searchParams.set('search', params.search);
+  if (params?.management) searchParams.set('management', 'true');
+  if (params?.statusFilter) searchParams.set('status_filter', params.statusFilter);
+  if (params?.priority) searchParams.set('priority', params.priority);
+  appendPage(searchParams, params);
   const query = searchParams.toString();
   return apiFetch<AnnouncementListResponse>(`/api/v1/announcements${query ? `?${query}` : ''}`);
 }
@@ -652,12 +710,77 @@ export async function createAnnouncement(
   });
 }
 
+export async function updateAnnouncement(
+  announcementId: number,
+  payload: AnnouncementUpdatePayload
+): Promise<AnnouncementItem> {
+  return apiFetch<AnnouncementItem>(`/api/v1/announcements/${announcementId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function deleteAnnouncement(
-  announcementId: number
+  announcementId: number,
+  reason?: string
 ): Promise<{ message: string; id: number }> {
-  return apiFetch<{ message: string; id: number }>(`/api/v1/announcements/${announcementId}`, {
+  const query = reason?.trim() ? `?reason=${encodeURIComponent(reason.trim())}` : '';
+  return apiFetch<{ message: string; id: number }>(`/api/v1/announcements/${announcementId}${query}`, {
     method: 'DELETE',
   });
+}
+
+export async function archiveAnnouncement(
+  announcementId: number,
+  reason?: string
+): Promise<AnnouncementItem> {
+  return apiFetch<AnnouncementItem>(`/api/v1/announcements/${announcementId}/archive`, {
+    method: 'POST',
+    body: JSON.stringify({ reason: reason?.trim() || undefined }),
+  });
+}
+
+export async function restoreAnnouncement(announcementId: number): Promise<AnnouncementItem> {
+  return apiFetch<AnnouncementItem>(`/api/v1/announcements/${announcementId}/restore`, {
+    method: 'POST',
+  });
+}
+
+export function setAnnouncementPublicVisibility(announcementId: number, isPublic: boolean) {
+  return apiFetch<{ is_public: boolean }>(`/api/v1/announcements/${announcementId}/public-visibility`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_public: isPublic }),
+  });
+}
+
+async function fetchPublicService<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetchWithFeedback(`${API_BASE_URL}/api/v1/public/${path}`, {
+    headers: { Accept: 'application/json' },
+    credentials: 'omit',
+    cache: 'no-store',
+    signal,
+  });
+  return readResponse<T>(response);
+}
+
+export function getPublicCollectionSchedules(signal: AbortSignal) {
+  return fetchPublicService<PublicCollectionSchedules>('collection-schedules', signal);
+}
+
+export function getPublicAnnouncements(signal: AbortSignal) {
+  return fetchPublicService<PublicAnnouncement[]>('announcements', signal);
+}
+
+export function getPublicAnnouncementPage(params: PageRequest & { category?: string; search?: string }) {
+  const query = new URLSearchParams();
+  appendPage(query, params);
+  if (params.search) query.set('search', params.search);
+  if (params.category) query.set('category', params.category);
+  return fetchPublicService<PagedItems<PublicAnnouncement>>(`announcements?${query}`, AbortSignal.timeout(15000));
+}
+
+export function getPublicAnnouncement(id: string, signal: AbortSignal) {
+  return fetchPublicService<PublicAnnouncement>(`announcements/${encodeURIComponent(id)}`, signal);
 }
 
 
@@ -674,6 +797,45 @@ import {
   AwarenessHeartbeatResponse,
   AwarenessStatusResponse,
 } from '@/types/gamification';
+
+import type {
+  AwardCorrection, AwardCorrectionPayload, PointsAward, PointsAwardDetail, RewardUpdate, RedemptionStatus,
+} from '@/types/gamification';
+
+export function getPointsAwards(page: number, pageSize: number, search: string) {
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize), search });
+  return apiFetch<PagedItems<PointsAward>>(`/api/v1/gamification/awards?${query}`);
+}
+
+export function getPointsAward(id: number) {
+  return apiFetch<PointsAwardDetail>(`/api/v1/gamification/awards/${id}`);
+}
+
+export function correctPointsAward(id: number, payload: AwardCorrectionPayload) {
+  return apiFetch<AwardCorrection>(`/api/v1/gamification/awards/${id}/corrections`, {
+    method: 'POST', body: JSON.stringify(payload),
+  });
+}
+
+export function getManagedRewards() {
+  return apiFetch<RewardItem[]>('/api/v1/gamification/admin/rewards');
+}
+
+export function updateReward(id: number, payload: RewardUpdate) {
+  return apiFetch<RewardItem>(`/api/v1/gamification/admin/rewards/${id}`, {
+    method: 'PATCH', body: JSON.stringify(payload),
+  });
+}
+
+export function transitionReward(id: number, action: 'archive' | 'restore') {
+  return apiFetch<RewardItem>(`/api/v1/gamification/admin/rewards/${id}/${action}`, { method: 'POST' });
+}
+
+export function getRewardRedemptions(id: number, page: number, pageSize: number, status?: RedemptionStatus) {
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  if (status) query.set('status', status);
+  return apiFetch<PagedItems<RedemptionRequest>>(`/api/v1/gamification/admin/rewards/${id}/redemptions?${query}`);
+}
 
 export async function getArticleReadingStatus(): Promise<ArticleReadingStatus> {
   return apiFetch<ArticleReadingStatus>('/api/v1/gamification/article-reading/status');
@@ -736,13 +898,29 @@ export async function submitClaim(payload: ClaimCreatePayload): Promise<ClaimIte
   });
 }
 
-export async function getMyClaims(): Promise<ClaimItem[]> {
-  return apiFetch<ClaimItem[]>('/api/v1/gamification/claims/my');
+export function getMyClaims(): Promise<ClaimItem[]>;
+export function getMyClaims(params: PageRequest): Promise<PagedItems<ClaimItem>>;
+export function getMyClaims(params?: PageRequest) {
+  const query = new URLSearchParams();
+  appendPage(query, params);
+  return apiFetch<ClaimItem[] | PagedItems<ClaimItem>>(`/api/v1/gamification/claims/my${query.size ? `?${query}` : ''}`);
 }
 
-export async function getAllClaims(status?: string): Promise<ClaimItem[]> {
-  const query = status ? `?status=${status}` : '';
-  return apiFetch<ClaimItem[]>(`/api/v1/gamification/claims${query}`);
+interface ClaimPageRequest extends PageRequest {
+  search?: string;
+  sort?: 'newest' | 'oldest' | 'recently_reviewed';
+  completedOnly?: boolean;
+}
+export function getAllClaims(status?: string): Promise<ClaimItem[]>;
+export function getAllClaims(status: string | undefined, params: ClaimPageRequest): Promise<PagedItems<ClaimItem>>;
+export function getAllClaims(status?: string, params?: ClaimPageRequest) {
+  const query = new URLSearchParams();
+  if (status) query.set('status', status);
+  if (params?.search) query.set('search', params.search);
+  if (params?.sort) query.set('sort', params.sort);
+  if (params?.completedOnly) query.set('completed_only', 'true');
+  appendPage(query, params);
+  return apiFetch<ClaimItem[] | PagedItems<ClaimItem>>(`/api/v1/gamification/claims${query.size ? `?${query}` : ''}`);
 }
 
 export async function reviewClaim(
@@ -816,21 +994,45 @@ export async function getReportNarrativeSummary(
 
 import {
   AdminUserItem,
+  UserDetailItem,
   UserListResponse,
   UserCreatePayload,
 } from '@/types/users';
 
-export async function getUsers(params?: {
+export async function getUsers(params?: PageRequest & {
   role?: string;
   isActive?: boolean;
+  lifecycle?: 'ACTIVE' | 'DEACTIVATED' | 'ARCHIVED' | 'ALL';
+  includeArchived?: boolean;
   search?: string;
 }): Promise<UserListResponse> {
   const searchParams = new URLSearchParams();
   if (params?.role) searchParams.set('role', params.role);
   if (params?.isActive !== undefined) searchParams.set('is_active', params.isActive.toString());
+  if (params?.lifecycle) searchParams.set('lifecycle', params.lifecycle);
+  if (params?.includeArchived) searchParams.set('include_archived', 'true');
   if (params?.search) searchParams.set('search', params.search);
+  appendPage(searchParams, params);
   const query = searchParams.toString();
   return apiFetch<UserListResponse>(`/api/v1/users${query ? `?${query}` : ''}`);
+}
+
+export async function getUserDetail(userId: number): Promise<UserDetailItem> {
+  return apiFetch<UserDetailItem>(`/api/v1/users/${userId}`);
+}
+
+export async function archiveUser(userId: number, reason: string): Promise<AdminUserItem> {
+  return apiFetch<AdminUserItem>(`/api/v1/users/${userId}/archive`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function restoreUser(userId: number, reason: string): Promise<AdminUserItem> {
+  return apiFetch<AdminUserItem>(`/api/v1/users/${userId}/restore`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
 }
 
 export async function createUser(payload: UserCreatePayload): Promise<AdminUserItem> {
@@ -854,8 +1056,9 @@ export async function updateUserRole(userId: number, role: string): Promise<Admi
   });
 }
 
-export async function deleteUser(userId: number): Promise<{ message: string; id: number }> {
-  return apiFetch<{ message: string; id: number }>(`/api/v1/users/${userId}`, {
+export async function deleteUser(userId: number, reason?: string): Promise<{ message: string; id: number }> {
+  const query = reason?.trim() ? `?reason=${encodeURIComponent(reason.trim())}` : '';
+  return apiFetch<{ message: string; id: number }>(`/api/v1/users/${userId}${query}`, {
     method: 'DELETE',
   });
 }
@@ -999,18 +1202,28 @@ export async function getRewards(): Promise<RewardItem[]> {
 /**
  * Redeem SAB-Points for a reward. Writes a double-entry ledger deduction.
  */
-export async function redeemReward(rewardId: number): Promise<RedemptionRequest> {
+export async function redeemReward(rewardId: number, expectedPointsRequired?: number): Promise<RedemptionRequest> {
   return apiFetch<RedemptionRequest>('/api/v1/gamification/redeem', {
     method: 'POST',
-    body: JSON.stringify({ reward_id: rewardId }),
+    body: JSON.stringify({ reward_id: rewardId, expected_points_required: expectedPointsRequired }),
   });
 }
 
 /**
  * My redemption vouchers and claim status history.
  */
-export async function getMyRedemptions(): Promise<RedemptionRequest[]> {
-  return apiFetch<RedemptionRequest[]>('/api/v1/gamification/my-redemptions');
+export function getMyRedemptions(): Promise<RedemptionRequest[]>;
+export function getMyRedemptions(params: PageRequest): Promise<PagedItems<RedemptionRequest>>;
+export function getMyRedemptions(params?: PageRequest) {
+  const query = new URLSearchParams();
+  appendPage(query, params);
+  return apiFetch<RedemptionRequest[] | PagedItems<RedemptionRequest>>(`/api/v1/gamification/my-redemptions${query.size ? `?${query}` : ''}`);
+}
+
+export function getMyLedger(params: PageRequest) {
+  const query = new URLSearchParams();
+  appendPage(query, params);
+  return apiFetch<PagedItems<ResidentPointsSummary['ledger_history'][number]>>(`/api/v1/gamification/my-ledger?${query}`);
 }
 
 export async function reviewRedemption(

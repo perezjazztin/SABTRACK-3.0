@@ -3,6 +3,11 @@ from typing import Annotated, Optional, List
 from urllib.parse import unquote, urlsplit
 from pydantic import BaseModel, Field, ConfigDict, StringConstraints, field_validator, model_validator
 
+from app.core.pagination import PageInfo
+from app.modules.reports.locations import (
+    validate_incident_location_choice,
+    validate_specific_location_text,
+)
 from app.modules.reports.models import ArchiveReason, ReportCategory, ReportDisposition, ReportStatus, WithdrawalReason
 from app.modules.reports.demo_evidence import DEMO_EVIDENCE_PREFIX
 
@@ -12,11 +17,22 @@ class ReportCreate(BaseModel):
     category: ReportCategory = Field(..., description="Category of waste report")
     title: str = Field(..., min_length=5, max_length=200, description="Brief summary of issue")
     description: str = Field(..., min_length=10, max_length=2000, description="Detailed description")
-    location_text: str = Field(..., min_length=3, max_length=255, description="Street, landmark, or purok description")
+    incident_location: str = Field(..., max_length=120, description="Standardized Barangay Sabang street or subdivision")
+    location_text: str = Field(..., max_length=255, description="Required specific location, street, block, or landmark description")
     area_id: Optional[int] = Field(None, description="Optional associated barangay area/purok ID")
     latitude: Optional[float] = Field(None, ge=-90.0, le=90.0, description="GPS Latitude")
     longitude: Optional[float] = Field(None, ge=-180.0, le=180.0, description="GPS Longitude")
     photo_url: str = Field(..., min_length=1, max_length=512, description="Mandatory evidence photo URL or path")
+
+    @field_validator("incident_location", mode="before")
+    @classmethod
+    def validate_incident_location(cls, v: object) -> str:
+        return validate_incident_location_choice(v)
+
+    @field_validator("location_text", mode="before")
+    @classmethod
+    def validate_location_text(cls, v: object) -> str:
+        return validate_specific_location_text(v)
 
     # Custom validator ensuring photo URL is not empty or whitespace.
     @field_validator("photo_url")
@@ -42,8 +58,22 @@ class ReportEdit(BaseModel):
     category: ReportCategory
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=200)]
     description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)]
-    location_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=255)]
+    incident_location: str | None = Field(None, max_length=120)
+    location_text: str = Field(..., max_length=255)
+    area_id: int | None = None
     photo_url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)] | None = None
+
+    @field_validator("incident_location", mode="before")
+    @classmethod
+    def validate_edit_incident_location(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        return validate_incident_location_choice(v)
+
+    @field_validator("location_text", mode="before")
+    @classmethod
+    def validate_edit_location_text(cls, v: object) -> str:
+        return validate_specific_location_text(v)
 
 
 class ReportWithdraw(BaseModel):
@@ -102,6 +132,7 @@ class ReportRead(BaseModel):
     title: str
     description: str
     location_text: str
+    incident_location: Optional[str] = None
     area_id: Optional[int] = None
     area_name: Optional[str] = None
     latitude: Optional[float] = None
@@ -126,5 +157,7 @@ class ReportRead(BaseModel):
 class ReportListResponse(BaseModel):
     items: List[ReportRead]
     total: int
+    pagination: PageInfo | None = None
+    status_counts: dict[str, int] | None = None
     valid_total: int | None = None
     valid_resolved: int | None = None

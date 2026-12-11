@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Callable
-from fastapi import Request, Depends, HTTPException, status
+from fastapi import Request, Response, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
@@ -14,6 +14,13 @@ from app.core.security import (
 )
 from app.core.logging import logger
 from app.modules.identity.models import Session as SessionModel, User as UserModel, SecurityAuditLog
+
+
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+def disable_cache(response: Response) -> None:
+    response.headers.update(NO_STORE)
 
 
 # Extracts client IP address from proxy headers (x-forwarded-for) or direct socket host.
@@ -74,10 +81,10 @@ def get_current_user(
 ) -> UserModel:
     """Returns the authenticated active user associated with the valid session."""
     user = session.user
-    if not user or not user.is_active:
+    if not user or user.is_archived or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is inactive or disabled.",
+            detail="Account is archived, inactive, or disabled.",
         )
     return user
 

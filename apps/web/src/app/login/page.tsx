@@ -137,15 +137,6 @@ export default function LoginPage() {
     ? 'Lockout expired. You may now try signing in again.'
     : errorMessage;
 
-  // Prefetch downstream portal routes for instantaneous navigation upon login
-  useEffect(() => {
-    if (typeof router.prefetch === 'function') {
-      router.prefetch('/resident');
-      router.prefetch('/staff');
-      router.prefetch('/admin');
-    }
-  }, [router]);
-
   // Pre-fill email from registration or query parameter and show confirmation notice
   useEffect(() => {
     try {
@@ -219,6 +210,7 @@ export default function LoginPage() {
 
   const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
+  // Fetch the protected portal after sign-in so the router sees the authenticated response.
   const navigateTo = React.useCallback(
     (path: string) => {
       if (hasRedirectedRef.current) return;

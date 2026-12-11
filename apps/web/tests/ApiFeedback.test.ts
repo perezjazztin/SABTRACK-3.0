@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { apiFetch, scanGovernmentId } from '@/lib/api-client';
+import { apiFetch, getCsrfToken, scanGovernmentId, setCsrfToken } from '@/lib/api-client';
+import { AUTH_SYNC_STORAGE_KEY } from '@/lib/session-sync';
 
 describe('API recovery feedback', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.removeItem(AUTH_SYNC_STORAGE_KEY);
+    setCsrfToken(null);
   });
 
   it('keeps gateway and transport diagnostics out of the user-facing message', async () => {
@@ -25,6 +28,21 @@ describe('API recovery feedback', () => {
       detail: [{ msg: 'Enter a valid date.', input: 'sensitive value' }, { input: 'another secret' }],
     }), { status: 422 }));
     await expect(apiFetch('/example')).rejects.toMatchObject({ statusCode: 422, message: 'Enter a valid date.' });
+  });
+
+  it('does not clear the new session when an old request returns unauthorized', async () => {
+    let respond!: (response: Response) => void;
+    const response = new Promise<Response>((resolve) => { respond = resolve; });
+    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(response);
+    const event = vi.spyOn(window, 'dispatchEvent');
+    window.localStorage.setItem(AUTH_SYNC_STORAGE_KEY, 'previous');
+    const request = apiFetch('/api/v1/reports/my');
+    window.localStorage.setItem(AUTH_SYNC_STORAGE_KEY, 'current');
+    setCsrfToken('current-csrf');
+    respond(new Response(null, { status: 401 }));
+    await expect(request).rejects.toMatchObject({ statusCode: 401 });
+    expect(event).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'sabtrack:session-expired' }));
+    expect(getCsrfToken()).toBe('current-csrf');
   });
 
   it('uses the backend retry timer and handles a non-JSON multipart gateway error', async () => {

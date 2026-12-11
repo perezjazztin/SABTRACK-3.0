@@ -230,6 +230,7 @@ describe('SystemStates & Auth Lifecycle', () => {
       render(<LoginPage />);
 
       expect(mockPush).not.toHaveBeenCalled();
+      expect(mockPrefetch).not.toHaveBeenCalled();
       expect(screen.queryByText(/Opening Barangay Operations/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/Opening Resident Environmental/i)).not.toBeInTheDocument();
     });

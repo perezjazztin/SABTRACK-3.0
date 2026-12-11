@@ -26,7 +26,7 @@ def test_report_lifecycle_enforces_ownership_and_preserves_audit_and_analytics(c
     monkeypatch.setattr(settings, "STORAGE_UPLOAD_DIR", tmp_path)
     payload = {
         "category": "ILLEGAL_DUMPING", "title": "Example incident",
-        "description": "Discarded materials found along the creek.", "location_text": "Near the creek",
+        "description": "Discarded materials found along the creek.", "incident_location": "General Luna St.", "location_text": "Near the creek",
         "latitude": 13.94, "longitude": 121.16, "photo_url": "https://example.test/photo.jpg",
     }
 
@@ -136,6 +136,7 @@ def test_resident_can_submit_waste_report(client: TestClient):
         "category": "UNCOLLECTED_GARBAGE",
         "title": "Uncollected Biodegradable Bags on Corner",
         "description": "Garbage has not been picked up since Monday morning. Three bags on the sidewalk.",
+        "incident_location": "Monte Claro",
         "location_text": "Sitio Sampaguita, corner of Main Street",
         "latitude": 13.9412,
         "longitude": 121.1625,
@@ -167,6 +168,7 @@ def test_resident_cannot_submit_report_without_photo(client: TestClient):
         "category": "UNCOLLECTED_GARBAGE",
         "title": "Uncollected Biodegradable Bags on Corner",
         "description": "Garbage has not been picked up since Monday morning. Three bags on the sidewalk.",
+        "incident_location": "Monte Claro",
         "location_text": "Sitio Sampaguita, corner of Main Street",
     }
 
@@ -187,6 +189,7 @@ def test_resident_cannot_submit_report_with_empty_photo(client: TestClient):
         "category": "UNCOLLECTED_GARBAGE",
         "title": "Uncollected Biodegradable Bags on Corner",
         "description": "Garbage has not been picked up since Monday morning. Three bags on the sidewalk.",
+        "incident_location": "Monte Claro",
         "location_text": "Sitio Sampaguita, corner of Main Street",
         "photo_url": "   ",
     }
@@ -211,6 +214,7 @@ def test_resident_can_view_my_reports(client: TestClient):
             "category": "ILLEGAL_DUMPING",
             "title": "Illegal waste dump near creek",
             "description": "Plastic bottles and construction scraps dumped near creek bridge.",
+            "incident_location": "Duhatan",
             "location_text": "Creek Bridge, Sitio Ilaya",
             "photo_url": "/api/v1/uploads/demo-creek.jpg",
         },
@@ -250,6 +254,7 @@ def test_resident_cannot_update_report_status(client: TestClient):
             "category": "OVERFLOWING_BIN",
             "title": "Overflowing Public Segregation Bin",
             "description": "Public bin near basketball court is overflowing with plastic bottles.",
+            "incident_location": "Monte Claro",
             "location_text": "Public Basketball Court",
             "photo_url": "/api/v1/uploads/demo-bin.jpg",
         },
@@ -278,6 +283,7 @@ def test_staff_can_review_and_transition_report_status_with_immutable_history(cl
             "category": "HAZARDOUS_WASTE",
             "title": "Broken glass and chemical containers on roadside",
             "description": "Hazardous broken fluorescent tubes and discarded container bottles.",
+            "incident_location": "City Park & 105",
             "location_text": "Purok 4 access road",
             "photo_url": "/api/v1/uploads/demo-hazardous.jpg",
         },
@@ -358,6 +364,7 @@ def test_first_report_award_waits_for_staff_resolution(
             "category": "UNCOLLECTED_GARBAGE",
             "title": "Uncollected neighborhood garbage",
             "description": "Household waste has remained uncollected since yesterday.",
+            "incident_location": "Centro",
             "location_text": "Purok 2 near the community hall",
             "photo_url": "/api/v1/uploads/first-report.jpg",
         },

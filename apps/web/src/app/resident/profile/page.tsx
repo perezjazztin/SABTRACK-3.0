@@ -27,7 +27,21 @@ import {
   Lock,
   Leaf,
 } from 'lucide-react';
-import { ApiClientError, getMyPointsSummary, getMyReports, updateDisplayName } from '@/lib/api-client';
+import {
+  ApiClientError,
+  getMyPointsSummary,
+  getMyReports,
+  updateDisplayName,
+  updateResidentialLocation,
+} from '@/lib/api-client';
+import {
+  SABANG_SECTOR_OPTIONS,
+  SECTOR_CARDS,
+  findSabangLocation,
+  formatResidentLocationSummary,
+  getLocationsForSector,
+  isLocationInSector,
+} from '@/lib/sabang-locations';
 import { ResidentPointsSummary } from '@/types/gamification';
 import { ReportListResponse } from '@/types/reports';
 import { SkeletonBlock } from '@/components/ui/SystemStates';
@@ -170,6 +184,10 @@ export default function ResidentProfilePage() {
   const [editForm, setEditForm] = useState<ResidentPreferences>(DEFAULT_PREFERENCES);
   const [displayName, setDisplayName] = useState('');
   const [displayNameError, setDisplayNameError] = useState('');
+  const [editAreaId, setEditAreaId] = useState<number | ''>('');
+  const [editResidentialLocation, setEditResidentialLocation] = useState('');
+  const [locationTouched, setLocationTouched] = useState(false);
+  const [locationError, setLocationError] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
 
@@ -190,7 +208,7 @@ export default function ResidentProfilePage() {
   const loadCivicData = useCallback(async () => {
     setLoadingStats(true);
     try {
-      const [pts, rep] = await Promise.allSettled([getMyPointsSummary(), getMyReports()]);
+      const [pts, rep] = await Promise.allSettled([getMyPointsSummary(), getMyReports({ page: 1, pageSize: 1 })]);
 
       if (pts.status === 'fulfilled') {
         setPointsSummary(pts.value);
@@ -214,6 +232,19 @@ export default function ResidentProfilePage() {
     setEditForm(preferences);
     setDisplayName(user.display_name ?? '');
     setDisplayNameError('');
+    const validSector = SABANG_SECTOR_OPTIONS.some((opt) => opt.sectorId === user.area_id)
+      ? (user.area_id as number)
+      : '';
+    const validStreet =
+      validSector && user.residential_location && isLocationInSector(user.residential_location, validSector)
+        ? user.residential_location
+        : validSector === 1
+        ? 'General Luna St.'
+        : '';
+    setEditAreaId(validSector);
+    setEditResidentialLocation(validStreet);
+    setLocationTouched(false);
+    setLocationError('');
     setEditingUserId(user.id);
   };
 
@@ -239,13 +270,49 @@ export default function ResidentProfilePage() {
 
     const nextName = normalized || null;
     setDisplayNameError('');
-    if (nextName !== (user.display_name ?? null)) {
+    setLocationError('');
+
+    const hasExistingStdLocation = Boolean(
+      user.area_id && user.residential_location && isLocationInSector(user.residential_location, user.area_id)
+    );
+    const shouldValidateLocation =
+      hasExistingStdLocation || locationTouched || editResidentialLocation !== '';
+
+    if (shouldValidateLocation) {
+      if (!editAreaId) {
+        setLocationError('Please select your residential area.');
+        return;
+      }
+      if (!editResidentialLocation) {
+        setLocationError('Please select your street or subdivision.');
+        return;
+      }
+      if (!isLocationInSector(editResidentialLocation, Number(editAreaId))) {
+        setLocationError('The selected street or subdivision does not belong to the selected area.');
+        return;
+      }
+    }
+
+    const locationChanged =
+      shouldValidateLocation &&
+      (Number(editAreaId) !== (user.area_id ?? null) ||
+        editResidentialLocation !== (user.residential_location ?? ''));
+    const displayNameChanged = nextName !== (user.display_name ?? null);
+
+    if (displayNameChanged || locationChanged) {
       setSavingProfile(true);
       try {
-        await updateDisplayName(user.id, nextName);
+        if (displayNameChanged) {
+          await updateDisplayName(user.id, nextName);
+        }
+        if (locationChanged) {
+          await updateResidentialLocation(user.id, Number(editAreaId), editResidentialLocation);
+        }
         await refreshSession(false);
       } catch (error) {
-        setDisplayNameError(error instanceof ApiClientError ? error.message : 'Could not save your display name. Try again.');
+        const msg = error instanceof ApiClientError ? error.message : 'Could not save your details. Try again.';
+        if (locationChanged && !displayNameChanged) setLocationError(msg);
+        else setDisplayNameError(msg);
         return;
       } finally {
         setSavingProfile(false);
@@ -274,10 +341,13 @@ export default function ResidentProfilePage() {
   const pointsBalance = pointsSummary?.total_points ?? 150;
   const ecoTier = pointsSummary?.tier ?? 'Green Champion';
   const totalReportsCount = reportsData?.total ?? 3;
-  const resolvedReportsCount = reportsData?.items
+  const resolvedReportsCount = reportsData?.status_counts ? reportsData.status_counts.RESOLVED ?? 0 : reportsData?.items
     ? reportsData.items.filter((r) => r.status === 'RESOLVED').length
     : 2;
   const fullName = cleanName(user?.full_name);
+  const residentialLocationSummary = formatResidentLocationSummary(user);
+  const residentSectorCard = user?.area_id ? SECTOR_CARDS.find((c) => c.id === user.area_id) ?? null : null;
+  const residentLocationMeta = findSabangLocation(user?.residential_location);
 
   const channelRows: { key: 'emailBulletins' | 'reportNotifications'; text: string }[] = [
     { key: 'emailBulletins', text: 'Weekly email collection bulletins' },
@@ -385,8 +455,8 @@ export default function ResidentProfilePage() {
 
               <dl className="relative mt-4 grid grid-cols-2 gap-3 border-t border-white/15 pt-3 text-sm">
                 <div>
-                  <dt className="text-xs text-emerald-50/70">Assigned Purok</dt>
-                  <dd className="font-semibold">{user?.area_id ? `Purok ${user.area_id}` : 'Purok 2 - Maharlika'}</dd>
+                  <dt className="text-xs text-emerald-50/70">Residential Area</dt>
+                  <dd className="font-semibold">{residentialLocationSummary ?? 'Not set yet'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-emerald-50/70">Enrolled</dt>
@@ -510,10 +580,12 @@ export default function ResidentProfilePage() {
           </div>
 
           <div className="divide-y divide-slate-100">
-            <InfoRow icon={MapPin} label="Assigned Purok" hint={preferences.streetAddress}>
-              {user?.area_id
-                ? `Purok ${user.area_id} - Maharlika (Area ID #${user.area_id})`
-                : 'Purok 2 - Maharlika, Barangay Sabang'}
+            <InfoRow
+              icon={MapPin}
+              label="Residential location"
+              hint={preferences.streetAddress || 'Used as your default area for schedules and reports'}
+            >
+              {residentialLocationSummary ?? 'Not set yet — update in Edit details'}
             </InfoRow>
             <InfoRow
               icon={Users}
@@ -529,8 +601,22 @@ export default function ResidentProfilePage() {
             <InfoRow icon={Layers} label="Waste classification" hint="Level 1 segregation is required (RA 9003)">
               {preferences.wasteCategory}
             </InfoRow>
-            <InfoRow icon={Clock} label="Collection route" hint="Drop station: Curbside Sorting Socket #B-14">
-              Route A · Bio (Mon/Wed/Fri 06:00 AM) · Non-bio (Tue/Sat 06:00 AM)
+            <InfoRow
+              icon={Clock}
+              label="Collection route"
+              hint={
+                residentLocationMeta
+                  ? `${residentLocationMeta.sectorName} (${residentLocationMeta.days})`
+                  : residentSectorCard
+                  ? `${residentSectorCard.title} (${residentSectorCard.scheduleSummary})`
+                  : 'Complete your residential location to match your route'
+              }
+            >
+              {residentLocationMeta
+                ? `${residentLocationMeta.name} · ${residentLocationMeta.timeWindow} (${residentLocationMeta.days})`
+                : residentSectorCard
+                ? `${residentSectorCard.title} · ${residentSectorCard.timeWindow}`
+                : 'Select your residential location in Edit details'}
             </InfoRow>
           </div>
         </section>
@@ -755,47 +841,99 @@ export default function ResidentProfilePage() {
                   />
                 </div>
 
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="edit-area-sector" className="mb-1 block text-sm font-semibold text-slate-700">
+                      Purok / Sector *
+                    </label>
+                    <select
+                      id="edit-area-sector"
+                      value={editAreaId}
+                      disabled={savingProfile}
+                      onChange={(e) => {
+                        const nextId = e.target.value ? Number(e.target.value) : '';
+                        setEditAreaId(nextId);
+                        setLocationTouched(true);
+                        setLocationError('');
+                        if (!nextId) {
+                          setEditResidentialLocation('');
+                        } else if (nextId === 1) {
+                          setEditResidentialLocation('General Luna St.');
+                        } else if (!isLocationInSector(editResidentialLocation, nextId)) {
+                          setEditResidentialLocation('');
+                        }
+                      }}
+                      className={inputClass}
+                    >
+                      <option value="">Select your Purok / Sector</option>
+                      {SABANG_SECTOR_OPTIONS.map((opt) => (
+                        <option key={opt.sectorId} value={opt.sectorId}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="edit-residential-location" className="mb-1 block text-sm font-semibold text-slate-700">
+                      Street or subdivision *
+                    </label>
+                    <select
+                      id="edit-residential-location"
+                      value={editResidentialLocation}
+                      disabled={savingProfile || !editAreaId}
+                      onChange={(e) => {
+                        setEditResidentialLocation(e.target.value);
+                        setLocationTouched(true);
+                        setLocationError('');
+                      }}
+                      className={inputClass}
+                    >
+                      <option value="">
+                        {editAreaId ? 'Select your street or subdivision' : 'Select Purok / Sector first'}
+                      </option>
+                      {getLocationsForSector(editAreaId ? Number(editAreaId) : null).map((loc) => (
+                        <option key={loc.name} value={loc.name}>{loc.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <p className="-mt-2 text-xs text-slate-500">
+                  Updating your residential location will also update your default collection schedule and the preselected area for new waste reports.
+                </p>
+                {locationError && (
+                  <p role="alert" className="-mt-2 text-xs font-medium text-red-700">
+                    {locationError}
+                  </p>
+                )}
+
                 <div>
                   <label htmlFor="edit-address" className="mb-1 block text-sm font-semibold text-slate-700">
-                    Street or subdivision address
+                    Specific street or house reference <span className="font-normal text-slate-500">(optional)</span>
                   </label>
                   <input
                     id="edit-address"
                     type="text"
                     value={editForm.streetAddress}
                     onChange={(e) => setEditForm({ ...editForm, streetAddress: e.target.value })}
-                    placeholder="Block / Lot / Street name"
-                    required
+                    placeholder="Optional house, block, or lot notes"
                     className={inputClass}
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="edit-members" className="mb-1 block text-sm font-semibold text-slate-700">
-                      Household members
-                    </label>
-                    <input
-                      id="edit-members"
-                      type="number"
-                      min={1}
-                      max={20}
-                      value={editForm.householdMembers}
-                      onChange={(e) =>
-                        setEditForm({ ...editForm, householdMembers: parseInt(e.target.value) || 1 })
-                      }
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm font-semibold text-slate-700">Assigned Purok</label>
-                    <input
-                      type="text"
-                      disabled
-                      value={user?.area_id ? `Purok ${user.area_id}` : 'Purok 2 - Maharlika'}
-                      className={disabledClass}
-                    />
-                  </div>
+                <div>
+                  <label htmlFor="edit-members" className="mb-1 block text-sm font-semibold text-slate-700">
+                    Household members
+                  </label>
+                  <input
+                    id="edit-members"
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={editForm.householdMembers}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, householdMembers: parseInt(e.target.value) || 1 })
+                    }
+                    className={inputClass}
+                  />
                 </div>
 
                 <fieldset className="space-y-2 pt-1">

@@ -25,6 +25,7 @@ from app.modules.identity.models import User
 from app.modules.reports.models import Report, ReportStatusHistory, ReportCategory, ReportStatus
 from app.modules.schedules.models import Schedule, ScheduleAdvisory, DayOfWeek, WasteType, AdvisoryType
 from app.modules.announcements.models import Announcement, AnnouncementCategory
+from app.modules.gamification.demo_evidence import register_demo_claim_photos
 from app.modules.gamification.models import (
     Initiative,
     ParticipationClaim,
@@ -532,6 +533,7 @@ def seed_baseline(
             init1 = db.scalar(select(Initiative).where(Initiative.title == DEMO_INITIATIVES[0]["title"]))
             init2 = db.scalar(select(Initiative).where(Initiative.title == DEMO_INITIATIVES[1]["title"]))
             if init1 and init2:
+                photos = register_demo_claim_photos(db)
                 claim_approved = ParticipationClaim(
                     resident_id=resident_user.id,
                     initiative_id=init1.id,
@@ -540,6 +542,7 @@ def seed_baseline(
                     points_requested=50,
                     status=ClaimStatus.APPROVED,
                     activity_type=ClaimActivityType.COMMUNITY_CLEANUP,
+                    evidence_url=photos[ClaimActivityType.COMMUNITY_CLEANUP],
                     reviewed_by_id=staff_user.id,
                     review_notes="Attendance confirmed during roll-call by Kagawad in charge of Environment.",
                     reviewed_at=ref_now,
@@ -581,6 +584,7 @@ def seed_baseline(
                         points_requested=35,
                         status=ClaimStatus.PENDING,
                         activity_type=ClaimActivityType.SEGREGATION,
+                        evidence_url=photos[ClaimActivityType.SEGREGATION],
                         is_demo_data=True,
                         created_at=ref_now,
                     )

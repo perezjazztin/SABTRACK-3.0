@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { getPersonnelBasePath } from '@/lib/portal-routes';
+import { asPagedItems } from '@/lib/pagination';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
   getAllReports,
@@ -89,6 +90,9 @@ export default function AdminOverviewPage() {
   const [loading, setLoading] = useState(true);
   const [reports, setReports] = useState<WasteReport[]>([]);
   const [reportMetrics, setReportMetrics] = useState({ total: 0, resolved: 0 });
+  const [reportCounts, setReportCounts] = useState<Partial<Record<ReportStatus, number>> | null>(null);
+  const [pendingTotal, setPendingTotal] = useState<number | null>(null);
+  const [announcementTotal, setAnnouncementTotal] = useState<number | null>(null);
   const [claims, setClaims] = useState<ClaimItem[]>([]);
   const [advisories, setAdvisories] = useState<AdvisoryItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
@@ -102,24 +106,36 @@ export default function AdminOverviewPage() {
   const loadAdminMetrics = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [reportsRes, claimsRes, advisoriesRes, schedulesRes, announcementsRes] =
+      const [reportsRes, claimsRes, advisoriesRes, schedulesRes, announcementsRes, completedReportsRes, completedClaimsRes] =
         await Promise.allSettled([
-          getAllReports({ includeMetrics: true }),
-          getAllClaims(),
+          getAllReports({ includeMetrics: true, page: 1, pageSize: 4, sort: 'urgent' }),
+          getAllClaims('PENDING', { page: 1, pageSize: 4, sort: 'oldest' }),
           getAdvisories(),
           getSchedules(),
-          getAnnouncements(),
+          getAnnouncements(undefined, { page: 1, pageSize: 3 }),
+          getAllReports({ page: 1, pageSize: 5, completedOnly: true, sort: 'recently_updated' }),
+          getAllClaims(undefined, { page: 1, pageSize: 5, completedOnly: true, sort: 'recently_reviewed' }),
         ]);
 
       if (reportsRes.status === 'fulfilled') {
         const { items, valid_total, valid_resolved } = reportsRes.value;
-        setReports(items);
+        const completed = completedReportsRes.status === 'fulfilled' ? completedReportsRes.value.items : [];
+        setReports([...new Map([...items, ...completed].map((item) => [item.id, item])).values()]);
+        setReportCounts(reportsRes.value.status_counts ?? null);
         setReportMetrics({ total: valid_total ?? items.length, resolved: valid_resolved ?? items.filter((report) => report.status === 'RESOLVED').length });
       }
-      if (claimsRes.status === 'fulfilled') setClaims(claimsRes.value || []);
+      if (claimsRes.status === 'fulfilled') {
+        const pending = asPagedItems(claimsRes.value);
+        const completed = completedClaimsRes.status === 'fulfilled' ? asPagedItems(completedClaimsRes.value).items : [];
+        setClaims([...new Map([...pending.items, ...completed].map((item) => [item.id, item])).values()]);
+        setPendingTotal(pending.pagination ? pending.total : null);
+      }
       if (advisoriesRes.status === 'fulfilled') setAdvisories(advisoriesRes.value.items || []);
       if (schedulesRes.status === 'fulfilled') setSchedules(schedulesRes.value.items || []);
-      if (announcementsRes.status === 'fulfilled') setAnnouncements(announcementsRes.value.items || []);
+      if (announcementsRes.status === 'fulfilled') {
+        setAnnouncements(announcementsRes.value.items);
+        setAnnouncementTotal(announcementsRes.value.total);
+      }
     } finally {
       if (!silent) setLoading(false);
     }
@@ -145,13 +161,13 @@ export default function AdminOverviewPage() {
   );
 
   const submittedReportsCount = useMemo(
-    () => reports.filter((r) => !r.disposition && r.status === 'SUBMITTED').length,
-    [reports]
+    () => reportCounts ? reportCounts.SUBMITTED ?? 0 : reports.filter((r) => !r.disposition && r.status === 'SUBMITTED').length,
+    [reports, reportCounts]
   );
 
   const activeInvestigationCount = useMemo(
-    () => reports.filter((r) => !r.disposition && ['UNDER_REVIEW', 'IN_PROGRESS'].includes(r.status)).length,
-    [reports]
+    () => reportCounts ? (reportCounts.UNDER_REVIEW ?? 0) + (reportCounts.IN_PROGRESS ?? 0) : reports.filter((r) => !r.disposition && ['UNDER_REVIEW', 'IN_PROGRESS'].includes(r.status)).length,
+    [reports, reportCounts]
   );
 
   const resolutionRatePct = reportMetrics.total > 0 ? Math.round((reportMetrics.resolved / reportMetrics.total) * 1000) / 10 : null;
@@ -212,7 +228,7 @@ export default function AdminOverviewPage() {
               {resolutionRatePct !== null ? `${resolutionRatePct}% resolved` : 'No reports yet'}
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15">
-              {pendingClaims.length} pending claims
+              {pendingTotal ?? pendingClaims.length} pending claims
             </span>
           </>
         }
@@ -282,7 +298,7 @@ export default function AdminOverviewPage() {
             loading && claims.length === 0 ? (
               <SkeletonBlock className="mt-1 h-8 w-14 rounded-xl" />
             ) : (
-              pendingClaims.length
+              (pendingTotal ?? pendingClaims.length)
             )
           }
           hint={
@@ -326,7 +342,7 @@ export default function AdminOverviewPage() {
                   Executive Governance Controls
                 </span>
                 <span className="text-[11px] font-medium text-slate-500">
-                  {announcements.length} published notices
+                  {announcementTotal ?? announcements.length} published notices
                 </span>
               </div>
               <h2 className={`${ADMIN_DISPLAY} text-lg font-extrabold text-slate-900`}>
@@ -400,7 +416,7 @@ export default function AdminOverviewPage() {
                   Immediate Review Queue
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Prioritizing pending &amp; active reports ({actionableReports.length} open)
+                  Prioritizing pending &amp; active reports ({submittedReportsCount + activeInvestigationCount} open)
                 </p>
               </div>
             </div>
@@ -461,9 +477,13 @@ export default function AdminOverviewPage() {
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-                      <span className="inline-flex items-center gap-1 truncate max-w-[220px]">
+                      <span className="inline-flex items-center gap-1 truncate max-w-[260px]">
                         <MapPin className="h-3 w-3 text-slate-400 flex-shrink-0" />
-                        <span className="truncate">{report.location_text}</span>
+                        <span className="truncate">
+                          {report.incident_location
+                            ? `${report.incident_location} · ${report.location_text}`
+                            : report.location_text}
+                        </span>
                       </span>
                       <span className="inline-flex items-center gap-1 flex-shrink-0">
                         <Clock className="h-3 w-3 text-slate-400" />
@@ -489,7 +509,7 @@ export default function AdminOverviewPage() {
                   SAB-Points Claims to Verify
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Pending resident claims awaiting review ({pendingClaims.length})
+                  Pending resident claims awaiting review ({pendingTotal ?? pendingClaims.length})
                 </p>
               </div>
             </div>

@@ -20,7 +20,9 @@ from app.core.security import (
     verify_password,
 )
 from app.core.logging import logger
+from app.core.websocket import ws_manager
 from app.core.deps import (
+    disable_cache,
     get_client_ip,
     get_current_session,
     get_current_user,
@@ -52,12 +54,14 @@ from app.modules.identity.schemas import (
     LoginRequest,
     MessageResponse,
     ResetPasswordRequest,
+    ResidentialLocationUpdate,
     SessionUserResponse,
     SessionUserRead,
     UserRead,
     UserCreate,
     display_name_comparison_key,
 )
+from app.modules.reports.locations import resolve_residential_location
 
 from app.modules.identity_verification.services.biometric_storage import read_template, remote_biometric_storage_configured, template_key
 
@@ -224,12 +228,19 @@ def register(
                 detail="The identity verification token has no saved face image. Please scan your ID and verify your face again.",
             )
 
+    resolved_area_id, canonical_residential_location = resolve_residential_location(
+        db,
+        payload.area_id,
+        payload.residential_location,
+    )
+
     new_user = User(
         email=clean_email,
         hashed_password=hash_password(payload.password),
         full_name=payload.full_name.strip(),
         role=UserRole.RESIDENT,
-        area_id=payload.area_id,
+        area_id=resolved_area_id,
+        residential_location=canonical_residential_location,
         is_active=True,
     )
     db.add(new_user)
@@ -332,6 +343,12 @@ def login(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
+        )
+
+    if user.is_archived:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is archived and no longer has access. Contact barangay administration.",
         )
 
     if not user.is_active:
@@ -503,6 +520,12 @@ async def login_with_face(
             detail="No registered resident account found with this email address.",
         )
 
+    if user.is_archived:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is archived and no longer has access. Contact barangay administration.",
+        )
+
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -653,8 +676,10 @@ def logout(
     db.add(audit_entry)
 
     # Delete session record from database
+    revoked_session_id = session.id
     db.delete(session)
     db.commit()
+    ws_manager.close_sessions_sync([revoked_session_id])
 
     # Clear both cookies
     response.delete_cookie(key=settings.SESSION_COOKIE_NAME, path="/")
@@ -693,7 +718,7 @@ def forgot_password(
         )
 
     user = db.scalar(select(User).where(User.email == clean_email))
-    if user and user.is_active:
+    if user and user.is_active and not user.is_archived:
         now = datetime.now(timezone.utc)
         # Invalidate prior unused reset tokens for this user
         db.query(PasswordResetToken).filter(
@@ -769,7 +794,7 @@ def reset_password(
         )
 
     user = db.scalar(select(User).where(User.id == token_record.user_id))
-    if not user or not user.is_active:
+    if not user or not user.is_active or user.is_archived:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Account is unavailable for password reset.",
@@ -800,6 +825,7 @@ def reset_password(
     "/auth/me",
     response_model=SessionUserResponse,
     summary="Retrieve current authenticated user context",
+    dependencies=[Depends(disable_cache)],
 )
 def get_current_user_profile(
     current_user: User = Depends(get_current_user),
@@ -841,3 +867,43 @@ def update_display_name(
     current_user.display_name = payload.display_name
     db.commit()
     return payload
+
+
+@router.patch(
+    "/auth/me/residential-location",
+    response_model=SessionUserRead,
+    summary="Update the authenticated resident's standardized residential area",
+    dependencies=[Depends(verify_csrf)],
+)
+def update_residential_location(
+    payload: ResidentialLocationUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.RESIDENT)),
+    expected_account_id: int | None = None,
+) -> SessionUserRead:
+    if expected_account_id is not None and expected_account_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your signed-in account changed. Reopen your profile and try again.",
+        )
+
+    resolved_area_id, canonical_residential_location = resolve_residential_location(
+        db,
+        payload.area_id,
+        payload.residential_location,
+    )
+    current_user.area_id = resolved_area_id
+    current_user.residential_location = canonical_residential_location
+    db.expire(current_user, ["area"])
+    db.add(
+        SecurityAuditLog(
+            actor_id=current_user.id,
+            event_type="RESIDENTIAL_LOCATION_UPDATED",
+            ip_address=get_client_ip(request),
+            details=f"Updated residential location to {canonical_residential_location} (area_id={resolved_area_id})",
+        )
+    )
+    db.commit()
+    db.refresh(current_user)
+    return SessionUserRead.model_validate(current_user)

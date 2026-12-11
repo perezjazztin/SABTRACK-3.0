@@ -25,6 +25,8 @@ from app.core.errors import (
 )
 from app.api.v1.router import api_router
 from app.modules.schedules.service import dispatch_due_schedule_reminders
+from app.modules.announcements.publication import deliver_publication
+from app.modules.announcements.service import due_announcements, publish_due_announcement
 
 # Ensure all database models are registered in Base.metadata upon application initialization
 import app.modules.areas.models  # noqa: F401
@@ -46,6 +48,38 @@ def _run_schedule_reminder_tick() -> None:
         dispatch_due_schedule_reminders(db)
     finally:
         db.close()
+
+
+ANNOUNCEMENT_POLL_SECONDS = 15
+
+
+def _run_announcement_tick() -> int:
+    published = 0
+    with SessionLocal() as db:
+        candidates = due_announcements(db)
+        db.rollback()
+        for announcement_id, actor_id in candidates:
+            try:
+                delivery = publish_due_announcement(db, announcement_id, actor_id)
+            except Exception:
+                db.rollback()
+                logger.exception("Scheduled publication check failed for announcement %s", announcement_id)
+                continue
+            if delivery is not None:
+                published += 1
+                deliver_publication(delivery)
+    return published
+
+
+async def _announcement_loop() -> None:
+    while True:
+        try:
+            await asyncio.to_thread(_run_announcement_tick)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduled announcement check failed")
+        await asyncio.sleep(ANNOUNCEMENT_POLL_SECONDS)
 
 
 async def _schedule_reminder_loop() -> None:
@@ -79,20 +113,19 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.error("Failed to initialize storage directory: %s", exc)
 
-    reminder_task = None
+    tasks = []
     if "PYTEST_CURRENT_TEST" not in os.environ:
-        reminder_task = asyncio.create_task(_schedule_reminder_loop())
+        tasks.append(asyncio.create_task(_schedule_reminder_loop()))
+        tasks.append(asyncio.create_task(_announcement_loop()))
         logger.info("Automated schedule reminder loop started (checks every 15m for day-before and on-day pickups)")
+        logger.info("Scheduled announcements checked every %s seconds", ANNOUNCEMENT_POLL_SECONDS)
 
     try:
         yield
     finally:
-        if reminder_task:
-            reminder_task.cancel()
-            try:
-                await reminder_task
-            except asyncio.CancelledError:
-                pass
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         # Shutdown logic executes when the application stops.
         logger.info("Shutting down %s", settings.PROJECT_NAME)
 
@@ -151,9 +184,10 @@ def scheduled_maintenance(
     if not secret or not secrets.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
+    published_announcements = _run_announcement_tick()
     db.execute(delete(StoredImage).where(StoredImage.expires_at <= datetime.now(timezone.utc)))
     db.commit()
     if db.get_bind().dialect.name == "postgresql":
         if not db.scalar(text("SELECT pg_try_advisory_xact_lock(262040301)")):
-            return {"status": "already running"}
-    return dispatch_due_schedule_reminders(db)
+            return {"status": "already running", "published_announcements": published_announcements}
+    return {**dispatch_due_schedule_reminders(db), "published_announcements": published_announcements}

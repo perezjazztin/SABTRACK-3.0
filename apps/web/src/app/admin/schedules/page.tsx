@@ -1,6 +1,9 @@
 'use client';
 
+import { Pagination } from '@/components/ui/Pagination';
+import { useLocalPagination } from '@/lib/pagination';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { PublicVisibilityBadge, PublicVisibilityCheckbox } from '@/components/admin/PublicVisibilityCheckbox';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
   CalendarDays,
@@ -45,6 +48,7 @@ import {
   getAdvisories,
   createAdvisory,
   deleteAdvisory,
+  setAdvisoryPublicVisibility,
   getScheduleAreas,
   AreaItem,
 } from '@/lib/api-client';
@@ -138,6 +142,7 @@ export default function AdminSchedulesPage() {
     start_time: '06:00 AM',
     end_time: '09:00 AM',
     notes: '',
+    is_public: true,
   });
 
   const [advForm, setAdvForm] = useState<AdvisoryCreatePayload>({
@@ -147,6 +152,7 @@ export default function AdminSchedulesPage() {
     advisory_type: 'DELAY',
     effective_date: '',
   });
+  const activeAreaIds = new Set(areas.map((area) => area.id));
 
   const showToast = (type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
@@ -196,6 +202,7 @@ export default function AdminSchedulesPage() {
       start_time: '06:00 AM',
       end_time: '09:00 AM',
       notes: '',
+      is_public: true,
     });
     setShowScheduleModal(true);
   };
@@ -209,6 +216,7 @@ export default function AdminSchedulesPage() {
       start_time: item.start_time,
       end_time: item.end_time,
       notes: item.notes || '',
+      is_public: item.is_public,
     });
     setShowScheduleModal(true);
   };
@@ -238,6 +246,7 @@ export default function AdminSchedulesPage() {
         start_time: '06:00 AM',
         end_time: '09:00 AM',
         notes: '',
+        is_public: true,
       });
       await loadData();
     } catch (err: unknown) {
@@ -302,6 +311,20 @@ export default function AdminSchedulesPage() {
     }
   };
 
+  const handleAdvisoryPublicVisibility = async (advisory: AdvisoryItem) => {
+    setSubmitting(true);
+    try {
+      const result = await setAdvisoryPublicVisibility(advisory.id, !advisory.is_public);
+      await loadData(true);
+      showToast('success', result.is_public ? 'Advisory is visible on the public website.' : 'Advisory was removed from the public website.');
+    } catch (err: unknown) {
+      showToast('error', (err as Error).message || 'Failed to update public visibility.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const advisoryPage = useLocalPagination(advisories);
   const filteredSchedules = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return schedules.filter((slot) => {
@@ -322,6 +345,8 @@ export default function AdminSchedulesPage() {
     if (areas.length > 0) return areas.length;
     return new Set(schedules.map((s) => s.area_id)).size;
   }, [areas, schedules]);
+
+  const schedulePage = useLocalPagination(filteredSchedules, JSON.stringify([searchQuery, dayFilter, wasteFilter]), 20);
 
   return (
     <ProtectedRoute
@@ -458,7 +483,7 @@ export default function AdminSchedulesPage() {
             </div>
           ) : (
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-              {advisories.map((adv) => (
+              {advisoryPage.items.map((adv) => (
                 <div
                   key={adv.id}
                   className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 transition-colors hover:bg-white"
@@ -489,13 +514,29 @@ export default function AdminSchedulesPage() {
                       )}
                     </div>
                   </div>
-                  <h3 className="mt-2 text-sm font-bold text-slate-900">{adv.title}</h3>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">{adv.title}</h3>
+                    <PublicVisibilityBadge visible={Boolean(adv.is_public && adv.is_active && (adv.area_id == null || activeAreaIds.has(adv.area_id)))} />
+                  </div>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600">{adv.message}</p>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleAdvisoryPublicVisibility(adv)}
+                      aria-label={`${adv.is_public ? 'Remove from public website' : 'Show on public website'}: ${adv.title}`}
+                      className={`${ADMIN_BTN_SECONDARY} mt-3`}
+                    >
+                      {adv.is_public ? 'Remove from public website' : 'Show on public website'}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
           )}
         </section>
+
+        <Pagination {...advisoryPage.controls} total={advisories.length} label="advisories" />
 
         {/* Weekly Timetable Directory */}
         <section className={`${ADMIN_SURFACE} overflow-hidden`}>
@@ -578,7 +619,7 @@ export default function AdminSchedulesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {filteredSchedules.map((slot) => (
+                  {schedulePage.items.map((slot) => (
                     <tr
                       key={slot.id}
                       className="transition-colors hover:bg-emerald-50/40"
@@ -591,6 +632,9 @@ export default function AdminSchedulesPage() {
                           <MapPin className="h-3.5 w-3.5 text-emerald-600" />
                           {slot.area_name || `Area #${slot.area_id}`}
                         </span>
+                        <div className="mt-1">
+                          <PublicVisibilityBadge visible={Boolean(slot.is_public && slot.is_active && activeAreaIds.has(slot.area_id))} />
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
@@ -647,6 +691,7 @@ export default function AdminSchedulesPage() {
                   ))}
                 </tbody>
               </table>
+              <div className="p-3"><Pagination {...schedulePage.controls} total={filteredSchedules.length} label="schedule slots" /></div>
             </div>
           )}
         </section>
@@ -768,6 +813,12 @@ export default function AdminSchedulesPage() {
               />
             </div>
 
+            <PublicVisibilityCheckbox
+              checked={schedForm.is_public}
+              onChange={(is_public) => setSchedForm({ ...schedForm, is_public })}
+              description="Guests can see the service area, collection day, time, and waste type. Operational notes stay in the portal."
+            />
+
             <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
               <button
                 type="button"
@@ -882,6 +933,12 @@ export default function AdminSchedulesPage() {
                 required
               />
             </div>
+
+            <PublicVisibilityCheckbox
+              checked={advForm.is_public}
+              onChange={(is_public) => setAdvForm({ ...advForm, is_public })}
+              description="Select this for community-wide information after reviewing the full advisory."
+            />
 
             <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
               <button

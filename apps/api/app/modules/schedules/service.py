@@ -58,6 +58,7 @@ def get_schedules(
                 end_time=s.end_time,
                 notes=s.notes,
                 is_active=s.is_active,
+                is_public=s.is_public,
                 is_demo_data=s.is_demo_data,
                 created_at=s.created_at,
                 updated_at=s.updated_at,
@@ -80,6 +81,7 @@ def create_schedule(db: Session, payload: ScheduleCreate) -> ScheduleRead:
         start_time=payload.start_time,
         end_time=payload.end_time,
         notes=payload.notes,
+        is_public=payload.is_public,
         is_active=True,
         is_demo_data=True,
     )
@@ -99,6 +101,7 @@ def create_schedule(db: Session, payload: ScheduleCreate) -> ScheduleRead:
         end_time=schedule.end_time,
         notes=schedule.notes,
         is_active=schedule.is_active,
+        is_public=schedule.is_public,
         is_demo_data=schedule.is_demo_data,
         created_at=schedule.created_at,
         updated_at=schedule.updated_at,
@@ -107,11 +110,11 @@ def create_schedule(db: Session, payload: ScheduleCreate) -> ScheduleRead:
 
 
 # Modifies attributes of an existing schedule record and refreshes ORM state.
-def update_schedule(db: Session, schedule_id: int, payload: ScheduleUpdate) -> Optional[ScheduleRead]:
+def update_schedule(db: Session, schedule_id: int, payload: ScheduleUpdate) -> Tuple[Optional[ScheduleRead], bool]:
     """Updates an existing collection timetable entry."""
     schedule = db.get(Schedule, schedule_id)
     if not schedule:
-        return None
+        return None, False
 
     if payload.area_id is not None:
         area = db.get(Area, payload.area_id)
@@ -131,6 +134,9 @@ def update_schedule(db: Session, schedule_id: int, payload: ScheduleUpdate) -> O
         schedule.notes = payload.notes.strip() if payload.notes else None
     if payload.is_active is not None:
         schedule.is_active = payload.is_active
+    operational_change = db.is_modified(schedule, include_collections=False)
+    if payload.is_public is not None:
+        schedule.is_public = payload.is_public
 
     db.add(schedule)
     db.commit()
@@ -147,10 +153,11 @@ def update_schedule(db: Session, schedule_id: int, payload: ScheduleUpdate) -> O
         end_time=schedule.end_time,
         notes=schedule.notes,
         is_active=schedule.is_active,
+        is_public=schedule.is_public,
         is_demo_data=schedule.is_demo_data,
         created_at=schedule.created_at,
         updated_at=schedule.updated_at,
-    )
+    ), operational_change
 
 # Soft-deletes a schedule by setting active status to False instead of hard-deleting records.
 def deactivate_schedule(db: Session, schedule_id: int) -> bool:
@@ -200,6 +207,7 @@ def get_advisories(
                 effective_date=a.effective_date,
                 created_by_name=a.creator.full_name if a.creator else "Barangay Official",
                 is_active=a.is_active,
+                is_public=a.is_public,
                 created_at=a.created_at,
             )
         )
@@ -223,6 +231,7 @@ def create_advisory(db: Session, payload: AdvisoryCreate, user_id: int) -> Advis
         message=payload.message,
         advisory_type=payload.advisory_type,
         effective_date=payload.effective_date,
+        is_public=payload.is_public,
         created_by_id=user_id,
         is_active=True,
         is_demo_data=True,
@@ -241,6 +250,7 @@ def create_advisory(db: Session, payload: AdvisoryCreate, user_id: int) -> Advis
         effective_date=advisory.effective_date,
         created_by_name=creator_name,
         is_active=advisory.is_active,
+        is_public=advisory.is_public,
         created_at=advisory.created_at,
     )
 
@@ -269,6 +279,7 @@ def deactivate_advisory(db: Session, advisory_id: int) -> Optional[AdvisoryRead]
         effective_date=advisory.effective_date,
         created_by_name=advisory.creator.full_name if advisory.creator else "Barangay Official",
         is_active=advisory.is_active,
+        is_public=advisory.is_public,
         created_at=advisory.created_at,
     )
 

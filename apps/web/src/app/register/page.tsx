@@ -8,6 +8,13 @@ import {
   Loader2, ScanFace, ShieldCheck,
 } from 'lucide-react';
 import { ApiClientError, registerResident, scanGovernmentId, verifyFaceBiometrics } from '@/lib/api-client';
+import { MIN_PASSWORD_LENGTH, evaluatePasswordPolicy } from '@/lib/password-policy';
+import {
+  SABANG_LOCATIONS,
+  SABANG_SECTOR_OPTIONS,
+  getLocationsForSector,
+  isLocationInSector,
+} from '@/lib/sabang-locations';
 import type { ScanIdResponse, SupportedIdType, VerifyFaceResponse } from '@/types/verification';
 import AuthShell, {
   authDescription, authErrorNotice, authFocus, authHeading, authInput, authLabel, authPasswordToggle,
@@ -16,16 +23,6 @@ import AuthShell, {
 import IdImageField from '@/components/auth/IdImageField';
 import FaceCaptureModal from '@/components/verification/FaceCaptureModal';
 import IdCaptureModal from '@/components/verification/IdCaptureModal';
-
-const PUROK_OPTIONS = [
-  { id: 1, name: 'Purok 1 - Zone North' },
-  { id: 2, name: 'Purok 2 - Zone Central' },
-  { id: 3, name: 'Purok 3 - Zone South' },
-  { id: 4, name: 'Purok 4 - Riverside' },
-  { id: 5, name: 'Purok 5 - Main Highway' },
-  { id: 6, name: 'Purok 6 - Commercial District' },
-  { id: 7, name: 'Purok 7 - Agricultural Perimeter' },
-];
 
 const SUPPORTED_IDS: { type: SupportedIdType; label: string }[] = [
   { type: 'PHILIPPINE_NATIONAL_ID', label: 'Philippine National ID (PhilSys)' },
@@ -44,7 +41,6 @@ const STEPS = [
 type Step = (typeof STEPS)[number]['id'];
 type Side = 'front' | 'back';
 
-const MIN_PASSWORD_LENGTH = 8;
 const DEFAULT_LIMITATIONS_NOTICE =
   'Automated verification checks whether the text is readable and whether your live capture resembles the ID portrait. It does not check physical security features such as holograms or consult government registries, and cannot confirm that an ID is authentic.';
 
@@ -113,15 +109,8 @@ function PasswordField({ id, label, value, onChange, describedBy, invalid }: {
 }
 
 function PasswordStrength({ password }: { password: string }) {
-  const checks = [
-    { label: 'At least 8 characters (required)', met: password.length >= MIN_PASSWORD_LENGTH },
-    { label: 'Uppercase and lowercase letters', met: /[a-z]/.test(password) && /[A-Z]/.test(password) },
-    { label: 'A number', met: /\d/.test(password) },
-    { label: 'A symbol', met: /[^A-Za-z0-9]/.test(password) },
-  ];
-  const score = checks.filter(({ met }) => met).length + Number(password.length >= 12);
-  const strength = !password ? 0 : !checks[0].met || score <= 2 ? 1 : score - 1;
-  const labels = ['', 'Weak', 'Fair', 'Good', 'Strong'];
+  const { checks, valid, strength } = evaluatePasswordPolicy(password);
+  const barLabels = ['Weak', 'Fair', 'Good', 'Strong'];
 
   return (
     <div id="password-requirements" className="space-y-2 text-[0.8125rem] text-slate-600">
@@ -129,17 +118,29 @@ function PasswordStrength({ password }: { password: string }) {
         <>
           <div className="flex items-center gap-3">
             <div className="flex flex-1 gap-1" aria-hidden="true">
-              {labels.slice(1).map((label, index) => (
-                <span key={label} className={'h-1.5 flex-1 rounded-full ' + (index < strength ? 'bg-emerald-700' : 'bg-slate-200')} />
+              {barLabels.map((label, index) => (
+                <span
+                  key={label}
+                  className={
+                    'h-1.5 flex-1 rounded-full ' +
+                    (index < strength.level
+                      ? valid
+                        ? 'bg-emerald-700'
+                        : 'bg-rose-500'
+                      : 'bg-slate-200')
+                  }
+                />
               ))}
             </div>
-            <span className="font-semibold">Strength: {labels[strength]}</span>
+            <span className={'font-semibold ' + (valid ? 'text-emerald-900' : 'text-rose-800')}>
+              Strength: {strength.label}
+            </span>
           </div>
           <ul className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
-            {checks.map(({ label, met }) => {
+            {checks.map(({ id, label, met }) => {
               const Icon = met ? Check : Circle;
               return (
-                <li key={label} className={'flex items-start gap-1.5 ' + (met ? 'text-emerald-800' : '')}>
+                <li key={id} className={'flex items-start gap-1.5 ' + (met ? 'text-emerald-800' : 'text-slate-600')}>
                   <Icon className="mt-1 h-3 w-3 shrink-0" aria-hidden="true" />
                   <span>{label}<span className="sr-only">{met ? ' (met)' : ' (not met)'}</span></span>
                 </li>
@@ -147,7 +148,9 @@ function PasswordStrength({ password }: { password: string }) {
             })}
           </ul>
         </>
-      ) : <p>Use at least 8 characters.</p>}
+      ) : (
+        <p>Use at least 6 characters with an uppercase letter, lowercase letter, and number.</p>
+      )}
     </div>
   );
 }
@@ -184,6 +187,7 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [areaId, setAreaId] = useState<number | ''>('');
+  const [residentialLocation, setResidentialLocation] = useState('');
 
   const [pending, setPending] = useState<'scan' | 'face' | 'register' | null>(null);
   const [done, setDone] = useState(false);
@@ -198,13 +202,19 @@ export default function RegisterPage() {
   const activeStep = STEPS[activeIndex];
   const isBusy = pending !== null;
   const details = scan?.extracted_data;
+  const passwordPolicy = evaluatePasswordPolicy(password);
+  const passwordInvalid = password.length > 0 && !passwordPolicy.valid;
   const passwordMismatch = confirmPassword.length > 0 && password !== confirmPassword;
   const cleanEmail = email.trim().toLowerCase();
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail);
   const emailInvalid = emailTouched && cleanEmail.length > 0 && !emailValid;
+  const sectorStreets = getLocationsForSector(areaId ? Number(areaId) : null);
+  const locationValid = Boolean(
+    areaId && residentialLocation && isLocationInSector(residentialLocation, Number(areaId))
+  );
   const canReview = Boolean(
     biometricConsent && match?.verification_token && fullName.trim() && residentIdNum.trim() && emailValid &&
-    password.length >= MIN_PASSWORD_LENGTH && password === confirmPassword
+    locationValid && passwordPolicy.valid && password === confirmPassword
   );
   const loginHref = '/login' + (cleanEmail ? '?email=' + encodeURIComponent(cleanEmail) : '');
   const registeredHref = '/login?email=' + encodeURIComponent(cleanEmail) + '&registered=true';
@@ -253,7 +263,25 @@ export default function RegisterPage() {
     setFullName('');
     setResidentIdNum('');
     setAreaId('');
+    setResidentialLocation('');
     goTo('id');
+  }
+
+  function handleSectorChange(nextVal: string) {
+    const nextId = nextVal ? Number(nextVal) : '';
+    setAreaId(nextId);
+    setError(null);
+    if (!nextId) {
+      setResidentialLocation('');
+      return;
+    }
+    if (nextId === 1) {
+      setResidentialLocation('General Luna St.');
+      return;
+    }
+    if (!isLocationInSector(residentialLocation, nextId)) {
+      setResidentialLocation('');
+    }
   }
 
   async function handleScan() {
@@ -264,10 +292,20 @@ export default function RegisterPage() {
       const result = await scanGovernmentId(idFile, selectedIdType, idBackFile);
       const extracted = result.extracted_data;
       const address = extracted.address?.toUpperCase() ?? '';
-      const area = PUROK_OPTIONS.find(({ id }) => address.includes('PUROK ' + id) || address.includes('ZONE ' + id));
+      const matchedStreet = [...SABANG_LOCATIONS]
+        .sort((a, b) => b.name.length - a.name.length)
+        .find((loc) => address.includes(loc.name.toUpperCase()) || (loc.sectorId === 1 && address.includes('GENERAL LUNA')));
+      const sectorMatch = matchedStreet
+        ? SABANG_SECTOR_OPTIONS.find((opt) => opt.sectorId === matchedStreet.sectorId)
+        : SABANG_SECTOR_OPTIONS.find(
+            ({ sectorId }) => address.includes('SECTOR ' + (sectorId - 1)) || address.includes('PUROK ' + sectorId)
+          );
       setFullName(extracted.full_name || '');
       setResidentIdNum(extracted.id_number_masked || '');
-      setAreaId(area?.id ?? '');
+      setAreaId(sectorMatch?.sectorId ?? '');
+      setResidentialLocation(
+        matchedStreet?.name ?? (sectorMatch?.sectorId === 1 ? 'General Luna St.' : '')
+      );
       setScan(result);
       setNeedsRescan(false);
       goTo('face');
@@ -311,11 +349,44 @@ export default function RegisterPage() {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isBusy || done) return;
-    if (step === 'account' && canReview) {
-      goTo('review');
+    if (step === 'account') {
+      if (!areaId) {
+        setError({ message: 'Please select your residential area.' });
+        return;
+      }
+      if (!residentialLocation) {
+        setError({ message: 'Please select your street or subdivision.' });
+        return;
+      }
+      if (!isLocationInSector(residentialLocation, Number(areaId))) {
+        setError({ message: 'The selected street or subdivision does not belong to the selected area.' });
+        return;
+      }
+      if (!passwordPolicy.valid) {
+        setError({
+          title: 'Password does not meet requirements',
+          message: passwordPolicy.errorMessage ?? 'Use at least 6 characters with an uppercase letter, lowercase letter, and number.',
+        });
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError({ message: 'Passwords do not match.' });
+        return;
+      }
+      if (canReview) goTo('review');
       return;
     }
-    if (step !== 'review' || !canReview || !match || !acceptedPrivacy || needsRescan) return;
+    if (step !== 'review' || !locationValid || !passwordPolicy.valid || password !== confirmPassword || !canReview || !match || !acceptedPrivacy || needsRescan) {
+      if (step === 'review' && !locationValid) {
+        setError({ message: 'Please select a valid location within Barangay Sabang.' });
+      } else if (step === 'review' && !passwordPolicy.valid) {
+        setError({
+          title: 'Password does not meet requirements',
+          message: passwordPolicy.errorMessage ?? 'Use at least 6 characters with an uppercase letter, lowercase letter, and number.',
+        });
+      }
+      return;
+    }
 
     setError(null);
     setPending('register');
@@ -324,7 +395,8 @@ export default function RegisterPage() {
         email: cleanEmail,
         password,
         full_name: fullName.trim(),
-        area_id: areaId || null,
+        area_id: Number(areaId),
+        residential_location: residentialLocation,
         resident_id_num: residentIdNum.trim().toUpperCase(),
         verification_token: match.verification_token,
       });
@@ -342,6 +414,7 @@ export default function RegisterPage() {
       setPassword('');
       setConfirmPassword('');
       setAreaId('');
+      setResidentialLocation('');
       focusStep.current = true;
       setDone(true);
       redirectTimer.current = setTimeout(() => router.push(registeredHref), 500);
@@ -555,7 +628,7 @@ export default function RegisterPage() {
                             value={residentIdNum} onChange={(event) => setResidentIdNum(event.target.value.toUpperCase())} />
                           <p id="resident-id-help" className="mt-1 text-xs text-slate-600">Your Barangay Sabang or verified government ID number.</p>
                         </div>
-                        <div>
+                        <div className="sm:col-span-2">
                           <label htmlFor="email" className={authLabel}>Email address</label>
                           <input id="email" name="email" type="email" autoComplete="email" autoCapitalize="none" spellCheck={false}
                             required className={authInput} value={email} onChange={(event) => setEmail(event.target.value)}
@@ -569,14 +642,49 @@ export default function RegisterPage() {
                           )}
                         </div>
                         <div>
-                          <label htmlFor="purok" className={authLabel}>Purok / Barangay Zone <span className="font-normal text-slate-600">(optional)</span></label>
-                          <select id="purok" name="purok" value={areaId} className={authInput}
-                            onChange={(event) => setAreaId(event.target.value ? Number(event.target.value) : '')}>
-                            <option value="">Select your Purok</option>
-                            {PUROK_OPTIONS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                          <label htmlFor="purok" className={authLabel}>Purok / Sector *</label>
+                          <select
+                            id="purok"
+                            name="purok"
+                            required
+                            value={areaId}
+                            aria-describedby="residential-location-help"
+                            className={authInput}
+                            onChange={(event) => handleSectorChange(event.target.value)}
+                          >
+                            <option value="">Select your Purok / Sector</option>
+                            {SABANG_SECTOR_OPTIONS.map(({ sectorId, label }) => (
+                              <option key={sectorId} value={sectorId}>{label}</option>
+                            ))}
                           </select>
                         </div>
-                        <PasswordField id="password" label="Password" value={password} onChange={setPassword} describedBy="password-requirements" />
+                        <div>
+                          <label htmlFor="residentialLocation" className={authLabel}>Street or subdivision *</label>
+                          <select
+                            id="residentialLocation"
+                            name="residentialLocation"
+                            required
+                            disabled={!areaId}
+                            value={residentialLocation}
+                            aria-describedby="residential-location-help"
+                            className={authInput}
+                            onChange={(event) => {
+                              setResidentialLocation(event.target.value);
+                              setError(null);
+                            }}
+                          >
+                            <option value="">
+                              {areaId ? 'Select your street or subdivision' : 'Select Purok / Sector first'}
+                            </option>
+                            {sectorStreets.map((loc) => (
+                              <option key={loc.name} value={loc.name}>{loc.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <p id="residential-location-help" className="sm:col-span-2 -mt-2 text-xs text-slate-600">
+                          Your selected area will personalize your collection schedules and waste reporting.
+                        </p>
+                        <PasswordField id="password" label="Password" value={password} onChange={setPassword} invalid={passwordInvalid} describedBy="password-requirements" />
                         <div>
                           <PasswordField id="confirmPassword" label="Confirm password" value={confirmPassword}
                             onChange={setConfirmPassword} invalid={passwordMismatch} describedBy="confirm-password-status" />
@@ -605,7 +713,8 @@ export default function RegisterPage() {
                           ['Full legal name', fullName.trim()],
                           ['Resident / masked ID', residentIdNum.trim().toUpperCase()],
                           ['Email address', cleanEmail],
-                          ['Purok / Barangay Zone', PUROK_OPTIONS.find(({ id }) => id === areaId)?.name ?? 'Not provided'],
+                          ['Purok / Sector', SABANG_SECTOR_OPTIONS.find(({ sectorId }) => sectorId === areaId)?.label ?? 'Not provided'],
+                          ['Street or subdivision', residentialLocation || 'Not provided'],
                         ]} />
                       </div>
                       <div data-testid="verification-limitations" className="flex items-start gap-3 rounded-xl bg-amber-50 p-4 text-sm leading-relaxed text-amber-950">

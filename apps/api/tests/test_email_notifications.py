@@ -140,10 +140,16 @@ def test_schedule_notification_endpoint_triggers_email(client, test_area, tmp_pa
     sched_id = res_sched.json()["id"]
 
     # 2. Resident subscribes to notification
+    resident_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "resident@sabtrack.test", "password": TEST_PASSWORD},
+    )
+    assert resident_login.status_code == 200
     target_email = "subscriber.resident@sabtrack.test"
     res_notif = client.post(
         f"/api/v1/schedules/{sched_id}/notify",
         json={"email": target_email},
+        headers={"X-CSRF-Token": resident_login.json()["csrf_token"]},
     )
     assert res_notif.status_code == 200
     assert res_notif.json()["recipient_email"] == target_email
@@ -178,6 +184,7 @@ def test_report_status_update_triggers_email(client, tmp_path, monkeypatch):
             "category": ReportCategory.UNCOLLECTED_GARBAGE.value,
             "title": "Uncollected trash along Main St",
             "description": "Bags piled near streetlamp",
+            "incident_location": "General Luna St.",
             "location_text": "Purok 2 entrance",
             "photo_url": "/api/v1/uploads/photo123.jpg",
         },
@@ -226,6 +233,8 @@ def test_resident_registration_triggers_welcome_email(client, tmp_path, monkeypa
             "password": "StrongPassword2026!",
             "full_name": "Maria Santos",
             "resident_id_num": "SAB-2026-9999",
+            "area_id": 1,
+            "residential_location": "General Luna St.",
         },
     )
     assert res_reg.status_code == 201
@@ -507,6 +516,7 @@ def test_vercel_sends_announcement_and_report_emails_inline(client, monkeypatch)
             "category": ReportCategory.UNCOLLECTED_GARBAGE.value,
             "title": "Inline email report test",
             "description": "Bags left at corner",
+            "incident_location": "Centro",
             "location_text": "Purok 1",
             "photo_url": "/api/v1/uploads/inline.jpg",
         },

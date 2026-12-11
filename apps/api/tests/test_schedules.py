@@ -183,9 +183,11 @@ def test_user_can_subscribe_schedule_email_notification(client: TestClient, test
     schedule_id = create_res.json()["id"]
 
     # Subscribe with explicit email
+    resident_csrf, _ = _login(client, "resident@sabtrack.test")
     sub_res = client.post(
         f"/api/v1/schedules/{schedule_id}/notify",
         json={"email": "sabang.resident@example.com"},
+        headers={"x-csrf-token": resident_csrf},
     )
     assert sub_res.status_code == 200
     data = sub_res.json()
@@ -215,30 +217,31 @@ def test_authenticated_resident_can_subscribe_using_session_email(client: TestCl
     schedule_id = create_res.json()["id"]
 
     # Login as resident
-    _, resident_session = _login(client, "resident@sabtrack.test")
+    resident_csrf, resident_session = _login(client, "resident@sabtrack.test")
 
     # Post with empty email, expecting fallback to session user email
     sub_res = client.post(
         f"/api/v1/schedules/{schedule_id}/notify",
         json={},
+        headers={"x-csrf-token": resident_csrf},
         cookies={settings.SESSION_COOKIE_NAME: resident_session},
     )
     assert sub_res.status_code == 200
     assert sub_res.json()["recipient_email"] == "resident@sabtrack.test"
 
 
-def test_subscribe_missing_or_invalid_email_and_nonexistent_schedule(client: TestClient):
-    # 1. Missing email without session -> 400
-    bad_res = client.post("/api/v1/schedules/9999/notify", json={})
-    assert bad_res.status_code == 400
+def test_subscribe_requires_session_and_csrf_and_valid_schedule(client: TestClient):
+    path = "/api/v1/schedules/9999/notify"
+    assert client.post(path, json={"email": "resident@example.com"}).status_code == 401
+    csrf, _ = _login(client, "resident@sabtrack.test")
+    assert client.post(path, json={}).status_code == 403
+    headers = {"x-csrf-token": csrf}
 
-    # 2. Invalid format -> 400
     for email in ("not-an-email", "resident@@example.com", "resident @example.com", "resident.@example.com"):
-        bad_email_res = client.post("/api/v1/schedules/9999/notify", json={"email": email})
+        bad_email_res = client.post(path, json={"email": email}, headers=headers)
         assert bad_email_res.status_code == 400
 
-    # 3. Valid email but schedule doesn't exist -> 404
-    not_found_res = client.post("/api/v1/schedules/9999/notify", json={"email": "resident@example.com"})
+    not_found_res = client.post(path, json={"email": "resident@example.com"}, headers=headers)
     assert not_found_res.status_code == 404
 
 def test_admin_can_update_schedule(client: TestClient, test_area: Area):
@@ -347,9 +350,11 @@ def test_schedule_reminder_dispatches_day_before_and_on_day_without_duplicates(
     # Subscribe on Tuesday before testing subsequent reminder dates.
     tuesday = datetime(2026, 12, 1, 10, 0, tzinfo=manila_tz)
     monkeypatch.setattr("app.modules.schedules.service.manila_now", lambda: tuesday)
+    csrf, _ = _login(client, "resident@sabtrack.test")
     res = client.post(
         f"/api/v1/schedules/{sched.id}/notify",
         json={"email": "Weekly.Resident@example.com"},
+        headers={"x-csrf-token": csrf},
     )
     assert res.status_code == 200
     assert "day before and on the day of" in res.json()["message"].lower()

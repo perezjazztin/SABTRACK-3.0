@@ -73,7 +73,7 @@ def test_backfill_preserves_records_and_protects_shared_demo_evidence(client, db
     assert client.get(url).status_code == 403
     forged = client.post("/api/v1/reports", headers={"X-CSRF-Token": login.json()["csrf_token"]}, json={
         "category": "ILLEGAL_DUMPING", "title": "Genuine report", "description": "A real report requires original evidence.",
-        "location_text": "A curb", "photo_url": url,
+        "incident_location": "General Luna St.", "location_text": "A curb", "photo_url": url,
     })
     assert forged.status_code == 422
 

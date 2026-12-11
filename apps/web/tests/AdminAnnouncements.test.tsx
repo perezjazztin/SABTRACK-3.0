@@ -61,6 +61,7 @@ describe('AdminAnnouncementsPage Component', () => {
       expect(screen.getByText('Clean-Up Drive this Saturday')).toBeInTheDocument();
       expect(screen.getByText('Test Staff Reviewer')).toBeInTheDocument();
       expect(screen.getByText('CLEANUP_DRIVE')).toBeInTheDocument();
+      expect(screen.getByText('Private')).toBeInTheDocument();
     });
   });
 
@@ -85,15 +86,16 @@ describe('AdminAnnouncementsPage Component', () => {
     fireEvent.click(composeBtn);
 
     expect(screen.getByText('Compose Official Barangay Notice')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Show on the public website' })).not.toBeChecked();
 
     fireEvent.change(screen.getByPlaceholderText(/e\.g\. Barangay Sabang Clean-Up Drive/i), {
       target: { value: 'Holiday Waste Collection Shift' },
     });
-    fireEvent.change(screen.getByPlaceholderText(/Provide full details, meeting location/i), {
-      target: { value: 'Garbage pickup will be moved to Monday due to the public holiday.' },
-    });
+    const editor = screen.getByRole('textbox', { name: /Full Content & Instructions/i });
+    editor.innerHTML = 'Garbage pickup will be moved to Monday due to the public holiday.';
+    fireEvent.input(editor);
 
-    const submitBtn = screen.getByRole('button', { name: /Publish Notice/i });
+    const submitBtn = screen.getByRole('button', { name: /Publish Announcement/i });
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
@@ -102,12 +104,34 @@ describe('AdminAnnouncementsPage Component', () => {
         content: 'Garbage pickup will be moved to Monday due to the public holiday.',
         category: 'GENERAL',
         is_pinned: false,
+        publication_action: 'publish',
       });
     });
 
     await waitFor(() => {
       expect(screen.getByText(/Official notice published successfully/i)).toBeInTheDocument();
     });
+  });
+
+  it('schedules a notice from the editor using a fixed Philippine timezone offset', async () => {
+    const createSpy = vi.spyOn(apiClient, 'createAnnouncement').mockResolvedValue({
+      ...mockAnnouncements[0], publication_status: 'SCHEDULED',
+    });
+    render(<AdminAnnouncementsPage />);
+    fireEvent.click(screen.getByRole('button', { name: /Compose Notice/i }));
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Barangay Sabang Clean-Up Drive/i), {
+      target: { value: 'Scheduled Collection Notice' },
+    });
+    const editor = screen.getByRole('textbox', { name: /Full Content & Instructions/i });
+    editor.innerHTML = '<strong>Collection notice</strong> for everyone.';
+    fireEvent.input(editor);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Publication option' }), { target: { value: 'schedule' } });
+    fireEvent.change(screen.getByLabelText('Publication date'), { target: { value: '2030-06-14' } });
+    fireEvent.change(screen.getByLabelText('Publication time'), { target: { value: '08:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule Announcement' }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
+      publication_action: 'schedule', scheduled_at: '2030-06-14T08:00:00+08:00',
+    })));
   });
 
   it('prevents submission and displays inline error when headline is too short', async () => {
@@ -120,11 +144,11 @@ describe('AdminAnnouncementsPage Component', () => {
     fireEvent.change(screen.getByPlaceholderText(/e\.g\. Barangay Sabang Clean-Up Drive/i), {
       target: { value: 'Tiny' },
     });
-    fireEvent.change(screen.getByPlaceholderText(/Provide full details, meeting location/i), {
-      target: { value: 'Valid description text here.' },
-    });
+    const editor = screen.getByRole('textbox', { name: /Full Content & Instructions/i });
+    editor.innerHTML = 'Valid description text here.';
+    fireEvent.input(editor);
 
-    const submitBtn = screen.getByRole('button', { name: /Publish Notice/i });
+    const submitBtn = screen.getByRole('button', { name: /Publish Announcement/i });
     fireEvent.click(submitBtn);
 
     expect(screen.getByText(/Announcement headline must be at least 5 characters long/i)).toBeInTheDocument();
@@ -155,6 +179,121 @@ describe('AdminAnnouncementsPage Component', () => {
 
     await waitFor(() => {
       expect(deleteSpy).toHaveBeenCalledWith(1);
+    });
+  });
+
+  it('supports selection-based bold formatting, live preview, and editing an announcement', async () => {
+    const updateSpy = vi.spyOn(apiClient, 'updateAnnouncement').mockResolvedValue({
+      ...mockAnnouncements[0],
+      title: 'Updated Clean-Up Notice',
+      content: 'Garbage collection scheduled for <strong>Monday</strong> will resume.',
+    });
+
+    render(<AdminAnnouncementsPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Compose Notice/i }));
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Barangay Sabang Clean-Up Drive/i), {
+      target: { value: 'Collection Notice' },
+    });
+
+    const editor = screen.getByRole('textbox', { name: /Full Content & Instructions/i });
+    editor.textContent = 'Garbage collection scheduled for Monday will resume.';
+    fireEvent.input(editor);
+
+    // Select only "Monday" using DOM Range API and click Bold toolbar button
+    const textNode = editor.firstChild as Text;
+    const mondayIndex = (textNode.textContent ?? '').indexOf('Monday');
+    const range = document.createRange();
+    range.setStart(textNode, mondayIndex);
+    range.setEnd(textNode, mondayIndex + 'Monday'.length);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    fireEvent.click(screen.getByRole('button', { name: /^Bold$/i }));
+
+    await waitFor(() => {
+      const preview = screen.getByLabelText('Announcement live preview');
+      const strongEl = preview.querySelector('strong');
+      expect(strongEl?.textContent).toBe('Monday');
+      expect(preview.textContent).toContain('Garbage collection scheduled for Monday will resume.');
+    });
+
+    // Close and verify Edit flow loads existing notice into modal
+    fireEvent.click(screen.getByRole('button', { name: /Cancel/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Clean-Up Drive this Saturday')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTitle(/Edit announcement/i));
+    expect(screen.getByText('Edit Barangay Notice')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Barangay Sabang Clean-Up Drive/i), {
+      target: { value: 'Updated Clean-Up Notice' },
+    });
+    const editEditor = screen.getByRole('textbox', { name: /Full Content & Instructions/i });
+    editEditor.innerHTML = 'Garbage collection scheduled for <strong>Monday</strong> will resume.';
+    fireEvent.input(editEditor);
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(1, expect.objectContaining({
+        title: 'Updated Clean-Up Notice',
+        content: 'Garbage collection scheduled for <strong>Monday</strong> will resume.',
+      }));
+    });
+  });
+
+  it('displays creator attribution, archived creator badge, and restores archived announcements cleanly', async () => {
+    vi.spyOn(apiClient, 'getAnnouncements')
+      .mockResolvedValueOnce({
+        items: [
+          {
+            ...mockAnnouncements[0],
+            creator_role: 'Barangay Staff',
+            creator_account_status: 'ARCHIVED',
+            last_editor_name: 'Barangay Captain Admin',
+            last_editor_role: 'Barangay Administrator',
+          },
+        ],
+        total: 1,
+        counts: { published: 1, pinned: 1, emergency: 0, archived: 1 },
+      })
+      .mockResolvedValue({
+        items: [
+          {
+            ...mockAnnouncements[0],
+            id: 9,
+            title: 'Archived Notice Sample',
+            is_active: false,
+            is_public: false,
+            creator_role: 'Barangay Staff',
+            creator_account_status: 'ARCHIVED',
+          },
+        ],
+        total: 1,
+        counts: { published: 1, pinned: 1, emergency: 0, archived: 1 },
+      });
+
+    const restoreSpy = vi.spyOn(apiClient, 'restoreAnnouncement').mockResolvedValue({
+      ...mockAnnouncements[0],
+      id: 9,
+      is_active: true,
+      is_public: false,
+    });
+
+    render(<AdminAnnouncementsPage />);
+
+    expect(await screen.findByText('Archived account')).toBeInTheDocument();
+    expect(screen.getByText('Barangay Staff')).toBeInTheDocument();
+    expect(screen.getByText(/Last updated by Barangay Captain Admin/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Archived \(1\)/i }));
+    expect(await screen.findByText('Archived Notice Sample')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Restore/i }));
+    await waitFor(() => {
+      expect(restoreSpy).toHaveBeenCalledWith(9);
     });
   });
 });

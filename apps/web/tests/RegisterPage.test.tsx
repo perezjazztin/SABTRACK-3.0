@@ -138,15 +138,35 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
     fireEvent.blur(email);
     expect(email).toHaveAccessibleDescription('Enter a valid email address.');
     fireEvent.change(email, { target: { value: 'juan.delacruz@sabtrack.local' } });
-    fireEvent.change(screen.getByLabelText(/Purok \/ Barangay Zone/i), {
-      target: { value: '1' },
-    });
+    // Dependent dropdowns: Sector 2 filters to Sector 2 subdivisions (not Sector 1's Centro)
+    const sectorSelect = screen.getByLabelText(/Purok \/ Sector/i);
+    const streetSelect = screen.getByLabelText(/Street or subdivision/i);
+    expect(streetSelect).toBeDisabled();
+    fireEvent.change(sectorSelect, { target: { value: '3' } });
+    expect(streetSelect).not.toBeDisabled();
+    expect(screen.getByRole('option', { name: 'Monte Claro' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Centro' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Specific residential address/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Your selected area will personalize your collection schedules and waste reporting/i)).toBeInTheDocument();
+
+    // Direct submit without street selection is blocked
     fireEvent.change(screen.getByLabelText(/^Password$/i), {
       target: { value: 'ValidResidentPass2026!' },
     });
     fireEvent.change(screen.getByLabelText(/^Confirm password$/i), {
       target: { value: 'ValidResidentPass2026!' },
     });
+    expect(screen.getByRole('button', { name: /Proceed to Final Verification/i })).toBeDisabled();
+    fireEvent.submit(streetSelect.closest('form')!);
+    expect(screen.getByRole('alert')).toHaveTextContent('Please select your street or subdivision.');
+
+    // Switching to Main Thoroughfare (1) auto-selects General Luna St., or selecting Monte Claro in Sector 2 works
+    fireEvent.change(streetSelect, { target: { value: 'Monte Claro' } });
+    fireEvent.change(sectorSelect, { target: { value: '1' } });
+    expect(streetSelect).toHaveValue('General Luna St.');
+    fireEvent.change(sectorSelect, { target: { value: '3' } });
+    expect(streetSelect).toHaveValue('');
+    fireEvent.change(streetSelect, { target: { value: 'Monte Claro' } });
 
     // Proceed to review and check that it shows the submitted values.
     fireEvent.click(screen.getByRole('button', { name: /Proceed to Final Verification/i }));
@@ -158,7 +178,8 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
       );
     });
 
-    expect(screen.getByTestId('final-verification-section')).toHaveTextContent('Purok 1 - Zone North');
+    expect(screen.getByTestId('final-verification-section')).toHaveTextContent('Sector 2 (Tuesday & Friday)');
+    expect(screen.getByTestId('final-verification-section')).toHaveTextContent('Monte Claro');
     expect(screen.queryByDisplayValue('ValidResidentPass2026!')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Create Resident Account/i })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: /Edit personal info/i }));
@@ -180,7 +201,8 @@ describe('RegisterPage Component with Integrated Identity Verification', () => {
         email: 'juan.delacruz@sabtrack.local',
         full_name: 'JUAN DELA CRUZ',
         password: 'ValidResidentPass2026!',
-        area_id: 1,
+        area_id: 3,
+        residential_location: 'Monte Claro',
         resident_id_num: 'SAB-2026-0912',
         verification_token: 'valid_token_0842',
       });

@@ -139,6 +139,7 @@ def test_report_submission_and_status_updates_notify_correct_roles_without_mutat
             "category": "UNCOLLECTED_GARBAGE",
             "title": "Uncollected Waste at Purok 1",
             "description": "Overflowing waste bags blocking sidewalk.",
+            "incident_location": "General Luna St.",
             "location_text": "Purok 1 Main Road",
             "photo_url": "https://example.com/evidence.jpg",
         },

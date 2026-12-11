@@ -7,13 +7,14 @@ export interface RealtimeSyncOptions {
   entity?: 'reports' | 'announcements' | 'schedules' | 'claims' | 'initiatives' | 'notifications' | '*';
   intervalMs?: number;
   enabled?: boolean;
+  websocket?: boolean;
 }
 
 export function useRealtimeSync(
   onSync: () => void | Promise<void>,
   options: RealtimeSyncOptions = {}
 ) {
-  const { entity = '*', intervalMs = 2000, enabled = true } = options;
+  const { entity = '*', intervalMs = 2000, enabled = true, websocket = true } = options;
   const onSyncRef = useRef(onSync);
   onSyncRef.current = onSync;
 
@@ -75,7 +76,7 @@ export function useRealtimeSync(
       }
     };
 
-    if (!SAME_ORIGIN_API) connectWs();
+    if (websocket && !SAME_ORIGIN_API) connectWs();
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
@@ -101,5 +102,5 @@ export function useRealtimeSync(
         ws.close();
       }
     };
-  }, [entity, intervalMs, enabled]);
+  }, [entity, intervalMs, enabled, websocket]);
 }

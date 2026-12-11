@@ -3,7 +3,13 @@ import re
 import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from app.core.security import UserRole
+from app.core.pagination import PageInfo
+from app.core.security import (
+    PASSWORD_MAX_LENGTH,
+    PASSWORD_MIN_LENGTH,
+    UserRole,
+    validate_password_policy,
+)
 
 
 # Schema for handling login credentials submitted via POST /auth/login.
@@ -21,7 +27,16 @@ class UserRead(BaseModel):
     full_name: str
     role: UserRole
     area_id: int | None = None
+    area_name: str | None = None
+    residential_location: str | None = None
     is_active: bool
+    is_archived: bool = False
+    archived_at: datetime | None = None
+    archived_by_name: str | None = None
+    archive_reason: str | None = None
+    restored_at: datetime | None = None
+    restored_by_name: str | None = None
+    restore_reason: str | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -29,6 +44,13 @@ class UserRead(BaseModel):
 
 class SessionUserRead(UserRead):
     display_name: str | None = None
+
+
+class ResidentialLocationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    area_id: int = Field(..., ge=1)
+    residential_location: str = Field(..., min_length=1, max_length=120)
 
 
 # Response returned upon successful authentication containing user profile, active permissions, and CSRF token.
@@ -86,19 +108,30 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     """Payload to set a new password using a valid reset token."""
     token: str = Field(..., min_length=16, max_length=255)
-    new_password: str = Field(..., min_length=8, max_length=128)
+    new_password: str = Field(..., min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password_policy(cls, value: str) -> str:
+        return validate_password_policy(value)
 
 
 # Schema for creating/registering a new resident or staff user.
 class UserCreate(BaseModel):
     """Payload to provision a new user account."""
     email: str = Field(..., max_length=255)
-    password: str = Field(..., min_length=8, max_length=128)
+    password: str = Field(..., min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
     full_name: str = Field(..., min_length=2, max_length=150)
     role: UserRole = Field(default=UserRole.RESIDENT)
     area_id: int | None = Field(default=None)
+    residential_location: str | None = Field(default=None, max_length=120)
     resident_id_num: str | None = Field(default=None, max_length=50)
     verification_token: str | None = Field(default=None, description="Signed single-use identity verification token")
+
+    @field_validator("password")
+    @classmethod
+    def check_password_policy(cls, value: str) -> str:
+        return validate_password_policy(value)
 
 
 # Schema for toggling active account status.
@@ -113,8 +146,54 @@ class UserRoleUpdate(BaseModel):
     role: UserRole
 
 
+# Payload requiring administrative remarks for account archival or restoration.
+class UserLifecycleReasonRequest(BaseModel):
+    """Administrative reason required when archiving or restoring an account."""
+    reason: str = Field(..., min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def require_non_empty_reason(cls, value: str) -> str:
+        clean = value.strip()
+        if len(clean) < 3:
+            raise ValueError("Please provide a valid administrative reason (at least 3 characters).")
+        return clean
+
+
+class UserContributionSummary(BaseModel):
+    """Historical operational record counts linked to an account."""
+    announcements_count: int = 0
+    reports_submitted_count: int = 0
+    report_status_changes_count: int = 0
+    claims_submitted_count: int = 0
+    claims_reviewed_count: int = 0
+    advisories_created_count: int = 0
+    points_ledger_count: int = 0
+    redemptions_submitted_count: int = 0
+    redemptions_reviewed_count: int = 0
+    article_awards_count: int = 0
+    has_protected_records: bool = False
+
+
+class UserAuditEntryRead(BaseModel):
+    """Lifecycle audit log entry recorded for account governance actions."""
+    id: int
+    event_type: str
+    actor_name: str | None = None
+    details: str | None = None
+    created_at: datetime
+
+
+class UserDetailRead(UserRead):
+    """Detailed account profile with historical contributions and lifecycle audit trail."""
+    contributions: UserContributionSummary
+    audit_trail: list[UserAuditEntryRead] = []
+
+
 # Response schema for paginated or listed user directory results.
 class UserListResponse(BaseModel):
     """Paginated or filtered list of user accounts."""
     items: list[UserRead]
     total: int
+    pagination: PageInfo | None = None
+    counts: dict[str, int] | None = None

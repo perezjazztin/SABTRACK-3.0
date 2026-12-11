@@ -12,6 +12,7 @@ from typing import Optional
 
 from app.core.config import settings
 from app.core.logging import logger
+from app.modules.announcements.sanitizer import render_safe_email_html
 
 
 # Resilient notification service supporting live SMTP delivery and offline dev file simulation.
@@ -627,7 +628,7 @@ class EmailService:
         greeting_name = escape(recipient_name or "Concerned Resident")
         clean_title = title.strip()
         safe_title = escape(clean_title)
-        safe_content = escape(content.strip()).replace("\n", "<br>")
+        safe_content = render_safe_email_html(content)
         safe_author = escape(author_name or "Barangay Official")
         cat_upper = category.upper()
 

@@ -43,6 +43,7 @@ from app.modules.analytics.schemas import (
 )
 from app.modules.areas.models import Area
 from app.modules.gamification.models import (
+    CORRECTION_TYPES,
     ClaimStatus,
     Initiative,
     ParticipationClaim,
@@ -338,8 +339,13 @@ class AnalyticsService:
             area_dow_counts[r.area_id][dow] += 1
 
             loc_clean = (r.location_text or "").strip()
-            if loc_clean:
-                loc_key = (loc_clean, r.area_id)
+            inc_clean = (getattr(r, "incident_location", None) or "").strip()
+            if inc_clean and loc_clean and inc_clean.casefold() not in loc_clean.casefold():
+                loc_display = f"{inc_clean} — {loc_clean}"
+            else:
+                loc_display = loc_clean or inc_clean
+            if loc_display:
+                loc_key = (loc_display, r.area_id)
                 location_counts[loc_key] = location_counts.get(loc_key, 0) + 1
                 if st in OPEN_STATUS_VALUES and r.disposition is None:
                     location_open_counts[loc_key] = location_open_counts.get(loc_key, 0) + 1
@@ -566,10 +572,12 @@ class AnalyticsService:
             and (end_bound is None or _to_ph_date(l.created_at) <= end_bound)
         ]
         unique_participants = len(
-            {c.resident_id for c in claims_filtered} | {l.resident_id for l in ledger_filtered}
+            {c.resident_id for c in claims_filtered}
+            | {l.resident_id for l in ledger_filtered if l.transaction_type not in CORRECTION_TYPES}
         )
         points_sum = sum(l.points for l in ledger_filtered)
         points_awarded_sum = 0
+        points_corrected_sum = 0
         points_redeemed_net = 0
         ledger_by_type: Dict[str, List[int]] = {}
         for l in ledger_filtered:
@@ -580,6 +588,8 @@ class AnalyticsService:
             ledger_by_type[t_name][1] += int(l.points)
             if t_name in ("REWARD_REDEMPTION", "REWARD_REFUND"):
                 points_redeemed_net += -int(l.points)
+            elif l.transaction_type in CORRECTION_TYPES:
+                points_corrected_sum += int(l.points)
             elif int(l.points) > 0:
                 points_awarded_sum += int(l.points)
 
@@ -649,6 +659,8 @@ class AnalyticsService:
             claim_approval_rate_pct=claim_approval_rate,
             claim_rejection_rate_pct=claim_rejection_rate,
             total_points_awarded=int(points_awarded_sum),
+            total_points_corrected=points_corrected_sum,
+            net_points_awarded=points_awarded_sum + points_corrected_sum,
             total_points_redeemed=int(points_redeemed_net),
             total_points_distributed=int(points_sum),
             active_initiatives_count=active_initiatives,

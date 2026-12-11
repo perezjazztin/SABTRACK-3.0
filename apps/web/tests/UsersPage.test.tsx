@@ -150,26 +150,31 @@ describe('AdminUsersPage Component', () => {
     expect(getUsersSpy).not.toHaveBeenCalled();
   });
 
-  it('allows Admin to deactivate and delete user accounts with confirmation', async () => {
+  it('allows Admin to deactivate, archive with remarks, and prevent self-lockout', async () => {
     vi.spyOn(apiClient, 'getUsers').mockResolvedValue(mockUsersData);
     const mockUpdateStatus = vi.spyOn(apiClient, 'updateUserStatus').mockResolvedValue({
       ...mockUsersData.items[1],
       is_active: false,
     });
-    const mockDeleteUser = vi.spyOn(apiClient, 'deleteUser').mockResolvedValue({
-      message: 'User account deleted successfully.',
-      id: 1,
+    const mockArchiveUser = vi.spyOn(apiClient, 'archiveUser').mockResolvedValue({
+      ...mockUsersData.items[2],
+      is_active: false,
+      is_archived: true,
+      archive_reason: 'Account inactive and replaced',
     });
 
     render(<AdminUsersPage />);
 
     await waitFor(() => {
-      expect(screen.getAllByText('Deactivate').length).toBe(2);
+      expect(screen.getAllByRole('button', { name: 'Deactivate' }).length).toBe(2);
     });
 
-    // Deactivate active staff account (first Deactivate belongs to self and is disabled)
+    // Self Deactivate / Archive buttons are disabled for signed-in admin
     const deactivateButtons = screen.getAllByRole('button', { name: 'Deactivate' });
     expect(deactivateButtons[0]).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Archive Barangay Captain Admin' })).toBeDisabled();
+
+    // Deactivate active staff account
     fireEvent.click(deactivateButtons[1]);
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -179,18 +184,90 @@ describe('AdminUsersPage Component', () => {
       expect(mockUpdateStatus).toHaveBeenCalledWith(2, false);
     });
 
-    // Delete resident account
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Citizen Resident' }));
-    await waitFor(() => {
-      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    // Archive resident account requires non-empty administrative reason
+    fireEvent.click(screen.getByRole('button', { name: 'Archive Citizen Resident' }));
+    expect(await screen.findByText('Archive account?')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Existing announcements, operational activities, and necessary historical records will be preserved\./i),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Archival Reason \/ Administrative Remarks/i), {
+      target: { value: '   ' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Account' }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Archive/i }));
+    expect(await screen.findByText(/Please provide an administrative reason/i)).toBeInTheDocument();
+    expect(mockArchiveUser).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/Archival Reason \/ Administrative Remarks/i), {
+      target: { value: 'Account inactive and replaced' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Archive/i }));
     await waitFor(() => {
-      expect(mockDeleteUser).toHaveBeenCalledWith(1);
+      expect(mockArchiveUser).toHaveBeenCalledWith(1, 'Account inactive and replaced');
+    });
+  });
+
+  it('displays Archived view, restores eligible archived accounts, and protects accounts with historical records', async () => {
+    const archivedItem = {
+      ...mockUsersData.items[1],
+      is_active: false,
+      is_archived: true,
+      archive_reason: 'Term ended',
+      archived_by_name: 'Barangay Captain Admin',
+      archived_at: new Date().toISOString(),
+    };
+    const getUsersSpy = vi.spyOn(apiClient, 'getUsers').mockResolvedValue({
+      items: [archivedItem],
+      total: 1,
+      counts: { residents: 0, personnel: 0, deactivated: 0, archived: 1 },
+    });
+    vi.spyOn(apiClient, 'getUserDetail').mockResolvedValue({
+      ...archivedItem,
+      contributions: {
+        announcements_count: 2,
+        reports_submitted_count: 0,
+        report_status_changes_count: 3,
+        claims_submitted_count: 0,
+        claims_reviewed_count: 1,
+        advisories_created_count: 0,
+        points_ledger_count: 0,
+        redemptions_submitted_count: 0,
+        redemptions_reviewed_count: 0,
+        article_awards_count: 0,
+        has_protected_records: true,
+      },
+      audit_trail: [],
+    });
+    const restoreSpy = vi.spyOn(apiClient, 'restoreUser').mockResolvedValue({
+      ...archivedItem,
+      is_archived: false,
+      is_active: true,
     });
 
-    // Self-delete button is disabled for the signed-in admin
-    expect(screen.getByRole('button', { name: 'Delete Barangay Captain Admin' })).toBeDisabled();
+    render(<AdminUsersPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Archived/i }));
+    await waitFor(() => {
+      expect(getUsersSpy).toHaveBeenCalledWith(expect.objectContaining({ lifecycle: 'ARCHIVED' }));
+    });
+
+    // Inspect contributions modal shows protected status and omits dangerous permanent deletion button
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect Kagawad Staff Officer' }));
+    expect(await screen.findByText(/Protected historical records exist/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Permanently Delete Unused Account/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Close$/i }));
+
+    // Restore requires mandatory remarks
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Kagawad Staff Officer' }));
+    expect(await screen.findByText('Restore archived account?')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Restoration Reason \/ Remarks/i), {
+      target: { value: 'Reappointed to review duty' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Restore Account/i }));
+
+    await waitFor(() => {
+      expect(restoreSpy).toHaveBeenCalledWith(2, 'Reappointed to review duty');
+    });
   });
 
   it('resets role filter to ALL when navigating from ?role=RESIDENT to /admin/users (All Accounts)', async () => {

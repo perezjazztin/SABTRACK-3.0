@@ -111,5 +111,5 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     );
   }
 
-  return <>{children}</>;
+  return <React.Fragment key={`${user.id}:${user.role}`}>{children}</React.Fragment>;
 };

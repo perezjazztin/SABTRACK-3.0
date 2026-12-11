@@ -3,7 +3,12 @@
 import { useState } from 'react';
 import { ImageOff } from 'lucide-react';
 
-export function EvidenceThumbnail({ src, alt }: { src: string; alt: string }) {
+export function EvidenceThumbnail({ src, alt, onLoad, onError }: {
+  src: string;
+  alt: string;
+  onLoad?: () => void;
+  onError?: () => void;
+}) {
   const [failedSrc, setFailedSrc] = useState('');
   if (src === failedSrc) {
     return (
@@ -14,5 +19,7 @@ export function EvidenceThumbnail({ src, alt }: { src: string; alt: string }) {
   }
 
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt={alt} crossOrigin="use-credentials" onError={() => setFailedSrc(src)} className="h-full w-full object-cover transition-transform group-hover:scale-105" />;
+  return <img src={src} alt={alt} crossOrigin="use-credentials" onLoad={onLoad}
+    onError={() => { setFailedSrc(src); onError?.(); }}
+    className="h-full w-full object-cover transition-transform group-hover:scale-105" />;
 }

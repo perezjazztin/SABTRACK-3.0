@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { Header } from '@/components/Header';
 import * as authContext from '@/lib/auth-context';
@@ -17,6 +17,66 @@ vi.mock('next/navigation', () => ({
 describe('Header Component Navigation & Role Isolation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPathname = '/';
+  });
+
+  it('opens Public Services after Contact and supports Escape, outside press, and link selection', () => {
+    vi.spyOn(authContext, 'useAuth').mockReturnValue({
+      user: null, isAuthenticated: false, loading: false, login: vi.fn(),
+      register: vi.fn(), logout: vi.fn(), hasRole: vi.fn(), hasPermission: vi.fn(), refreshSession: vi.fn(),
+    });
+    render(<Header />);
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    const trigger = within(nav).getByRole('button', { name: 'Public Services' });
+    expect(Array.from(nav.querySelectorAll('[data-nav]'), (item) => item.textContent))
+      .toEqual(['Home', 'How it works', 'About', 'Contact', 'Public Services']);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(trigger);
+    const schedules = within(nav).getByRole('link', { name: 'Collection Schedules' });
+    expect(schedules).toHaveAttribute('href', '/collection-schedules');
+    schedules.focus();
+    fireEvent.keyDown(schedules, { key: 'Escape' });
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(trigger);
+    fireEvent.pointerDown(document.body);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(trigger);
+    const announcements = within(nav).getByRole('link', { name: 'Announcements' });
+    expect(announcements).toHaveAttribute('href', '/announcements');
+    fireEvent.click(announcements);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('marks the current service in mobile navigation and links back to the landing sections', () => {
+    mockPathname = '/announcements/42';
+    vi.spyOn(authContext, 'useAuth').mockReturnValue({
+      user: null, isAuthenticated: false, loading: false, login: vi.fn(),
+      register: vi.fn(), logout: vi.fn(), hasRole: vi.fn(), hasPermission: vi.fn(), refreshSession: vi.fn(),
+    });
+    render(<Header />);
+    const toggle = screen.getByRole('button', { name: 'Toggle navigation menu' });
+    fireEvent.click(toggle);
+    const mobile = within(document.getElementById('mobile-menu')!);
+    expect(mobile.getByRole('link', { name: 'Announcements' })).toHaveAttribute('aria-current', 'page');
+    expect(mobile.getByRole('link', { name: 'Collection Schedules' })).toHaveAttribute('href', '/collection-schedules');
+    expect(mobile.getByRole('link', { name: 'Contact' })).toHaveAttribute('href', '/#contact');
+    fireEvent.keyDown(toggle, { key: 'Escape' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it.each(['/login', '/register'])('shows the public navigation and service links on %s', (path) => {
+    mockPathname = path;
+    vi.spyOn(authContext, 'useAuth').mockReturnValue({
+      user: null, isAuthenticated: false, loading: false, login: vi.fn(),
+      logout: vi.fn(), hasRole: vi.fn(), hasPermission: vi.fn(), refreshSession: vi.fn(),
+    });
+    render(<Header />);
+    const primary = within(screen.getByRole('navigation', { name: 'Primary' }));
+    fireEvent.click(primary.getByRole('button', { name: 'Public Services' }));
+    expect(primary.getByRole('link', { name: 'Collection Schedules' })).toHaveAttribute('href', '/collection-schedules');
+    expect(primary.getByRole('link', { name: 'Announcements' })).toHaveAttribute('href', '/announcements');
+    expect(primary.getByRole('link', { name: 'Contact' })).toHaveAttribute('href', '/#contact');
   });
 
   it('renders HOME, ABOUT, CONTACT US, and LOGIN when user is NOT logged in', () => {

@@ -137,6 +137,8 @@ class EngagementMetrics(BaseModel):
     claim_approval_rate_pct: Optional[float] = None
     claim_rejection_rate_pct: Optional[float] = None
     total_points_awarded: int = 0
+    total_points_corrected: int = 0
+    net_points_awarded: int = 0
     total_points_redeemed: int = 0
     total_points_distributed: int
     active_initiatives_count: int

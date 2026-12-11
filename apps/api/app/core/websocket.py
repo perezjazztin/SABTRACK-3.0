@@ -21,11 +21,12 @@ class ConnectionManager:
         *,
         user_id: Optional[int] = None,
         role: Optional[str] = None,
+        session_id: Optional[int] = None,
     ) -> None:
         self._loop = asyncio.get_running_loop()
         await websocket.accept()
         self.active_connections.append(websocket)
-        self.connection_meta[websocket] = {"user_id": user_id, "role": role}
+        self.connection_meta[websocket] = {"user_id": user_id, "role": role, "session_id": session_id}
         logger.info(
             "WebSocket client connected (user_id=%s). Active connections: %d",
             user_id,
@@ -72,6 +73,23 @@ class ConnectionManager:
         ]
         await self._send_to_sockets(targets, data)
 
+    async def _close_sessions(self, session_ids: set[int]) -> None:
+        sockets = [
+            socket for socket, meta in self.connection_meta.items()
+            if meta.get("session_id") in session_ids
+        ]
+        for socket in sockets:
+            self.disconnect(socket)
+            try:
+                await socket.close(code=1008)
+            except RuntimeError:
+                pass  # The browser may already have disconnected.
+
+    def close_sessions_sync(self, session_ids: Iterable[int]) -> None:
+        session_ids = set(session_ids)
+        if session_ids and self.active_connections:
+            self._dispatch_async(self._close_sessions(session_ids))
+
     def _dispatch_async(self, coro: Any) -> None:
         if self._loop and self._loop.is_running():
             asyncio.run_coroutine_threadsafe(coro, self._loop)
@@ -86,11 +104,19 @@ class ConnectionManager:
                 logger.debug("WebSocket sync dispatch skipped: %s", exc)
 
     # Dispatches WebSocket broadcasts safely from synchronous contexts or background worker threads.
-    def broadcast_sync(self, data: Dict[str, Any]) -> None:
+    def broadcast_sync(self, data: Dict[str, Any], *, authenticated_only: bool = False) -> None:
         """Thread-safe synchronous broadcast dispatch for standard route handlers."""
         if not self.active_connections:
             return
-        self._dispatch_async(self.broadcast(data))
+        if authenticated_only:
+            sockets = [
+                socket for socket in self.active_connections
+                if self.connection_meta.get(socket, {}).get("user_id") is not None
+            ]
+            if sockets:
+                self._dispatch_async(self._send_to_sockets(sockets, data))
+        else:
+            self._dispatch_async(self.broadcast(data))
 
     # Dispatches user-scoped WebSocket notifications safely from synchronous route handlers.
     def send_to_users_sync(self, user_ids: Iterable[int], data: Dict[str, Any]) -> None:

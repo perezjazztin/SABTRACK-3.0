@@ -12,7 +12,7 @@ import {
   getSchedules,
   getLeaderboard,
 } from '@/lib/api-client';
-import { WasteReport, ReportStatus } from '@/types/reports';
+import { ReportStatus, ReportListResponse } from '@/types/reports';
 import { ResidentPointsSummary, LeaderboardEntry } from '@/types/gamification';
 import { ScheduleItem } from '@/types/schedules';
 import { AnnouncementItem } from '@/types/announcements';
@@ -402,7 +402,8 @@ export default function ResidentDashboard() {
   const now = useNow();
   const [loading, setLoading] = useState(true);
   const [syncedAt, setSyncedAt] = useState<Date | null>(null);
-  const [reports, setReports] = useState<WasteReport[]>([]);
+  const [reportFeed, setReportFeed] = useState<ReportListResponse | null>(null);
+  const reports = reportFeed?.items ?? [];
   const [pointsSummary, setPointsSummary] = useState<ResidentPointsSummary | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
@@ -413,9 +414,9 @@ export default function ResidentDashboard() {
     if (!silent) setLoading(true);
     try {
       const [reportsRes, pointsRes, announcementsRes, schedulesRes, boardRes] = await Promise.allSettled([
-        getMyReports(), getMyPointsSummary(), getAnnouncements(), getSchedules(), getLeaderboard(),
+        getMyReports({ page: 1, pageSize: 3 }), getMyPointsSummary(), getAnnouncements(undefined, { page: 1, pageSize: 3 }), getSchedules(), getLeaderboard(),
       ]);
-      if (reportsRes.status === 'fulfilled') setReports(reportsRes.value.items || []);
+      if (reportsRes.status === 'fulfilled') setReportFeed(reportsRes.value);
       if (pointsRes.status === 'fulfilled') setPointsSummary(pointsRes.value);
       if (announcementsRes.status === 'fulfilled') setAnnouncements(announcementsRes.value.items || []);
       if (schedulesRes.status === 'fulfilled') setSchedules(schedulesRes.value.items || []);
@@ -430,7 +431,9 @@ export default function ResidentDashboard() {
   useRealtimeSync(() => loadDashboardData(true), { entity: '*' });
 
   /* derived */
-  const activeReports = reports.filter((r) => ['SUBMITTED', 'IN_PROGRESS', 'UNDER_REVIEW'].includes(r.status));
+  const counts = reportFeed?.status_counts;
+  const activeCount = counts ? (counts.SUBMITTED ?? 0) + (counts.IN_PROGRESS ?? 0) + (counts.UNDER_REVIEW ?? 0)
+    : reports.filter((r) => ['SUBMITTED', 'IN_PROGRESS', 'UNDER_REVIEW'].includes(r.status)).length;
   const recentReports = reports.slice(0, 3);
   const recentAnnouncements = announcements.slice(0, 3);
 
@@ -591,7 +594,7 @@ export default function ResidentDashboard() {
       {/* ===== ROW 2: reports (7) | leaderboard (5) ===== */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className={`${CARD} flex flex-col lg:col-span-7`}>
-          <SectionHead icon={FileText} title="My recent reports" href="/resident/reports" linkLabel={`View all (${reports.length})`} badge={activeReports.length > 0 ? `${activeReports.length} active` : undefined} />
+          <SectionHead icon={FileText} title="My recent reports" href="/resident/reports" linkLabel={`View all (${reportFeed?.total ?? 0})`} badge={activeCount > 0 ? `${activeCount} active` : undefined} />
 
           {loading && reports.length === 0 ? (
             <div className="space-y-3"><Skeleton className="h-28" /><Skeleton className="h-28" /></div>
@@ -626,7 +629,7 @@ export default function ResidentDashboard() {
                     </div>
                     <div className="my-3.5"><ReportProgress status={report.status} /></div>
                     <div className="flex items-center justify-between text-[11px] text-slate-500">
-                      <span className="flex min-w-0 items-center gap-1.5"><MapPin className="h-3.5 w-3.5 flex-shrink-0 text-slate-400" /><span className="truncate">{report.location_text}</span></span>
+                      <span className="flex min-w-0 items-center gap-1.5"><MapPin className="h-3.5 w-3.5 flex-shrink-0 text-slate-400" /><span className="truncate">{report.incident_location ? `${report.incident_location} · ${report.location_text}` : report.location_text}</span></span>
                       <span className="ml-3 flex flex-shrink-0 items-center gap-1.5"><Clock className="h-3.5 w-3.5 text-slate-400" />{timeAgo(report.created_at)}</span>
                     </div>
                   </div>

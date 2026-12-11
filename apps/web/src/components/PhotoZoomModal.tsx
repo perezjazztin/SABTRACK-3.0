@@ -19,6 +19,7 @@ export interface PhotoZoomModalProps {
   title?: string;
   subtitle?: string;
   sample?: boolean;
+  sampleLabel?: string;
 }
 
 // Full-screen modal allowing staff and residents to inspect evidence photos with pan and zoom controls.
@@ -30,10 +31,13 @@ export function PhotoZoomModal({
   title = 'Incident Evidence Photo',
   subtitle,
   sample = false,
+  sampleLabel = 'Sample evidence',
 }: PhotoZoomModalProps) {
   // Stores zoom magnification level between 1x and 3x.
   const [zoom, setZoom] = useState<number>(1);
   const [hasError, setHasError] = useState<boolean>(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const viewport = useRef<HTMLDivElement>(null);
 
   // Reset state whenever modal is opened with a new image
@@ -41,6 +45,7 @@ export function PhotoZoomModal({
     if (isOpen) {
       setZoom(1);
       setHasError(false);
+      setHasLoaded(false);
     }
   }, [isOpen, imageUrl]);
 
@@ -125,7 +130,7 @@ export function PhotoZoomModal({
                 </h3>
                 <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                   <ShieldCheck className="w-3 h-3" />
-                  {sample ? 'Sample evidence' : 'RA 10173 Sanitized'}
+                  {sample ? sampleLabel : 'RA 10173 Sanitized'}
                 </span>
               </div>
               {subtitle && (
@@ -200,14 +205,24 @@ export function PhotoZoomModal({
               <Camera className="w-10 h-10 mx-auto text-slate-600 mb-2" />
               <p className="text-sm font-semibold text-slate-300">Unable to load evidence photo</p>
               <p className="text-xs text-slate-500">The file might still be processing or unavailable.</p>
+              <button
+                type="button"
+                className="rounded-lg bg-slate-800 px-3 py-1.5 text-slate-200 hover:bg-slate-700"
+                onClick={() => { setAttempt((value) => value + 1); setHasError(false); setHasLoaded(false); }}
+              >
+                Retry photo
+              </button>
             </div>
           ) : (
             <div className="m-auto p-4">
+              {!hasLoaded && <p role="status" className="text-center text-sm text-slate-300">Loading evidence photo…</p>}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
+                key={attempt}
                 src={imageUrl}
                 alt={altText}
                 crossOrigin="use-credentials"
+                onLoad={() => setHasLoaded(true)}
                 onError={() => setHasError(true)}
                 onClick={handleToggleZoom}
                 style={{ zoom, maxWidth: 'calc(100cqw - 2rem)' }}

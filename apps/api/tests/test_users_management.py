@@ -2,7 +2,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from app.core.config import settings
-from app.modules.identity.models import User
+from app.modules.identity.models import User, SecurityAuditLog
+from sqlalchemy import select
 from tests.conftest import TestingSessionLocal, TEST_PASSWORD
 
 
@@ -14,6 +15,27 @@ def _login(client: TestClient, email: str, password: str = "TestSecretPassword12
     csrf_token = data["csrf_token"]
     session_cookie = res.cookies.get(settings.SESSION_COOKIE_NAME)
     return csrf_token, session_cookie
+
+
+def test_role_change_revokes_target_sessions_and_records_actor(client: TestClient, db_session):
+    _, original_session = _login(client, "resident@sabtrack.test")
+    resident = db_session.scalar(select(User).where(User.email == "resident@sabtrack.test"))
+    resident_id = resident.id
+    csrf, admin_session = _login(client, "admin@sabtrack.test")
+
+    response = client.patch(
+        f"/api/v1/users/{resident_id}/role", json={"role": "BARANGAY_STAFF"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert response.status_code == 200
+    assert client.get("/api/v1/auth/me", cookies={settings.SESSION_COOKIE_NAME: original_session}).status_code == 401
+    assert client.get("/api/v1/auth/me", cookies={settings.SESSION_COOKIE_NAME: admin_session}).status_code == 200
+
+    audit = db_session.scalar(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "USER_ROLE_UPDATED"))
+    assert audit.actor_id != resident_id
+    assert audit.details == f"User #{resident_id}: RESIDENT -> BARANGAY_STAFF"
+    _login(client, "resident@sabtrack.test")
+    assert client.get("/api/v1/auth/me").json()["user"]["role"] == "BARANGAY_STAFF"
 
 
 def test_admin_can_list_users_with_filters(client: TestClient):

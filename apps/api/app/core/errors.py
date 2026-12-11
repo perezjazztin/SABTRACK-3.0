@@ -11,6 +11,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException) 
     """Handles standard HTTP exceptions with structured response format."""
     return JSONResponse(
         status_code=exc.status_code,
+        headers=exc.headers,
         content={
             "error": {
                 "code": f"HTTP_{exc.status_code}",

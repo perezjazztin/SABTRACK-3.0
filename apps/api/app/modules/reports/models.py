@@ -67,7 +67,7 @@ class Report(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     resident_id: Mapped[int] = mapped_column(
         Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -87,6 +87,11 @@ class Report(Base):
     location_text: Mapped[str] = mapped_column(
         String(255),
         nullable=False,
+    )
+    incident_location: Mapped[Optional[str]] = mapped_column(
+        String(120),
+        nullable=True,
+        index=True,
     )
     area_id: Mapped[Optional[int]] = mapped_column(
         Integer,
@@ -183,10 +188,10 @@ class ReportStatusHistory(Base):
         String(50),
         nullable=False,
     )
-    changed_by_user_id: Mapped[int] = mapped_column(
+    changed_by_user_id: Mapped[Optional[int]] = mapped_column(
         Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     remarks: Mapped[Optional[str]] = mapped_column(
         Text,

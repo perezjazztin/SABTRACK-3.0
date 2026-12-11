@@ -1,7 +1,7 @@
 import re
 import uuid
 from typing import List, Optional
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from app.modules.notifications.service import email_service
 from app.modules.notifications.user_notifications import (
     create_notifications_for_users,
@@ -13,13 +13,14 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.deps import get_current_user, require_permission, verify_csrf
-from app.core.security import Permission, UserRole, hash_token
+from app.core.deps import disable_cache, get_current_user, require_permission, verify_csrf
+from app.core.security import Permission, UserRole
 from app.core.logging import logger
 from app.core.websocket import ws_manager
-from app.modules.identity.models import Session as SessionModel, User
+from app.modules.identity.models import User
 from app.modules.areas.models import Area
-from app.modules.schedules.models import Schedule
+from app.modules.public_services.schemas import PublicVisibility
+from app.modules.schedules.models import DayOfWeek, Schedule, ScheduleAdvisory
 from app.modules.schedules.schemas import (
     ScheduleCreate,
     ScheduleUpdate,
@@ -42,7 +43,7 @@ from app.modules.schedules.service import (
     subscribe_schedule_reminder,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(disable_cache)])
 
 _REMINDER_EMAIL_PATTERN = re.compile(
     r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@"
@@ -55,6 +56,7 @@ _REMINDER_EMAIL_PATTERN = re.compile(
     "",
     response_model=ScheduleListResponse,
     summary="List active collection schedules",
+    dependencies=[Depends(get_current_user)],
 )
 def list_schedules_endpoint(
     area_id: Optional[int] = Query(None, description="Filter by operational area/purok ID"),
@@ -62,7 +64,8 @@ def list_schedules_endpoint(
     db: Session = Depends(get_db),
 ):
     """Retrieve all recurring collection schedules, filterable by area or day."""
-    items = get_schedules(db, area_id=area_id, day_of_week=day_of_week, active_only=True)
+    day = list(DayOfWeek)[day_of_week] if day_of_week is not None else None
+    items = get_schedules(db, area_id=area_id, day_of_week=day, active_only=True)
     return ScheduleListResponse(items=items, total=len(items))
 
 
@@ -99,7 +102,7 @@ def create_schedule_endpoint(
             title=f"New Collection Schedule: {schedule.day_of_week.value.title()}",
             message=f"{schedule.area_name or 'Barangay Sabang'} · {schedule.waste_type.value.replace('_', ' ').title()} ({schedule.start_time} - {schedule.end_time})",
         )
-        ws_manager.broadcast_sync({"type": "SCHEDULE_CREATED", "entity": "schedules"})
+        ws_manager.broadcast_sync({"type": "SCHEDULE_CREATED", "entity": "schedules"}, authenticated_only=True)
         return schedule
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -120,7 +123,7 @@ def update_schedule_endpoint(
 ):
     """Update an existing collection timetable entry. Requires `schedules:manage` permission."""
     try:
-        schedule = update_schedule(db, schedule_id, payload)
+        schedule, operational_change = update_schedule(db, schedule_id, payload)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
@@ -129,6 +132,10 @@ def update_schedule_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Schedule with ID {schedule_id} not found.",
         )
+    if not operational_change:
+        ws_manager.broadcast_sync({"type": "SCHEDULE_VISIBILITY_UPDATED", "entity": "schedules"}, authenticated_only=True)
+        return schedule
+
     recipient_ids = get_active_user_ids_by_roles(
         db,
         [UserRole.RESIDENT, UserRole.BARANGAY_STAFF],
@@ -147,7 +154,7 @@ def update_schedule_endpoint(
         title=f"Schedule Updated: {schedule.day_of_week.value.title()}",
         message=f"{schedule.area_name or 'Barangay Sabang'} · {schedule.waste_type.value.replace('_', ' ').title()} ({schedule.start_time} - {schedule.end_time})",
     )
-    ws_manager.broadcast_sync({"type": "SCHEDULE_UPDATED", "entity": "schedules", "id": schedule_id})
+    ws_manager.broadcast_sync({"type": "SCHEDULE_UPDATED", "entity": "schedules", "id": schedule_id}, authenticated_only=True)
     return schedule
 
 
@@ -186,7 +193,7 @@ def delete_schedule_endpoint(
         title="Collection Schedule Updated",
         message=f"Collection timetable slot #{schedule_id} was deactivated.",
     )
-    ws_manager.broadcast_sync({"type": "SCHEDULE_DEACTIVATED", "entity": "schedules", "id": schedule_id})
+    ws_manager.broadcast_sync({"type": "SCHEDULE_DEACTIVATED", "entity": "schedules", "id": schedule_id}, authenticated_only=True)
     return {"message": "Schedule deactivated successfully", "id": schedule_id}
 
 
@@ -195,26 +202,18 @@ def delete_schedule_endpoint(
     response_model=ScheduleNotificationResponse,
     status_code=status.HTTP_200_OK,
     summary="Subscribe to email reminders for a collection schedule",
+    dependencies=[Depends(verify_csrf)],
 )
 def subscribe_schedule_notification_endpoint(
     schedule_id: int,
     payload: ScheduleNotificationRequest,
-    request: Request,
     db: Session = Depends(get_db),
+    session_user: User = Depends(get_current_user),
 ):
     """Register an email address to receive collection day reminders for a schedule slot."""
     target_email = payload.email.strip().lower() if payload.email and payload.email.strip() else None
 
-    # Resolve authenticated session user once for email fallback and subscription ownership
-    session_user = None
-    raw_token = request.cookies.get(settings.SESSION_COOKIE_NAME)
-    if raw_token:
-        token_hash = hash_token(raw_token)
-        sess = db.scalar(select(SessionModel).where(SessionModel.session_id_hash == token_hash))
-        if sess and sess.user and sess.user.is_active:
-            session_user = sess.user
-
-    if not target_email and session_user:
+    if not target_email:
         target_email = session_user.email.strip().lower()
 
     if not target_email:
@@ -237,15 +236,13 @@ def subscribe_schedule_notification_endpoint(
         )
 
     area_name = schedule.area.name if schedule.area else "All Barangay Sectors"
-    resident_name = session_user.full_name if session_user else None
-    user_id = session_user.id if session_user else None
 
     _, reminder_stage, target_date, confirmation_processed = subscribe_schedule_reminder(
         db=db,
         schedule=schedule,
         recipient_email=target_email,
-        user_id=user_id,
-        resident_name=resident_name,
+        user_id=session_user.id,
+        resident_name=session_user.full_name,
     )
 
     logger.info(
@@ -286,6 +283,7 @@ def subscribe_schedule_notification_endpoint(
     "/advisories",
     response_model=AdvisoryListResponse,
     summary="List active collection delay/suspension advisories",
+    dependencies=[Depends(get_current_user)],
 )
 def list_advisories_endpoint(
     area_id: Optional[int] = Query(None, description="Filter by area ID"),
@@ -371,11 +369,30 @@ def create_advisory_endpoint(
             title=advisory.title,
             message=advisory.message[:240],
         )
-        ws_manager.broadcast_sync({"type": "ADVISORY_BROADCAST", "entity": "schedules", "id": advisory.id})
+        ws_manager.broadcast_sync({"type": "ADVISORY_BROADCAST", "entity": "schedules", "id": advisory.id}, authenticated_only=True)
         _queue_advisory_emails(db, background_tasks, recipient_ids, advisory, is_cancelled=False)
         return advisory
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.patch(
+    "/advisories/{advisory_id}/public-visibility",
+    response_model=PublicVisibility,
+    dependencies=[Depends(verify_csrf), Depends(require_permission(Permission.SCHEDULES_MANAGE))],
+)
+def set_advisory_public_visibility(
+    advisory_id: int,
+    payload: PublicVisibility,
+    db: Session = Depends(get_db),
+):
+    advisory = db.get(ScheduleAdvisory, advisory_id)
+    if advisory is None or not advisory.is_active:
+        raise HTTPException(status_code=404, detail="Active collection advisory not found.")
+    advisory.is_public = payload.is_public
+    db.commit()
+    ws_manager.broadcast_sync({"type": "ADVISORY_VISIBILITY_UPDATED", "entity": "schedules"}, authenticated_only=True)
+    return payload
 
 
 @router.delete(
@@ -421,12 +438,12 @@ def delete_advisory_endpoint(
         title=f"Advisory Removed: {advisory.title}",
         message=f"{advisory.area_name or 'Barangay-wide'} · This route advisory has been cleared.",
     )
-    ws_manager.broadcast_sync({"type": "ADVISORY_DEACTIVATED", "entity": "schedules", "id": advisory_id})
+    ws_manager.broadcast_sync({"type": "ADVISORY_DEACTIVATED", "entity": "schedules", "id": advisory_id}, authenticated_only=True)
     _queue_advisory_emails(db, background_tasks, recipient_ids, advisory, is_cancelled=True)
     return {"message": "Route advisory removed successfully", "id": advisory_id}
 
 
-@router.get("/areas", summary="List operational areas for scheduling")
+@router.get("/areas", summary="List operational areas for scheduling", dependencies=[Depends(get_current_user)])
 def list_schedule_areas_endpoint(db: Session = Depends(get_db)):
     """Retrieve all active barangay areas/puroks."""
     areas = db.scalars(select(Area).where(Area.is_active == True).order_by(Area.name)).all()

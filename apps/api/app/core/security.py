@@ -1,9 +1,13 @@
 import hashlib
+import re
 import secrets
 from enum import Enum
 from typing import Set
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
+
+PASSWORD_MIN_LENGTH = 6
+PASSWORD_MAX_LENGTH = 128
 
 # Argon2id password hasher configured with memory cost (64MB) and time cost for secure hashing.
 _ph = PasswordHasher(
@@ -77,6 +81,29 @@ ROLE_PERMISSIONS: dict[UserRole, Set[Permission]] = {
 def has_permission(role: UserRole, permission: Permission) -> bool:
     """Verifies whether a given role holds the specified permission."""
     return permission in ROLE_PERMISSIONS.get(role, set())
+
+
+# Validates password creation and reset against SABTRACK's minimum composition policy.
+def validate_password_policy(password: str) -> str:
+    """Enforces minimum password length and character composition without echoing the password."""
+    if not isinstance(password, str):
+        raise ValueError("Password must be a text string.")
+    if len(password) > PASSWORD_MAX_LENGTH:
+        raise ValueError(f"Password must be {PASSWORD_MAX_LENGTH} characters or fewer.")
+
+    missing: list[str] = []
+    if len(password) < PASSWORD_MIN_LENGTH:
+        missing.append(f"at least {PASSWORD_MIN_LENGTH} characters")
+    if not re.search(r"[A-Z]", password):
+        missing.append("at least one uppercase letter")
+    if not re.search(r"[a-z]", password):
+        missing.append("at least one lowercase letter")
+    if not re.search(r"[0-9]", password):
+        missing.append("at least one number")
+
+    if missing:
+        raise ValueError(f"Password must include {', '.join(missing)}.")
+    return password
 
 
 # Produces a secure Argon2id cryptographic hash string from a plaintext password.

@@ -18,7 +18,9 @@ export type TransactionType =
   | 'CIVIC_BONUS'
   | 'REWARD_REDEMPTION'
   | 'REWARD_REFUND'
-  | 'ARTICLE_READ_AWARD';
+  | 'ARTICLE_READ_AWARD'
+  | 'POINTS_ADJUSTMENT'
+  | 'POINTS_REVOCATION';
 
 export interface ArticleReadingStatus {
   completed_article_ids: string[];
@@ -85,6 +87,7 @@ export interface ClaimItem {
   activity_title: string;
   description: string;
   evidence_url?: string | null;
+  evidence_is_demo?: boolean;
   activity_type: ClaimActivityType;
   points_requested: number;
   status: ClaimStatus;
@@ -99,10 +102,40 @@ export interface PointsLedgerItem {
   points: number;
   transaction_type: TransactionType;
   description: string;
+  original_award_id?: number | null;
   created_at: string;
 }
 
+export interface PointsAward extends PointsLedgerItem {
+  resident_id: number;
+  resident_name: string;
+}
+
+export interface AwardCorrection extends PointsLedgerItem {
+  effective_award_before: number;
+  corrected_entitlement: number;
+  correction_reason: string;
+  correction_actor_id: number | null;
+  correction_actor_name: string;
+}
+
+export interface PointsAwardDetail extends PointsAward {
+  effective_award: number;
+  available_balance: number;
+  max_entitlement: number;
+  corrections: AwardCorrection[];
+}
+
+export interface AwardCorrectionPayload {
+  action: 'adjust' | 'revoke';
+  corrected_entitlement?: number;
+  reason: string;
+  request_id: string;
+  expected_correction_id: number | null;
+}
+
 export interface ResidentPointsSummary {
+  pending_claims_count?: number;
   total_points: number;
   tier: string;
   verified_activities_count: number;
@@ -151,8 +184,20 @@ export interface RewardItem {
   stock_quantity: number;
   image_url?: string | null;
   is_active: boolean;
+  is_available?: boolean;
+  archived_at?: string | null;
   is_demo_data: boolean;
   created_at: string;
+}
+
+export interface RewardUpdate {
+  name: string;
+  description: string;
+  points_required: number;
+  stock_quantity?: number;
+  expected_stock_quantity?: number;
+  is_active: boolean;
+  is_available: boolean;
 }
 
 export interface RedemptionRequest {

@@ -22,7 +22,8 @@ describe('ResidentSchedulesPage', () => {
         full_name: 'Faith Valencia',
         role: 'RESIDENT',
         is_active: true,
-        area_id: 1,
+        area_id: 3,
+        residential_location: 'Monte Claro',
         created_at: '2026-10-25T00:00:00Z',
       },
       permissions: [],
@@ -172,6 +173,20 @@ describe('ResidentSchedulesPage', () => {
     });
 
     expect(await screen.findByText(message)).toBeInTheDocument();
+    if (!confirmationSent) {
+      const dialog = screen.getByRole('dialog', { name: /Collection reminder/i });
+      const retryButton = within(dialog).getByRole('button', { name: 'Retry confirmation email' });
+      for (const callCount of [2, 3]) {
+        fireEvent.click(retryButton);
+        await waitFor(() => {
+          expect(notifyMock).toHaveBeenCalledTimes(callCount);
+          expect(notifyMock).toHaveBeenLastCalledWith(101, 'resident.test@sabtrack.local');
+          expect(retryButton).toBeEnabled();
+        });
+      }
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+      expect(dialog).not.toBeInTheDocument();
+    }
   });
 
   it('can toggle between Table View and Card Grid view', async () => {
@@ -214,5 +229,45 @@ describe('ResidentSchedulesPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Show all sectors/i }));
     expect(screen.getByRole('heading', { name: /Barangay Sabang.*All sectors/i })).toBeInTheDocument();
+  });
+
+  it('defaults to updated saved residential location and ignores legacy localStorage overrides', async () => {
+    window.localStorage.setItem(
+      'sabtrack_resident_profile_prefs:1',
+      JSON.stringify({ streetAddress: 'General Luna St.' })
+    );
+    const { rerender } = render(<ResidentSchedulesPage />);
+    await waitFor(() => expect(screen.getByRole('table')).toBeInTheDocument());
+    expect(screen.getByLabelText(/Your street or subdivision/i)).toHaveValue('Monte Claro');
+    expect(screen.getByText(/Defaulting to your saved residential area \(Monte Claro\)/i)).toBeInTheDocument();
+
+    // Temporary browsing does not alter saved area indicator
+    fireEvent.change(screen.getByLabelText(/Your street or subdivision/i), { target: { value: 'General Luna St.' } });
+    expect(screen.getByText(/your saved residential area remains Monte Claro/i)).toBeInTheDocument();
+
+    // Simulate Profile update to Centro (Sector 1)
+    vi.mocked(authContext.useAuth).mockReturnValue({
+      user: {
+        id: 1,
+        email: 'resident.test@sabtrack.local',
+        full_name: 'Faith Valencia',
+        role: 'RESIDENT',
+        is_active: true,
+        area_id: 2,
+        residential_location: 'Centro',
+        created_at: '2026-10-25T00:00:00Z',
+      },
+      permissions: [],
+      error: null,
+      isAuthenticated: true,
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+      hasRole: vi.fn(),
+      hasPermission: vi.fn(),
+      refreshSession: vi.fn(),
+    });
+    rerender(<ResidentSchedulesPage />);
+    expect(screen.getByLabelText(/Your street or subdivision/i)).toHaveValue('Centro');
   });
 });

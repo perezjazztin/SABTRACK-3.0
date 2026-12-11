@@ -142,6 +142,8 @@ export interface EngagementMetrics {
   claim_approval_rate_pct: number | null;
   claim_rejection_rate_pct: number | null;
   total_points_awarded?: number;
+  total_points_corrected?: number;
+  net_points_awarded?: number;
   total_points_redeemed?: number;
   total_points_distributed: number;
   active_initiatives_count: number;

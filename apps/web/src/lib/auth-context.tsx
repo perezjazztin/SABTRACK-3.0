@@ -9,13 +9,12 @@ import {
   getMe as apiGetMe,
   ApiClientError,
 } from '@/lib/api-client';
-
-const AUTH_SYNC_STORAGE_KEY = 'sabtrack_auth_sync';
+import { AUTH_SYNC_STORAGE_KEY } from '@/lib/session-sync';
 
 function broadcastAuthSync(): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage?.setItem(AUTH_SYNC_STORAGE_KEY, String(Date.now()));
+    window.localStorage?.setItem(AUTH_SYNC_STORAGE_KEY, `${Date.now()}-${Math.random()}`);
   } catch {
     // Storage access may be restricted in sandboxed environments
   }
@@ -79,6 +78,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         prev.id === data.user.id &&
         prev.role === data.user.role &&
         prev.display_name === data.user.display_name &&
+        prev.area_id === data.user.area_id &&
+        prev.area_name === data.user.area_name &&
+        prev.residential_location === data.user.residential_location &&
         prev.is_active === data.user.is_active
           ? prev
           : data.user
@@ -122,7 +124,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     const handleStorage = (e: StorageEvent) => {
       if (e.key === AUTH_SYNC_STORAGE_KEY) {
-        void syncSession();
+        void checkSession(true);
       }
     };
     const handleFocusOrVisible = () => {
@@ -137,7 +139,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     const handlePageShow = (e: PageTransitionEvent) => {
       if (e.persisted) {
-        void syncSession();
+        void checkSession(true);
       }
     };
     const handlePopState = () => {
@@ -159,7 +161,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('sabtrack:unauthorized', handleUnauthorized);
       document.removeEventListener('visibilitychange', handleFocusOrVisible);
     };
-  }, [syncSession]);
+  }, [checkSession, syncSession]);
 
   const login = async (credentials: LoginCredentials): Promise<User> => {
     authMutation.current = true;
@@ -297,4 +299,8 @@ export function useAuth(): AuthContextType {
     throw new Error('useAuth must be used within an AuthProvider');
   }
   return context;
+}
+
+export function useOptionalAuth(): AuthContextType | null {
+  return useContext(AuthContext) ?? null;
 }

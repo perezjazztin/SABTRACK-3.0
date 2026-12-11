@@ -5,7 +5,7 @@ from typing import Optional, List
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import select, and_, func, desc
+from sqlalchemy import String, cast, select, and_, func, desc, or_, update
 from sqlalchemy.exc import IntegrityError
 
 from app.modules.gamification.models import (
@@ -20,6 +20,7 @@ from app.modules.gamification.models import (
     ClaimStatus,
     RedemptionStatus,
     TransactionType,
+    AWARD_TYPES,
 )
 from app.modules.gamification.schemas import (
     InitiativeCreate,
@@ -39,10 +40,38 @@ from app.modules.gamification.schemas import (
     ArticleReadingStatus,
     AwarenessHeartbeatResponse,
     AwarenessStatusResponse,
+    AwardRead,
+    AwardDetail,
+    AwardCorrectionPayload,
+    AwardCorrectionRead,
+    RewardUpdate,
 )
-from app.modules.identity.models import User
+from app.modules.identity.models import SecurityAuditLog, User
+from app.modules.gamification.demo_evidence import is_demo_claim_photo
+from app.modules.gamification.evidence import claim_evidence_fields, validate_claim_photo
+from app.modules.notifications.user_notifications import create_notifications_for_users
 from app.modules.reports.models import Report, ReportStatus
 from app.core.security import UserRole
+from app.core.pagination import PageResponse, paginate
+
+
+def _lock_row(db: Session, model, row_id: int):
+    # SQLite ignores FOR UPDATE. Acquire its write lock before reading mutable state.
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(model).where(model.id == row_id).values(id=model.id))
+    # Eager relationships can add outer joins. Lock only the requested table.
+    return db.scalar(
+        select(model)
+        .where(model.id == row_id)
+        .with_for_update(of=model)
+        .execution_options(populate_existing=True)
+    )
+
+
+def _points_balance(db: Session, resident_id: int) -> int:
+    return db.scalar(
+        select(func.coalesce(func.sum(PointsLedger.points), 0)).where(PointsLedger.resident_id == resident_id)
+    ) or 0
 
 
 DEFAULT_REWARDS = [
@@ -224,7 +253,7 @@ def open_article_reading_session(
     ):
         raise ValueError("This article is not eligible for a reading reward.")
 
-    resident = db.scalar(select(User).where(User.id == resident_id).with_for_update())
+    resident = _lock_row(db, User, resident_id)
     if not resident:
         raise ValueError("Resident is not available.")
 
@@ -280,7 +309,7 @@ def complete_article_reading(
     resident_id: int,
     session_id: UUID,
 ) -> ArticleReadingCompletion:
-    resident = db.scalar(select(User).where(User.id == resident_id).with_for_update())
+    resident = _lock_row(db, User, resident_id)
     if not resident:
         raise ValueError("Invalid or unavailable article reading session.")
 
@@ -392,7 +421,7 @@ def record_awareness_heartbeat(
     ):
         raise ValueError(f"Unknown awareness resource: {resource_id}")
 
-    resident = db.scalar(select(User).where(User.id == resident_id).with_for_update())
+    resident = _lock_row(db, User, resident_id)
     if not resident:
         raise ValueError("Resident not found.")
 
@@ -526,6 +555,9 @@ def create_initiative(db: Session, payload: InitiativeCreate) -> InitiativeRead:
 
 
 def submit_claim(db: Session, resident_id: int, payload: ClaimCreate) -> ClaimRead:
+    evidence_url = (payload.evidence_url or "").strip() or None
+    if evidence_url:
+        validate_claim_photo(db, evidence_url, resident_id)
     initiative_title = None
     points = payload.points_requested
     if payload.initiative_id:
@@ -539,11 +571,11 @@ def submit_claim(db: Session, resident_id: int, payload: ClaimCreate) -> ClaimRe
         initiative_id=payload.initiative_id,
         activity_title=payload.activity_title,
         description=payload.description,
-        evidence_url=payload.evidence_url,
+        evidence_url=evidence_url,
         activity_type=payload.activity_type,
         points_requested=points,
         status=ClaimStatus.PENDING,
-        is_demo_data=True,
+        is_demo_data=False,
     )
     db.add(claim)
     db.commit()
@@ -559,7 +591,7 @@ def submit_claim(db: Session, resident_id: int, payload: ClaimCreate) -> ClaimRe
         initiative_title=initiative_title,
         activity_title=claim.activity_title,
         description=claim.description,
-        evidence_url=claim.evidence_url,
+        **claim_evidence_fields(claim),
         activity_type=claim.activity_type,
         points_requested=claim.points_requested,
         status=claim.status,
@@ -571,7 +603,12 @@ def get_claims(
     db: Session,
     resident_id: Optional[int] = None,
     status: Optional[ClaimStatus] = None,
-) -> List[ClaimRead]:
+    search: str | None = None,
+    paging: tuple[int, int] | None = None,
+    limit: int | None = None,
+    completed_only: bool = False,
+    sort: str = "newest",
+) -> List[ClaimRead] | PageResponse[ClaimRead]:
     stmt = (
         select(ParticipationClaim)
         .options(
@@ -579,19 +616,34 @@ def get_claims(
             joinedload(ParticipationClaim.initiative),
             joinedload(ParticipationClaim.reviewer),
         )
-        .order_by(desc(ParticipationClaim.created_at))
     )
+    if sort == "oldest":
+        stmt = stmt.order_by(ParticipationClaim.created_at.asc(), ParticipationClaim.id.asc())
+    elif sort == "recently_reviewed":
+        stmt = stmt.order_by(func.coalesce(ParticipationClaim.reviewed_at, ParticipationClaim.created_at).desc(), ParticipationClaim.id.desc())
+    else:
+        stmt = stmt.order_by(ParticipationClaim.created_at.desc(), ParticipationClaim.id.desc())
 
     filters = []
     if resident_id is not None:
         filters.append(ParticipationClaim.resident_id == resident_id)
     if status is not None:
         filters.append(ParticipationClaim.status == status)
+    if completed_only:
+        filters.append(ParticipationClaim.status.in_([ClaimStatus.APPROVED, ClaimStatus.REJECTED]))
+    if search and (term := search.strip()):
+        filters.append(or_(
+            ParticipationClaim.resident.has(User.full_name.icontains(term, autoescape=True)),
+            ParticipationClaim.activity_title.icontains(term, autoescape=True),
+            ParticipationClaim.description.icontains(term, autoescape=True),
+            cast(ParticipationClaim.activity_type, String).icontains(term, autoescape=True),
+        ))
 
     if filters:
         stmt = stmt.where(and_(*filters))
 
-    results = db.scalars(stmt).all()
+    stmt, info = paginate(db, stmt, paging)
+    results = db.scalars(stmt.limit(limit) if limit is not None else stmt).all()
     items = []
     for c in results:
         items.append(
@@ -603,7 +655,7 @@ def get_claims(
                 initiative_title=c.initiative.title if c.initiative else None,
                 activity_title=c.activity_title,
                 description=c.description,
-                evidence_url=c.evidence_url,
+                **claim_evidence_fields(c),
                 activity_type=c.activity_type,
                 points_requested=c.points_requested,
                 status=c.status,
@@ -613,7 +665,16 @@ def get_claims(
                 created_at=c.created_at,
             )
         )
-    return items
+    if not info:
+        return items
+    counts = None
+    if resident_id is None:
+        counts = {
+            state.value: count for state, count in db.execute(
+                select(ParticipationClaim.status, func.count()).group_by(ParticipationClaim.status)
+            )
+        }
+    return PageResponse(items=items, total=info.total, pagination=info, counts=counts)
 
 
 def _has_task_award(db: Session, resident_id: int, task_key: str) -> bool:
@@ -653,7 +714,9 @@ def review_claim(
         raise ValueError("Segregation claims have a fixed 25-point award; custom points are not allowed.")
 
     if payload.status == ClaimStatus.APPROVED:
-        db.scalar(select(User).where(User.id == claim.resident_id).with_for_update())
+        if claim.evidence_url:
+            validate_claim_photo(db, claim.evidence_url, claim.resident_id, demo=is_demo_claim_photo(claim))
+        _lock_row(db, User, claim.resident_id)
 
     reviewer = db.scalar(select(User).where(User.id == reviewer_id))
     now = datetime.now(timezone.utc)
@@ -718,7 +781,7 @@ def review_claim(
         initiative_title=claim.initiative.title if claim.initiative else None,
         activity_title=claim.activity_title,
         description=claim.description,
-        evidence_url=claim.evidence_url,
+        **claim_evidence_fields(claim),
         activity_type=claim.activity_type,
         points_requested=claim.points_requested,
         status=claim.status,
@@ -733,7 +796,7 @@ def award_verified_report(db: Session, report: Report) -> None:
     if report.disposition is not None or not report.civic_task_eligible or report.status != ReportStatus.RESOLVED:
         return
 
-    db.scalar(select(User).where(User.id == report.resident_id).with_for_update())
+    _lock_row(db, User, report.resident_id)
     now = datetime.now(timezone.utc)
 
     if not _has_task_award(db, report.resident_id, "first_report"):
@@ -777,11 +840,7 @@ def award_verified_report(db: Session, report: Report) -> None:
 
 
 def get_resident_points_summary(db: Session, resident_id: int) -> ResidentPointsSummary:
-    total = db.scalar(
-        select(func.coalesce(func.sum(PointsLedger.points), 0)).where(
-            PointsLedger.resident_id == resident_id
-        )
-    ) or 0
+    total = _points_balance(db, resident_id)
 
     verified_count = db.scalar(
         select(func.count(ParticipationClaim.id)).where(
@@ -802,20 +861,173 @@ def get_resident_points_summary(db: Session, resident_id: int) -> ResidentPoints
     ledger_records = db.scalars(
         select(PointsLedger)
         .where(PointsLedger.resident_id == resident_id)
-        .order_by(desc(PointsLedger.created_at))
+        .order_by(desc(PointsLedger.created_at), PointsLedger.id.desc())
         .limit(20)
     ).all()
     ledger_history = [PointsLedgerRead.model_validate(rec) for rec in ledger_records]
 
-    claims = get_claims(db, resident_id=resident_id)
+    claims = get_claims(db, resident_id=resident_id, limit=10)
+    pending_claims_count = db.scalar(select(func.count()).select_from(ParticipationClaim).where(
+        ParticipationClaim.resident_id == resident_id, ParticipationClaim.status == ClaimStatus.PENDING,
+    )) or 0
 
     return ResidentPointsSummary(
         total_points=int(total),
         tier=tier,
         verified_activities_count=int(verified_count),
         ledger_history=ledger_history,
-        recent_claims=claims[:10],
+        recent_claims=claims,
+        pending_claims_count=pending_claims_count,
     )
+
+
+def list_awards(db: Session, paging: tuple[int, int], search: str | None) -> PageResponse[AwardRead]:
+    stmt = (
+        select(PointsLedger)
+        .join(PointsLedger.resident)
+        .options(joinedload(PointsLedger.resident))
+        .where(PointsLedger.transaction_type.in_(AWARD_TYPES), PointsLedger.points > 0)
+        .order_by(PointsLedger.id.desc())
+    )
+    if search and (term := search.strip()):
+        stmt = stmt.where(or_(
+            User.full_name.icontains(term, autoescape=True),
+            PointsLedger.description.icontains(term, autoescape=True),
+            cast(PointsLedger.id, String) == term,
+        ))
+    stmt, info = paginate(db, stmt, paging)
+    return PageResponse(
+        items=[_award_read(award) for award in db.scalars(stmt)],
+        total=info.total,
+        pagination=info,
+    )
+
+
+def _get_award(db: Session, award_id: int) -> PointsLedger:
+    award = db.get(PointsLedger, award_id)
+    if not award or award.transaction_type not in AWARD_TYPES or award.points <= 0:
+        raise ValueError("Eligible points award not found.")
+    return award
+
+
+def _award_read(award: PointsLedger) -> AwardRead:
+    return AwardRead(
+        **PointsLedgerRead.model_validate(award).model_dump(),
+        resident_id=award.resident_id,
+        resident_name=award.resident.full_name,
+    )
+
+
+def _award_limit(award: PointsLedger) -> int:
+    claim = award.claim
+    if award.transaction_type != TransactionType.CLAIM_AWARD or claim is None:
+        return min(award.points, 500)
+    if claim.activity_type == ClaimActivityType.SEGREGATION:
+        return 25
+    return min(claim.initiative.points_reward if claim.initiative else claim.points_requested, 500)
+
+
+def _correction_rows(db: Session, award_id: int) -> list[PointsLedger]:
+    return list(db.scalars(
+        select(PointsLedger).where(PointsLedger.original_award_id == award_id).order_by(PointsLedger.id)
+    ))
+
+
+def _correction_read(entry: PointsLedger) -> AwardCorrectionRead:
+    return AwardCorrectionRead(
+        **PointsLedgerRead.model_validate(entry).model_dump(),
+        effective_award_before=entry.effective_award_before,
+        corrected_entitlement=entry.effective_award_before + entry.points,
+        correction_reason=entry.correction_reason,
+        correction_actor_id=entry.correction_actor_id,
+        correction_actor_name=entry.correction_actor_name,
+    )
+
+
+def get_award_detail(db: Session, award_id: int) -> AwardDetail:
+    award = _get_award(db, award_id)
+    corrections = _correction_rows(db, award.id)
+    effective = award.points + sum(row.points for row in corrections)
+    return AwardDetail(
+        **_award_read(award).model_dump(),
+        effective_award=effective,
+        available_balance=_points_balance(db, award.resident_id),
+        max_entitlement=min(500, max(effective, _award_limit(award))),
+        corrections=[_correction_read(row) for row in corrections],
+    )
+
+
+class CorrectionConflict(ValueError):
+    pass
+
+
+def correct_award(
+    db: Session, award_id: int, actor: User, payload: AwardCorrectionPayload,
+) -> tuple[AwardCorrectionRead, bool]:
+    award = _get_award(db, award_id)
+    _lock_row(db, User, award.resident_id)
+    corrections = _correction_rows(db, award.id)
+    revoke = payload.action == "revoke"
+    target = 0 if revoke else payload.corrected_entitlement
+    kind = TransactionType.POINTS_REVOCATION if revoke else TransactionType.POINTS_ADJUSTMENT
+    for row in corrections:
+        if row.correction_request_id == payload.request_id:
+            result = _correction_read(row)
+            if (result.corrected_entitlement, result.transaction_type, result.correction_reason,
+                    result.correction_actor_id) != (target, kind, payload.reason, actor.id):
+                raise CorrectionConflict("This correction request ID has already been used.")
+            db.rollback()
+            return result, False
+
+    latest_id = corrections[-1].id if corrections else None
+    if payload.expected_correction_id != latest_id:
+        raise CorrectionConflict("This award changed. Reopen its details before submitting another correction.")
+    effective = award.points + sum(row.points for row in corrections)
+    if effective == 0:
+        raise CorrectionConflict("This award has already been fully revoked.")
+    if not revoke and target > effective and target > _award_limit(award):
+        raise ValueError("The corrected entitlement exceeds the authorized award limit.")
+    delta = target - effective
+    if delta == 0:
+        raise ValueError("Enter an entitlement different from the current effective award.")
+    resulting_balance = _points_balance(db, award.resident_id) + delta
+    if resulting_balance < 0:
+        raise ValueError("Insufficient available SAB-Points for this correction. Further review is required.")
+
+    explanation = (
+        "A previous SAB-Points award was revoked following an administrative review." if revoke
+        else "A previous SAB-Points award was adjusted following an administrative review."
+    )
+    entry = PointsLedger(
+        resident_id=award.resident_id,
+        points=delta,
+        transaction_type=kind,
+        claim_id=award.claim_id,
+        original_award_id=award.id,
+        correction_request_id=payload.request_id,
+        effective_award_before=effective,
+        correction_reason=payload.reason,
+        correction_actor_id=actor.id,
+        correction_actor_name=actor.full_name,
+        description=explanation,
+    )
+    db.add(entry)
+    db.flush()
+    db.add(SecurityAuditLog(
+        actor_id=actor.id,
+        event_type=kind.value,
+        details=f"Ledger correction #{entry.id} for award #{award.id}, resident #{award.resident_id}: {delta:+d} points.",
+    ))
+    create_notifications_for_users(
+        db, [award.resident_id], module="points", sub_key="history", event_type=kind.value,
+        entity_type="points_ledger", entity_id=entry.id, dedup_key=f"ledger:{entry.id}",
+        title=f"SAB-Points {'revoked' if revoke else 'adjusted'} ({delta:+d} points)",
+        message=f"{explanation} Your available balance is {resulting_balance} points.",
+        commit=False,
+    )
+    result = _correction_read(entry)
+    db.commit()
+    return result, True
 
 
 # ---------------------------------------------------------------------------
@@ -826,37 +1038,73 @@ def get_reward_items(db: Session, active_only: bool = True) -> List[RewardItemRe
     ensure_default_rewards(db)
     stmt = select(RewardItem).order_by(RewardItem.points_required)
     if active_only:
-        stmt = stmt.where(RewardItem.is_active == True)
+        stmt = stmt.where(RewardItem.is_active.is_(True), RewardItem.archived_at.is_(None))
     results = db.scalars(stmt).all()
     return [RewardItemRead.model_validate(r) for r in results]
 
 
-def redeem_reward(db: Session, resident_id: int, reward_id: int) -> RedemptionRequestRead:
-    ensure_default_rewards(db)
-    resident = db.scalar(
-        select(User).where(User.id == resident_id).with_for_update()
-    )
-    if not resident:
-        raise ValueError(f"Resident {resident_id} is not available for redemption.")
+class RewardConflict(ValueError):
+    pass
 
-    reward = db.scalar(
-        select(RewardItem).where(RewardItem.id == reward_id).with_for_update()
-    )
-    if not reward or not reward.is_active or reward.stock_quantity <= 0:
-        raise ValueError(f"Reward item {reward_id} is not available for redemption.")
 
-    current_balance = db.scalar(
-        select(func.coalesce(func.sum(PointsLedger.points), 0)).where(
-            PointsLedger.resident_id == resident_id
-        )
-    ) or 0
-    if current_balance < reward.points_required:
+def manage_reward(
+    db: Session, reward_id: int, actor_id: int, action: str, payload: RewardUpdate | None = None,
+) -> RewardItemRead:
+    reward = _lock_row(db, RewardItem, reward_id)
+    if reward is None:
+        raise ValueError("Reward not found.")
+    if action == "restore":
+        if reward.archived_at is None:
+            raise RewardConflict("This reward is already restored.")
+        reward.archived_at = None
+    elif reward.archived_at is not None:
+        raise RewardConflict("Restore this reward before changing it.")
+    elif action == "archive":
+        reward.archived_at = datetime.now(timezone.utc)
+    else:
+        if payload.stock_quantity is not None and payload.expected_stock_quantity != reward.stock_quantity:
+            raise RewardConflict("Stock changed while you were editing. Reopen the reward and try again.")
+        for field, value in payload.model_dump(exclude={"expected_stock_quantity"}, exclude_none=True).items():
+            setattr(reward, field, value)
+
+    db.add(SecurityAuditLog(
+        actor_id=actor_id, event_type=f"REWARD_{action.upper()}",
+        details=f"Reward #{reward.id} ({reward.name}), {reward.points_required} points, {reward.stock_quantity} in stock.",
+    ))
+    result = RewardItemRead.model_validate(reward)
+    db.commit()
+    return result
+
+
+def _lock_redemption_reward(
+    db: Session, resident_id: int, reward_id: int, expected_points_required: int | None,
+) -> tuple[User, RewardItem]:
+    resident = _lock_row(db, User, resident_id)
+    if not resident or not resident.is_active or resident.is_archived or resident.role != UserRole.RESIDENT:
+        raise ValueError("Resident is not available for redemption.")
+    reward = _lock_row(db, RewardItem, reward_id)
+    if not reward or not reward.is_active or reward.archived_at is not None or not reward.is_available:
+        raise ValueError("This reward is unavailable for redemption.")
+    if reward.stock_quantity <= 0:
+        raise ValueError("This reward is out of stock and is not available for redemption.")
+    if reward.points_required <= 0:
+        raise ValueError("This reward is unavailable for redemption.")
+    if expected_points_required is not None and reward.points_required != expected_points_required:
+        raise ValueError("This reward’s points cost changed. Check the catalog and confirm the new cost.")
+    balance = _points_balance(db, resident_id)
+    if balance < reward.points_required:
         raise ValueError(
-            f"Insufficient SAB-Points balance. You need {reward.points_required} points but have {current_balance} points."
+            f"Insufficient SAB-Points balance. You need {reward.points_required} points but have {balance} points."
         )
+    return resident, reward
 
+
+def redeem_reward(
+    db: Session, resident_id: int, reward_id: int, expected_points_required: int | None = None,
+) -> RedemptionRequestRead:
     alphabet = string.ascii_uppercase + string.digits
     for attempt in range(5):
+        resident, reward = _lock_redemption_reward(db, resident_id, reward_id, expected_points_required)
         claim_code = "".join(secrets.choice(alphabet) for _ in range(8))
         existing_code = db.scalar(
             select(RedemptionRequest.id).where(
@@ -871,6 +1119,7 @@ def redeem_reward(db: Session, resident_id: int, reward_id: int) -> RedemptionRe
             resident_id=resident_id,
             reward_id=reward.id,
             points_spent=reward.points_required,
+            reward_name_snapshot=reward.name,
             claim_code=claim_code,
             status=RedemptionStatus.PENDING,
             is_demo_data=True,
@@ -893,30 +1142,11 @@ def redeem_reward(db: Session, resident_id: int, reward_id: int) -> RedemptionRe
         except IntegrityError as exc:
             db.rollback()
             if _is_claim_code_conflict(exc) and attempt < 4:
-                resident = db.scalar(
-                    select(User).where(User.id == resident_id).with_for_update()
-                )
-                reward = db.scalar(
-                    select(RewardItem).where(RewardItem.id == reward_id).with_for_update()
-                )
-                if not reward or not reward.is_active or reward.stock_quantity <= 0:
-                    raise ValueError(
-                        f"Reward item {reward_id} is not available for redemption."
-                    )
-                current_balance = db.scalar(
-                    select(func.coalesce(func.sum(PointsLedger.points), 0)).where(
-                        PointsLedger.resident_id == resident_id
-                    )
-                ) or 0
-                if current_balance < reward.points_required:
-                    raise ValueError(
-                        f"Insufficient SAB-Points balance. You need {reward.points_required} points but have {current_balance} points."
-                    )
                 continue
             raise
 
         db.refresh(redemption)
-        return _redemption_read(redemption, resident, reward)
+        return _redemption_read(redemption, resident)
 
     raise ValueError("Unable to create a unique redemption voucher code.")
 
@@ -932,14 +1162,14 @@ def _is_claim_code_conflict(exc: IntegrityError) -> bool:
 
 
 def _redemption_read(
-    redemption: RedemptionRequest, resident: User, reward: RewardItem
+    redemption: RedemptionRequest, resident: User
 ) -> RedemptionRequestRead:
     return RedemptionRequestRead(
         id=redemption.id,
         resident_id=redemption.resident_id,
         resident_name=resident.full_name,
-        reward_id=reward.id,
-        reward_name=reward.name,
+        reward_id=redemption.reward_id,
+        reward_name=redemption.reward_name_snapshot or f"Reward #{redemption.reward_id} (original name unavailable)",
         points_spent=redemption.points_spent,
         claim_code=redemption.claim_code,
         status=redemption.status,
@@ -955,22 +1185,12 @@ def review_redemption(
     reviewer_id: int,
     payload: RedemptionReviewPayload,
 ) -> RedemptionRequestRead:
-    redemption = db.scalar(
-        select(RedemptionRequest)
-        .where(RedemptionRequest.id == redemption_id)
-        .with_for_update()
-    )
+    redemption = _lock_row(db, RedemptionRequest, redemption_id)
     if not redemption:
         raise ValueError(f"Redemption request {redemption_id} was not found.")
 
-    resident = db.scalar(
-        select(User).where(User.id == redemption.resident_id).with_for_update()
-    )
-    reward = db.scalar(
-        select(RewardItem)
-        .where(RewardItem.id == redemption.reward_id)
-        .with_for_update()
-    )
+    resident = _lock_row(db, User, redemption.resident_id)
+    reward = _lock_row(db, RewardItem, redemption.reward_id)
     if not resident or not reward:
         raise ValueError(f"Redemption request {redemption_id} is unavailable.")
 
@@ -997,7 +1217,10 @@ def review_redemption(
                 resident_id=redemption.resident_id,
                 points=redemption.points_spent,
                 transaction_type=TransactionType.REWARD_REFUND,
-                description=f"Refunded cancelled redemption: {reward.name} (Voucher: {redemption.claim_code})",
+                description=(
+                    f"Refunded cancelled redemption: {redemption.reward_name_snapshot or f'Reward #{reward.id}'} "
+                    f"(Voucher: {redemption.claim_code})"
+                ),
                 created_at=now,
             )
         )
@@ -1005,38 +1228,37 @@ def review_redemption(
 
     db.commit()
     db.refresh(redemption)
-    return _redemption_read(redemption, resident, reward)
+    return _redemption_read(redemption, resident)
 
 
-def get_my_redemptions(db: Session, resident_id: int) -> List[RedemptionRequestRead]:
+def get_my_redemptions(
+    db: Session, resident_id: int, paging: tuple[int, int] | None = None,
+) -> List[RedemptionRequestRead] | PageResponse[RedemptionRequestRead]:
+    return _list_redemptions(db, paging, RedemptionRequest.resident_id == resident_id)
+
+
+def get_reward_redemptions(
+    db: Session, reward_id: int, paging: tuple[int, int], status: RedemptionStatus | None,
+) -> PageResponse[RedemptionRequestRead]:
+    filters = [RedemptionRequest.reward_id == reward_id]
+    if status is not None:
+        filters.append(RedemptionRequest.status == status)
+    return _list_redemptions(db, paging, *filters)
+
+
+def _list_redemptions(db: Session, paging: tuple[int, int] | None, *filters):
     stmt = (
         select(RedemptionRequest)
         .options(
             joinedload(RedemptionRequest.resident),
-            joinedload(RedemptionRequest.reward),
         )
-        .where(RedemptionRequest.resident_id == resident_id)
-        .order_by(desc(RedemptionRequest.created_at))
+        .where(*filters)
+        .order_by(desc(RedemptionRequest.created_at), RedemptionRequest.id.desc())
     )
+    stmt, info = paginate(db, stmt, paging)
     results = db.scalars(stmt).all()
-    items = []
-    for r in results:
-        items.append(
-            RedemptionRequestRead(
-                id=r.id,
-                resident_id=r.resident_id,
-                resident_name=r.resident.full_name if r.resident else "Resident",
-                reward_id=r.reward_id,
-                reward_name=r.reward.name if r.reward else "Reward",
-                points_spent=r.points_spent,
-                claim_code=r.claim_code,
-                status=r.status,
-                review_notes=r.review_notes,
-                fulfilled_at=r.fulfilled_at,
-                created_at=r.created_at,
-            )
-        )
-    return items
+    items = [_redemption_read(row, row.resident) for row in results]
+    return PageResponse(items=items, total=info.total, pagination=info) if info else items
 
 
 # ---------------------------------------------------------------------------

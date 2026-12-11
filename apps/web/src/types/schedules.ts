@@ -31,6 +31,7 @@ export interface ScheduleItem {
   end_time: string;
   notes?: string | null;
   is_active: boolean;
+  is_public?: boolean;
   is_demo_data: boolean;
   created_at: string;
   updated_at: string;
@@ -46,6 +47,7 @@ export interface AdvisoryItem {
   effective_date: string;
   created_by_name: string;
   is_active: boolean;
+  is_public?: boolean;
   created_at: string;
 }
 
@@ -66,6 +68,7 @@ export interface ScheduleCreatePayload {
   start_time: string;
   end_time: string;
   notes?: string;
+  is_public?: boolean;
 }
 
 export interface AdvisoryCreatePayload {
@@ -74,6 +77,7 @@ export interface AdvisoryCreatePayload {
   message: string;
   advisory_type: AdvisoryType;
   effective_date: string;
+  is_public?: boolean;
 }
 
 export interface ScheduleNotificationPayload {

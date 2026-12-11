@@ -127,7 +127,7 @@ describe('RegisterPage Integrated Identity Verification Flow', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Continue to account details/i }));
     expect(screen.getByLabelText(/Full legal name/i)).toHaveValue('MARIA CLARA DE LOS SANTOS');
     expect(screen.getByLabelText(/Resident ID number/i)).toHaveValue('****-****-9876');
-    expect(screen.getByLabelText(/Purok/i)).toHaveValue('3');
+    expect(screen.getByLabelText(/Purok \/ Sector/i)).toHaveValue('3');
   });
 
 

@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Optional, List, Literal
 from uuid import UUID
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, StringConstraints, model_validator
+from typing import Annotated
 
 from app.modules.gamification.models import (
     ClaimActivityType,
@@ -40,7 +41,7 @@ class ClaimCreate(BaseModel):
     initiative_id: Optional[int] = Field(None, description="Optional associated initiative ID")
     activity_title: str = Field(..., min_length=5, max_length=150, description="Summary of civic action performed")
     description: str = Field(..., min_length=10, max_length=2000, description="Detailed account of work and segregation")
-    evidence_url: Optional[str] = Field(None, max_length=512, description="Photo proof URL or simulated upload")
+    evidence_url: Optional[str] = Field(None, max_length=512, description="Private upload reference for submitted photo proof")
     activity_type: ClaimActivityType = Field(default=ClaimActivityType.OTHER)
     points_requested: int = Field(default=25, ge=5, le=500, description="Points requested based on initiative")
 
@@ -62,6 +63,7 @@ class ClaimRead(BaseModel):
     activity_title: str
     description: str
     evidence_url: Optional[str] = None
+    evidence_is_demo: bool = False
     activity_type: ClaimActivityType = ClaimActivityType.OTHER
     points_requested: int
     status: ClaimStatus
@@ -79,6 +81,7 @@ class PointsLedgerRead(BaseModel):
     points: int
     transaction_type: TransactionType
     description: str
+    original_award_id: int | None = None
     task_key: Optional[str] = None
     task_source_id: Optional[str] = None
     created_at: datetime
@@ -86,8 +89,45 @@ class PointsLedgerRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AwardRead(PointsLedgerRead):
+    resident_id: int
+    resident_name: str
+
+
+class AwardCorrectionRead(PointsLedgerRead):
+    effective_award_before: int
+    corrected_entitlement: int
+    correction_reason: str
+    correction_actor_id: int | None
+    correction_actor_name: str
+
+
+class AwardDetail(AwardRead):
+    effective_award: int
+    available_balance: int
+    max_entitlement: int
+    corrections: list[AwardCorrectionRead]
+
+
+class AwardCorrectionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["adjust", "revoke"]
+    corrected_entitlement: int | None = Field(default=None, strict=True, ge=1, le=500)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    request_id: UUID
+    expected_correction_id: int | None
+
+    @model_validator(mode="after")
+    def validate_entitlement(self):
+        if (self.action == "adjust") != (self.corrected_entitlement is not None):
+            raise ValueError("Provide a corrected entitlement only for an adjustment.")
+        return self
+
+
 # Aggregated summary returned to resident portal showing net points balance and tier.
 class ResidentPointsSummary(BaseModel):
+    pending_claims_count: int = 0
     total_points: int
     tier: str
     verified_activities_count: int
@@ -105,15 +145,36 @@ class RewardItemRead(BaseModel):
     stock_quantity: int
     image_url: Optional[str] = None
     is_active: bool
+    is_available: bool = True
+    archived_at: datetime | None = None
     is_demo_data: bool
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
 
 
+class RewardUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=150)
+    description: str = Field(min_length=1, max_length=2000)
+    points_required: int = Field(strict=True, ge=1, le=2_147_483_647)
+    stock_quantity: int | None = Field(default=None, strict=True, ge=0, le=2_147_483_646)
+    expected_stock_quantity: int | None = Field(default=None, strict=True, ge=0)
+    is_active: bool
+    is_available: bool
+
+    @model_validator(mode="after")
+    def validate_stock(self):
+        if (self.stock_quantity is None) != (self.expected_stock_quantity is None):
+            raise ValueError("Supply the current stock quantity when changing stock.")
+        return self
+
+
 # Request schema for redeeming an available reward item.
 class RedemptionCreate(BaseModel):
     reward_id: int = Field(..., description="ID of reward item to redeem")
+    expected_points_required: int | None = Field(default=None, strict=True, ge=1, le=2_147_483_647)
 
 
 # Staff review payload for approving or fulfilling a voucher redemption.

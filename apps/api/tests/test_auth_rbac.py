@@ -197,6 +197,7 @@ def test_resident_registration_endpoint_with_resident_id_num(client):
         "full_name": "Maria Santos",
         "resident_id_num": "SAB-2026-0999",
         "area_id": 1,
+        "residential_location": "General Luna St.",
     }
     res = client.post("/api/v1/auth/register", json=payload)
     assert res.status_code == 201

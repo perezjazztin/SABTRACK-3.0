@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import String, Boolean, DateTime, Text, Integer, ForeignKey, Enum as SAEnum
+from sqlalchemy import String, Boolean, DateTime, Text, Integer, ForeignKey, false, Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 from app.core.security import UserRole
@@ -28,8 +28,24 @@ class User(Base):
         ForeignKey("areas.id", ondelete="SET NULL"),
         nullable=True,
     )
+    residential_location: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False, index=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    archive_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    restored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    restored_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    restore_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -44,11 +60,18 @@ class User(Base):
     )
 
     # One-to-many relationship linking active authentication sessions to the user.
+    area = relationship("Area", foreign_keys=[area_id], lazy="joined")
+    archived_by = relationship("User", foreign_keys=[archived_by_id], remote_side=[id], lazy="select")
+    restored_by = relationship("User", foreign_keys=[restored_by_id], remote_side=[id], lazy="select")
     sessions: Mapped[list["Session"]] = relationship(
         "Session",
         back_populates="user",
         cascade="all, delete-orphan",
     )
+
+    @property
+    def area_name(self) -> str | None:
+        return self.area.name if self.area is not None else None
 
 
 # Active user session records storing token hashes, CSRF tokens, and expiration times.

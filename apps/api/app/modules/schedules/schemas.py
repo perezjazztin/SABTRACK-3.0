@@ -13,6 +13,7 @@ class ScheduleCreate(BaseModel):
     start_time: str = Field(..., min_length=2, max_length=20, description="Collection window start (e.g. 06:00 AM)")
     end_time: str = Field(..., min_length=2, max_length=20, description="Collection window end (e.g. 09:00 AM)")
     notes: Optional[str] = Field(None, max_length=500, description="Optional pickup guidance")
+    is_public: bool = Field(default=True, description="Show the regular timetable entry on the public website")
 
 
 # Schema for partially modifying schedule fields (all fields optional).
@@ -24,6 +25,7 @@ class ScheduleUpdate(BaseModel):
     end_time: Optional[str] = Field(None, min_length=2, max_length=20, description="Collection window end")
     notes: Optional[str] = Field(None, max_length=500, description="Optional pickup guidance")
     is_active: Optional[bool] = Field(None, description="Active status of the schedule")
+    is_public: Optional[bool] = None
 
 
 # Response schema returning schedule details along with human-readable area name.
@@ -38,6 +40,7 @@ class ScheduleRead(BaseModel):
     end_time: str
     notes: Optional[str] = None
     is_active: bool
+    is_public: bool
     is_demo_data: bool
     created_at: datetime
     updated_at: datetime
@@ -52,6 +55,7 @@ class AdvisoryCreate(BaseModel):
     message: str = Field(..., min_length=5, max_length=2000, description="Advisory notice details")
     advisory_type: AdvisoryType = Field(default=AdvisoryType.DELAY, description="Type of schedule modification")
     effective_date: str = Field(..., min_length=4, max_length=30, description="Target date or date range")
+    is_public: bool = False
 
 
 # Response schema for published schedule advisory notices.
@@ -65,6 +69,7 @@ class AdvisoryRead(BaseModel):
     effective_date: str
     created_by_name: str
     is_active: bool
+    is_public: bool
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

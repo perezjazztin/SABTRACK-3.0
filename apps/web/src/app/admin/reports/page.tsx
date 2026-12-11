@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { getPersonnelBasePath } from '@/lib/portal-routes';
+import { useDebouncedSearch, usePagedListing } from '@/lib/pagination';
+import { Pagination } from '@/components/ui/Pagination';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
   AlertCircle,
@@ -19,7 +21,8 @@ import {
   ZoomIn,
   X,
 } from 'lucide-react';
-import { getAllReports, updateReportStatus, resolveImageUrl } from '@/lib/api-client';
+import { getAllReports, getScheduleAreas, updateReportStatus, resolveImageUrl, type AreaItem } from '@/lib/api-client';
+import { formatIncidentAreaLabel } from '@/lib/sabang-locations';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { PortalNavigationSkeleton, SkeletonCardList } from '@/components/ui/SystemStates';
 import { useOptionalNotifications } from '@/lib/notification-context';
@@ -83,14 +86,6 @@ const STATUS_CONFIG: Record<
   },
 };
 
-const STATUS_ORDER: Record<ReportStatus, number> = {
-  SUBMITTED: 0,
-  UNDER_REVIEW: 1,
-  IN_PROGRESS: 2,
-  RESOLVED: 3,
-  REJECTED: 4,
-};
-
 function AdminReportsContent() {
   const router = useRouter();
   const pathname = usePathname();
@@ -99,10 +94,10 @@ function AdminReportsContent() {
   const { user } = useAuth();
   const canArchive = basePath === '/admin' && user?.role === 'BARANGAY_ADMIN';
 
-  const [reports, setReports] = useState<WasteReport[]>([]);
-  const [loading, setLoading] = useState(true);
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [selectedAreaFilter, setSelectedAreaFilter] = useState<string>('ALL');
+  const [serviceAreas, setServiceAreas] = useState<AreaItem[]>([]);
   const [showInactive, setShowInactive] = useState(false);
   const [dispositionAction, setDispositionAction] = useState<{ report: WasteReport; action: ReportAction } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -135,30 +130,36 @@ function AdminReportsContent() {
     sample: boolean;
   } | null>(null);
 
-  const fetchReports = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      try {
-        const data = await getAllReports({
-          status: selectedStatus === 'ALL' ? undefined : selectedStatus,
-          category: selectedCategory === 'ALL' ? undefined : selectedCategory,
-          scope: canArchive && showInactive ? 'inactive' : undefined,
-        });
-        setReports(data.items);
-      } catch (err: unknown) {
-        const errMessage = err instanceof Error ? err.message : 'Failed to fetch reports';
-        if (!silent) setMessage({ type: 'error', text: errMessage });
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [selectedStatus, selectedCategory, canArchive, showInactive]
-  );
-
   useEffect(() => {
-    fetchReports();
-  }, [fetchReports]);
+    let active = true;
+    getScheduleAreas()
+      .then((items) => {
+        if (active && Array.isArray(items)) setServiceAreas(items);
+      })
+      .catch(() => {
+        // Optional filter metadata; queue remains functional even if areas lookup fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
+  const search = useDebouncedSearch(searchQuery);
+  const loadReports = useCallback((page: number, pageSize: number) => getAllReports({
+    status: selectedStatus === 'ALL' ? undefined : selectedStatus,
+    category: selectedCategory === 'ALL' ? undefined : selectedCategory,
+    areaId: selectedAreaFilter !== 'ALL' && selectedAreaFilter !== 'UNASSIGNED' ? Number(selectedAreaFilter) : undefined,
+    unassignedArea: selectedAreaFilter === 'UNASSIGNED',
+    scope: canArchive && showInactive ? 'inactive' : undefined,
+    search: search || undefined,
+    sort: sortBy,
+    page,
+    pageSize,
+  }), [selectedStatus, selectedCategory, selectedAreaFilter, canArchive, showInactive, search, sortBy]);
+  const { data, loading, error, refresh: fetchReports, controls } = usePagedListing(
+    loadReports, JSON.stringify([selectedStatus, selectedCategory, selectedAreaFilter, canArchive, showInactive, search, sortBy])
+  );
+  const reports = data?.items ?? [];
   useRealtimeSync(() => fetchReports(true), { entity: 'reports' });
 
   const openUpdateModal = (report: WasteReport) => {
@@ -182,7 +183,7 @@ function AdminReportsContent() {
         admin_notes: adminNotes.trim() || undefined,
       });
 
-      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      void fetchReports();
       setMessage({
         type: 'success',
         text: `Report #${updated.id} updated to ${updated.status}. Audit history recorded.`,
@@ -198,37 +199,17 @@ function AdminReportsContent() {
 
   const { isEntityUnread, markEntityRead } = useOptionalNotifications();
 
-  const totalCount = reports.length;
-  const submittedCount = reports.filter((r) => !r.disposition && r.status === 'SUBMITTED').length;
-  const reviewCount = reports.filter((r) => !r.disposition && r.status === 'UNDER_REVIEW').length;
-  const inProgressCount = reports.filter((r) => !r.disposition && r.status === 'IN_PROGRESS').length;
-  const resolvedCount = reports.filter((r) => !r.disposition && r.status === 'RESOLVED').length;
-
-  const visibleReports = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = !q
-      ? reports
-      : reports.filter(
-          (r) =>
-            (r.title || '').toLowerCase().includes(q) ||
-            (r.location_text || '').toLowerCase().includes(q) ||
-            (r.resident_name || '').toLowerCase().includes(q) ||
-            (r.description || '').toLowerCase().includes(q) ||
-            `#${r.id}`.includes(q)
-        );
-
-    return [...filtered].sort((a, b) => {
-      if (sortBy === 'urgent') {
-        const diff = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
-        if (diff !== 0) return diff;
-        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-      }
-      if (sortBy === 'oldest') {
-        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-      }
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-    });
-  }, [reports, searchQuery, sortBy]);
+  const statusCount = (status: ReportStatus) => data?.status_counts
+    ? data.status_counts[status] ?? 0
+    : reports.filter((report) => report.status === status).length;
+  const totalCount = data?.status_counts
+    ? Object.values(data.status_counts).reduce((sum, count) => sum + count, 0)
+    : data?.total ?? 0;
+  const submittedCount = statusCount('SUBMITTED');
+  const reviewCount = statusCount('UNDER_REVIEW');
+  const inProgressCount = statusCount('IN_PROGRESS');
+  const resolvedCount = statusCount('RESOLVED');
+  const visibleReports = reports;
 
   return (
     <ProtectedRoute
@@ -293,14 +274,14 @@ function AdminReportsContent() {
 
       {/* Unified Search, Filter & Sort Toolbar */}
       <div className={`${ADMIN_SURFACE} p-4 space-y-3`}>
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="relative flex-1 max-w-md">
+        <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
+          <div className="relative w-full 2xl:max-w-md">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              value={searchQuery}
+              value={searchQuery} maxLength={200}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search report title, location, resident, or #ID..."
+              placeholder="Search report title, street/area, landmark, resident, or #ID..."
               aria-label="Search waste reports"
               className={`${ADMIN_INPUT} pl-10 pr-8`}
             />
@@ -353,6 +334,21 @@ function AdminReportsContent() {
             </select>
 
             <select
+              aria-label="Filter by service area"
+              value={selectedAreaFilter}
+              onChange={(e) => setSelectedAreaFilter(e.target.value)}
+              className={ADMIN_SELECT}
+            >
+              <option value="ALL">All Service Areas</option>
+              {serviceAreas.map((area) => (
+                <option key={area.id} value={String(area.id)}>
+                  {area.name}
+                </option>
+              ))}
+              <option value="UNASSIGNED">Unassigned / Other Barangay Location</option>
+            </select>
+
+            <select
               aria-label="Sort reports"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'urgent' | 'newest' | 'oldest')}
@@ -371,7 +367,12 @@ function AdminReportsContent() {
       </div>
 
       {/* Reports Queue */}
-      {loading && reports.length === 0 ? (
+      {error ? (
+        <div role="alert" className={`${ADMIN_SURFACE} space-y-2 p-5`}>
+          <p>{error}</p>
+          <button type="button" onClick={() => fetchReports()} className={ADMIN_BTN_SECONDARY}>Try again</button>
+        </div>
+      ) : loading && reports.length === 0 ? (
         <SkeletonCardList count={3} />
       ) : visibleReports.length === 0 ? (
         <div className={`${ADMIN_SURFACE} p-12 text-center space-y-2`}>
@@ -479,10 +480,23 @@ function AdminReportsContent() {
                       <User className="mr-1.5 h-3.5 w-3.5 text-slate-400" />
                       Complainant: {report.resident_name}
                     </span>
-                    <span className="inline-flex items-center">
-                      <MapPin className="mr-1.5 h-3.5 w-3.5 text-slate-400" />
-                      {report.location_text}
-                    </span>
+                    {(() => {
+                      const areaLabel = formatIncidentAreaLabel(report.incident_location, report.area_name);
+                      return (
+                        <div className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+                          {areaLabel && (
+                            <span className="inline-flex items-center font-semibold text-slate-700">
+                              <MapPin className="mr-1.5 h-3.5 w-3.5 text-emerald-700" />
+                              Incident area: {areaLabel}
+                            </span>
+                          )}
+                          <span className="inline-flex items-center text-slate-600">
+                            {!areaLabel && <MapPin className="mr-1.5 h-3.5 w-3.5 text-slate-400" />}
+                            {areaLabel ? `Specific location: ${report.location_text}` : report.location_text}
+                          </span>
+                        </div>
+                      );
+                    })()}
                     {report.admin_notes && (
                       <span className="inline-flex items-center rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-900">
                         Internal Note: {report.admin_notes}
@@ -573,6 +587,8 @@ function AdminReportsContent() {
         </div>
       )}
 
+      <Pagination {...controls} total={error ? 0 : data?.total ?? 0} label="reports" />
+
       {/* Status Update Modal */}
       <AdminModal
         isOpen={Boolean(editingReport)}
@@ -659,10 +675,9 @@ function AdminReportsContent() {
           key={`${dispositionAction.report.id}-${dispositionAction.action}`}
           report={dispositionAction.report} action={dispositionAction.action} onClose={() => setDispositionAction(null)}
           onSaved={(updated) => {
-            setReports((previous) => previous.filter((report) => report.id !== updated.id));
             setDispositionAction(null);
             setMessage({ type: 'success', text: `Report #${updated.id} ${updated.disposition ? 'archived' : 'restored'}.` });
-            void fetchReports(true);
+            void fetchReports();
           }}
         />
       )}

@@ -204,6 +204,24 @@ class StorageService:
         response = StorageService._request_object("GET", filename)
         return response.content if response.is_success else None
 
+    @staticmethod
+    def read_upload(db: Session, filename: str) -> bytes:
+        """Read the private upload using the same storage order as the upload endpoint."""
+        StorageService.validate_filename(filename)
+        stored = db.get(StoredImage, f"upload/{filename}")
+        if stored is not None:
+            return stored.content
+        remote = StorageService.read_remote_upload(filename)
+        if remote is not None:
+            return remote
+        try:
+            with StorageService.resolve_upload_path(filename).open("rb") as photo:
+                return photo.read(settings.MAX_UPLOAD_SIZE_BYTES + 1)
+        except FileNotFoundError as error:
+            raise HTTPException(404, "Requested file does not exist.") from error
+        except OSError as error:
+            raise HTTPException(503, "Evidence photo storage is unavailable.") from error
+
     # Resolves and validates local upload file path, blocking directory traversal attempts.
     @staticmethod
     def validate_filename(filename: str) -> None:

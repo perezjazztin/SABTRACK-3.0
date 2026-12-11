@@ -14,12 +14,13 @@ import {
   Mail,
 } from 'lucide-react';
 import { confirmPasswordReset, requestPasswordReset } from '@/lib/api-client';
+import { MIN_PASSWORD_LENGTH, evaluatePasswordPolicy } from '@/lib/password-policy';
 import AuthShell, {
   authErrorNotice, authInput, authLabel, authPasswordToggle, authPrimaryButton,
   authRecoveryHeading, authSecondaryButton, authSuccessNotice, authTextLink,
 } from '@/components/auth/AuthShell';
 
-const MIN_PASSWORD_LENGTH = 8;
+
 
 export default function ForgotPasswordPage() {
   const router = useRouter();
@@ -64,6 +65,8 @@ export default function ForgotPasswordPage() {
   }, []);
 
   const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const passwordPolicy = evaluatePasswordPolicy(newPassword);
+  const passwordInvalid = newPassword.length > 0 && !passwordPolicy.valid;
   const passwordsMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
 
   const handleRequestSubmit = async (e: React.FormEvent) => {
@@ -104,8 +107,8 @@ export default function ForgotPasswordPage() {
       setErrorMessage('Please provide a valid password reset token from your email.');
       return;
     }
-    if (newPassword.length < MIN_PASSWORD_LENGTH) {
-      setErrorMessage(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
+    if (!passwordPolicy.valid) {
+      setErrorMessage(passwordPolicy.errorMessage ?? `Password must be at least ${MIN_PASSWORD_LENGTH} characters and include an uppercase letter, lowercase letter, and number.`);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -141,7 +144,7 @@ export default function ForgotPasswordPage() {
         <p className="mb-5 mt-2 text-sm leading-relaxed text-slate-600 sm:text-base">
           {mode === 'request'
             ? 'Enter your registered email address and we will send you a password reset link.'
-            : 'Enter your reset token and choose a strong new password (minimum 8 characters).'}
+            : 'Enter your reset token and choose a new password (at least 6 characters with uppercase, lowercase, and a number).'}
         </p>
 
         {errorMessage && (
@@ -280,6 +283,8 @@ export default function ForgotPasswordPage() {
                     setNewPassword(e.target.value);
                     setErrorMessage(null);
                   }}
+                  aria-invalid={passwordInvalid || undefined}
+                  aria-describedby="reset-password-requirements"
                   placeholder={`Minimum ${MIN_PASSWORD_LENGTH} characters`}
                   className={authInput + ' pr-12'}
                 />
@@ -296,6 +301,14 @@ export default function ForgotPasswordPage() {
             </div>
 
             <div>
+              <ul id="reset-password-requirements" className="mb-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-600">
+                {passwordPolicy.checks.map(({ id, label, met }) => (
+                  <li key={id} className={'flex items-center gap-1.5 ' + (met ? 'text-emerald-800 font-medium' : '')}>
+                    <Check className={'h-3 w-3 shrink-0 ' + (met ? 'opacity-100' : 'opacity-30')} aria-hidden="true" />
+                    <span>{label}</span>
+                  </li>
+                ))}
+              </ul>
               <label htmlFor="confirm-new-password" className={authLabel}>
                 Confirm New Password
               </label>
@@ -349,7 +362,7 @@ export default function ForgotPasswordPage() {
                   disabled={
                     isSubmitting ||
                     token.trim().length < 16 ||
-                    newPassword.length < MIN_PASSWORD_LENGTH ||
+                    !passwordPolicy.valid ||
                     newPassword !== confirmPassword
                   }
                   aria-busy={isSubmitting}

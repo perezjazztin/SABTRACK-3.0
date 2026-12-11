@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse, Response
 from pathlib import Path
+import re
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user, verify_csrf
 from app.core.security import UserRole
-from app.modules.gamification.models import ParticipationClaim
+from app.modules.gamification.demo_evidence import DEMO_CLAIM_PREFIX
 from app.modules.identity.models import User as UserModel
 from app.modules.reports.demo_evidence import DEMO_EVIDENCE_PREFIX, UPLOAD_URL_PREFIX
 from app.modules.reports.models import Report
@@ -47,7 +48,7 @@ async def upload_image(
 
 
 def _user_can_access_upload(db: Session, user: UserModel, filename: str) -> bool:
-    """Allow Barangay personnel, the original uploader, or the owner of a linked report/claim."""
+    """Allow Barangay personnel, the original uploader, or the owner of a linked report."""
     if user.role in (UserRole.BARANGAY_STAFF, UserRole.BARANGAY_ADMIN):
         return True
     if filename.startswith(DEMO_EVIDENCE_PREFIX):
@@ -56,8 +57,8 @@ def _user_can_access_upload(db: Session, user: UserModel, filename: str) -> bool
             Report.is_demo_data.is_(True),
             Report.photo_url == f"{UPLOAD_URL_PREFIX}{filename}",
         ).limit(1)) is not None
-    if filename.startswith(f"u{user.id}_"):
-        return True
+    if re.match(r"^u\d+_", filename):
+        return filename.startswith(f"u{user.id}_")
 
     suffix = f"/{filename}"
     owns_report = db.scalar(
@@ -66,16 +67,7 @@ def _user_can_access_upload(db: Session, user: UserModel, filename: str) -> bool
             Report.photo_url.endswith(suffix),
         )
     )
-    if owns_report is not None:
-        return True
-
-    owns_claim = db.scalar(
-        select(ParticipationClaim.id).where(
-            ParticipationClaim.resident_id == user.id,
-            ParticipationClaim.evidence_url.endswith(suffix),
-        )
-    )
-    return owns_claim is not None
+    return owns_report is not None
 
 
 @router.get(
@@ -92,6 +84,9 @@ def get_uploaded_image(
     Guards against path traversal, unauthenticated access, and cross-user IDOR.
     """
     StorageService.validate_filename(filename)
+    # Shared participation fixtures are served only by claim ID.
+    if filename.startswith(DEMO_CLAIM_PREFIX):
+        raise HTTPException(404, "Requested file does not exist.")
     stored = db.get(StoredImage, f"upload/{filename}")
     remote_enabled = StorageService.remote_storage_configured()
     file_path = None if stored or remote_enabled else StorageService.resolve_upload_path(filename)

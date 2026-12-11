@@ -13,6 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     false,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -53,6 +54,16 @@ class TransactionType(str, Enum):
     REWARD_REDEMPTION = "REWARD_REDEMPTION"
     REWARD_REFUND = "REWARD_REFUND"
     ARTICLE_READ_AWARD = "ARTICLE_READ_AWARD"
+    POINTS_ADJUSTMENT = "POINTS_ADJUSTMENT"
+    POINTS_REVOCATION = "POINTS_REVOCATION"
+
+
+AWARD_TYPES = (
+    TransactionType.CLAIM_AWARD,
+    TransactionType.CIVIC_BONUS,
+    TransactionType.ARTICLE_READ_AWARD,
+)
+CORRECTION_TYPES = (TransactionType.POINTS_ADJUSTMENT, TransactionType.POINTS_REVOCATION)
 
 
 # Database table for scheduled environmental campaigns and community cleanups.
@@ -84,7 +95,7 @@ class ParticipationClaim(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     resident_id: Mapped[int] = mapped_column(
         Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -141,12 +152,13 @@ class PointsLedger(Base):
             "task_source_id",
             name="uq_points_ledger_resident_task_source",
         ),
+        UniqueConstraint("original_award_id", "correction_request_id", name="uq_ledger_award_correction_request"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     resident_id: Mapped[int] = mapped_column(
         Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -164,6 +176,16 @@ class PointsLedger(Base):
     description: Mapped[str] = mapped_column(String(255), nullable=False)
     task_key: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     task_source_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    original_award_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("points_ledger.id", name="fk_ledger_original_award", ondelete="RESTRICT"), index=True
+    )
+    correction_request_id: Mapped[Optional[UUID]] = mapped_column(Uuid(as_uuid=True))
+    effective_award_before: Mapped[Optional[int]] = mapped_column(Integer)
+    correction_reason: Mapped[Optional[str]] = mapped_column(Text)
+    correction_actor_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", name="fk_ledger_correction_actor", ondelete="SET NULL")
+    )
+    correction_actor_name: Mapped[Optional[str]] = mapped_column(String(150))
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -171,7 +193,7 @@ class PointsLedger(Base):
         nullable=False,
     )
 
-    resident = relationship("User")
+    resident = relationship("User", foreign_keys=[resident_id])
     claim = relationship("ParticipationClaim")
 
 
@@ -227,7 +249,7 @@ class ArticleReadAward(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     resident_id: Mapped[int] = mapped_column(
         Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -259,6 +281,8 @@ class RewardItem(Base):
     stock_quantity: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     image_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    is_available: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
+    archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     is_demo_data: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(
@@ -275,7 +299,7 @@ class RedemptionRequest(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     resident_id: Mapped[int] = mapped_column(
         Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -286,6 +310,7 @@ class RedemptionRequest(Base):
         index=True,
     )
     points_spent: Mapped[int] = mapped_column(Integer, nullable=False)
+    reward_name_snapshot: Mapped[Optional[str]] = mapped_column(String(150))
     claim_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
     status: Mapped[RedemptionStatus] = mapped_column(
         SQLEnum(RedemptionStatus, native_enum=False, length=20),

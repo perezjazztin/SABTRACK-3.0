@@ -8,6 +8,7 @@ import { InlineSystemNotice } from '@/components/ui/SystemStates';
 interface ImageUploadProps {
   value?: string;
   onChange: (url: string) => void;
+  onUploadingChange?: (uploading: boolean) => void;
   label?: string;
   helperText?: string;
   disabled?: boolean;
@@ -18,6 +19,7 @@ interface ImageUploadProps {
 export const ImageUpload: React.FC<ImageUploadProps> = ({
   value,
   onChange,
+  onUploadingChange,
   label = 'Evidence Photo',
   maxSizeMb = 30,
   helperText,
@@ -67,6 +69,7 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
 
     uploadPending.current = true;
     setUploading(true);
+    onUploadingChange?.(true);
     try {
       const result = await uploadEvidencePhoto(file);
       onChange(result.file_url);
@@ -76,6 +79,7 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
     } finally {
       uploadPending.current = false;
       setUploading(false);
+      onUploadingChange?.(false);
     }
   };
 

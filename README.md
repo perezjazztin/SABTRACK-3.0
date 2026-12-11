@@ -319,6 +319,27 @@ SABTRACK strictly complies with the **Philippine Data Privacy Act of 2012 (RA 10
 
 ## Deploying on Vercel with Supabase Postgres
 
+### Scheduled announcement publishing
+
+The Announcements editor accepts publication dates in Philippine Standard Time
+(Asia/Manila, UTC+8). The API stores UTC timestamps and checks eligibility at
+publication. A continuously running API checks for due notices on startup and
+every 15 seconds between passes. An eligible notice that became due during
+downtime is published on the next check. Announcements currently have no
+expiration field. Accounts that are archived or lose publication access
+place their pending schedules in Drafts for an administrator to review.
+
+Serverless deployments use the existing authenticated
+`/internal/scheduled-maintenance` endpoint. Its checked-in cron runs once daily.
+For a shorter publication delay, use an authenticated scheduler with the
+required cadence or run the API continuously. Use the existing `CRON_SECRET`
+as the bearer credential. Hosted timing has not been verified.
+
+Publication and in-app notifications are committed together. Configured email
+is dispatched after commit. Delivery failures are logged with the number of
+successful recipients. The worker does not replay an email broadcast with
+an uncertain delivery outcome, which could duplicate messages.
+
 Create two Vercel projects for this repository.
 
 | Vercel project | Root directory | Framework |

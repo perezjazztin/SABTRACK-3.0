@@ -1,9 +1,21 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Bricolage_Grotesque } from 'next/font/google';
+import { usePagedListing } from '@/lib/pagination';
+import { Pagination } from '@/components/ui/Pagination';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
+import { useOptionalAuth } from '@/lib/auth-context';
+import {
+  OTHER_SABANG_LOCATION,
+  SABANG_LOCATION_GROUPS,
+  SABANG_LOCATIONS,
+  findSabangLocation,
+  formatIncidentAreaLabel,
+  formatLocationOptionLabel,
+  resolveResidentSavedLocation,
+} from '@/lib/sabang-locations';
 import {
   AlertCircle, Check, CheckCircle2, Clock, FileText, MapPin, Plus, Send,
   ShieldAlert, ChevronDown, RefreshCw, ZoomIn, X,
@@ -126,8 +138,6 @@ function ProgressTrack({ status }: { status: ReportStatus }) {
 const inputClass =
   'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20';
 
-  const [reports, setReports] = useState<WasteReport[]>([]);
-  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<WasteReport | null>(null);
@@ -153,42 +163,55 @@ const inputClass =
     sample: boolean;
   } | null>(null);
 
+  const auth = useOptionalAuth();
+  const user = auth?.user ?? null;
+  const savedLocationResolution = useMemo(() => resolveResidentSavedLocation(user), [user]);
+
   const [category, setCategory] = useState<ReportCategory>('UNCOLLECTED_GARBAGE');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [incidentLocation, setIncidentLocation] = useState('');
   const [locationText, setLocationText] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{
+    incidentLocation?: string;
+    locationText?: string;
+    title?: string;
+    description?: string;
+  }>({});
+  const locationTouchedRef = useRef(false);
 
-  const fetchReports = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const data = await getMyReports();
-      setReports(data.items);
-    } catch (err: unknown) {
-      const errMessage = err instanceof Error ? err.message : 'Failed to load reports';
-      if (!silent) setMessage({ type: 'error', text: errMessage });
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchReports();
-  }, [fetchReports]);
-
-  // Automatic real-time background synchronization (< 3s SLA)
+  const loadReports = useCallback((page: number, pageSize: number) => getMyReports({
+    status: filterStatus === 'ALL' ? undefined : filterStatus, page, pageSize,
+  }), [filterStatus]);
+  const { data, loading, error, refresh: fetchReports, controls } = usePagedListing(loadReports, filterStatus);
+  const reports = data?.items ?? [];
   useRealtimeSync(() => fetchReports(true), { entity: 'reports' });
 
   useEffect(() => {
     if (editing) document.getElementById('waste-report-form')?.scrollIntoView?.({ block: 'start' });
   }, [editing]);
 
+  useEffect(() => {
+    if (showForm && !editing && !locationTouchedRef.current && !incidentLocation && savedLocationResolution.location) {
+      setIncidentLocation(savedLocationResolution.location.name);
+    }
+  }, [showForm, editing, incidentLocation, savedLocationResolution.location]);
+
   function openEditForm(report: WasteReport) {
     setMessage(null);
+    setFieldErrors({});
+    locationTouchedRef.current = true;
     setEditing(report);
     setCategory(report.category);
     setTitle(report.title);
     setDescription(report.description);
+    const matchedReportLoc = report.incident_location
+      ? (report.incident_location === OTHER_SABANG_LOCATION
+          ? OTHER_SABANG_LOCATION
+          : findSabangLocation(report.incident_location)?.name ?? report.incident_location)
+      : (report.area_id === 1 ? 'General Luna St.' : '');
+    setIncidentLocation(matchedReportLoc);
     setLocationText(report.location_text);
     setPhotoUrl(report.photo_url ?? '');
     setShowForm(true);
@@ -199,10 +222,14 @@ const inputClass =
       setShowForm(false);
       return;
     }
+    setMessage(null);
+    setFieldErrors({});
+    locationTouchedRef.current = false;
     setEditing(null);
     setCategory('UNCOLLECTED_GARBAGE');
     setTitle('');
     setDescription('');
+    setIncidentLocation(savedLocationResolution.location?.name ?? '');
     setLocationText('');
     setPhotoUrl('');
     setShowForm(true);
@@ -211,6 +238,47 @@ const inputClass =
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage(null);
+    const nextErrors: {
+      incidentLocation?: string;
+      locationText?: string;
+      title?: string;
+      description?: string;
+    } = {};
+
+    const cleanIncidentLocation = incidentLocation.trim();
+    const isValidSabangLocation =
+      cleanIncidentLocation === OTHER_SABANG_LOCATION || Boolean(findSabangLocation(cleanIncidentLocation));
+
+    if (!cleanIncidentLocation) {
+      nextErrors.incidentLocation = 'Please select the incident street or subdivision.';
+    } else if (!isValidSabangLocation) {
+      nextErrors.incidentLocation = 'Please select a valid location within Barangay Sabang.';
+    }
+
+    const cleanLocationText = locationText.trim();
+    if (!cleanLocationText) {
+      nextErrors.locationText = 'Please specify the exact location or nearby landmark of the incident.';
+    } else if (cleanLocationText.length < 3) {
+      nextErrors.locationText = 'Please specify the exact location or nearby landmark of the incident (at least 3 characters).';
+    }
+
+    const cleanTitle = title.trim();
+    if (cleanTitle.length < 5) {
+      nextErrors.title = 'Please enter a descriptive report title (at least 5 characters).';
+    }
+
+    const cleanDescription = description.trim();
+    if (cleanDescription.length < 10) {
+      nextErrors.description = 'Please describe the waste incident in at least 10 characters.';
+    }
+
+    setFieldErrors(nextErrors);
+    const firstError =
+      nextErrors.incidentLocation || nextErrors.locationText || nextErrors.title || nextErrors.description;
+    if (firstError) {
+      setMessage({ type: 'error', text: firstError });
+      return;
+    }
 
     if (!editing && !photoUrl.trim()) {
       setMessage({
@@ -222,17 +290,27 @@ const inputClass =
 
     setSubmitting(true);
     try {
-      const fields = { category, title, description, location_text: locationText };
+      const fields = {
+        category,
+        title: cleanTitle,
+        description: cleanDescription,
+        incident_location: cleanIncidentLocation,
+        location_text: cleanLocationText,
+      };
       const updated = editing
         ? await editReport(editing.id, { ...fields, photo_url: photoUrl && photoUrl !== editing.photo_url ? photoUrl.trim() : undefined })
         : await createReport({ ...fields, photo_url: photoUrl.trim() });
-      setReports((prev) => editing ? prev.map((report) => report.id === updated.id ? updated : report) : [updated, ...prev]);
+      if (!editing && controls.page !== 1) controls.setPage(1);
+      else void fetchReports();
       setMessage({ type: 'success', text: editing ? `Report #${updated.id} updated.` : 'Your report was successfully submitted to Barangay Sabang officials!' });
       setEditing(null);
+      locationTouchedRef.current = false;
       setTitle('');
       setDescription('');
+      setIncidentLocation('');
       setLocationText('');
       setPhotoUrl('');
+      setFieldErrors({});
       setShowForm(false);
     } catch (err: unknown) {
       setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Submission failed' });
@@ -242,9 +320,15 @@ const inputClass =
   };
 
   const { isEntityUnread, markEntityRead } = useOptionalNotifications();
-  const filteredReports = reports.filter((r) => filterStatus === 'ALL' || r.status === filterStatus);
-  const openCount = reports.filter((r) => ['SUBMITTED', 'UNDER_REVIEW', 'IN_PROGRESS'].includes(r.status)).length;
-  const resolvedCount = reports.filter((r) => r.status === 'RESOLVED').length;
+  const filteredReports = reports;
+  const statusCount = (status: string) => data?.status_counts
+    ? data.status_counts[status as ReportStatus] ?? 0
+    : reports.filter((report) => report.status === status).length;
+  const reportTotal = data?.status_counts
+    ? Object.values(data.status_counts).reduce((sum, count) => sum + count, 0)
+    : data?.total ?? 0;
+  const openCount = statusCount('SUBMITTED') + statusCount('UNDER_REVIEW') + statusCount('IN_PROGRESS');
+  const resolvedCount = statusCount('RESOLVED');
 
   return (
     <div className={`${display.variable} relative space-y-4`}>
@@ -286,7 +370,7 @@ const inputClass =
               <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/10">
                 <span className="h-2 w-2 rounded-full bg-[#b6f23a]" /> {resolvedCount} resolved
               </span>
-              <span className="text-emerald-50/65">of {reports.length} sent</span>
+              <span className="text-emerald-50/65">of {reportTotal} sent</span>
             </div>
           </div>
 
@@ -331,7 +415,7 @@ const inputClass =
 
       {/* Submission form */}
       {showForm && (
-        <form id="waste-report-form" onSubmit={handleSubmit} className={`${CARD} scroll-mt-4 space-y-5 p-5 sm:p-7`}>
+        <form id="waste-report-form" onSubmit={handleSubmit} noValidate className={`${CARD} scroll-mt-4 space-y-5 p-5 sm:p-7`}>
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <h2 className={`${D} flex items-center text-lg font-bold text-[#082f23]`}>
               <span className="mr-2.5 flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
@@ -354,29 +438,131 @@ const inputClass =
               </select>
             </div>
             <div className="space-y-1.5">
-              <label htmlFor="report-location" className="block text-xs font-bold text-slate-700">Location / sitio / landmark *</label>
-              <input
-                id="report-location" type="text" value={locationText} onChange={(e) => setLocationText(e.target.value)}
-                placeholder="e.g. Sitio Sampaguita, corner of Main Street" className={inputClass} required minLength={3} maxLength={255}
-              />
+              <label htmlFor="report-incident-location" className="block text-xs font-bold text-slate-700">
+                Incident street or subdivision *
+              </label>
+              <div className="relative">
+                <select
+                  id="report-incident-location"
+                  value={incidentLocation}
+                  onChange={(e) => {
+                    locationTouchedRef.current = true;
+                    setIncidentLocation(e.target.value);
+                    if (fieldErrors.incidentLocation) {
+                      setFieldErrors((prev) => ({ ...prev, incidentLocation: undefined }));
+                    }
+                  }}
+                  aria-invalid={Boolean(fieldErrors.incidentLocation) || undefined}
+                  aria-describedby={
+                    fieldErrors.incidentLocation ? 'report-incident-location-error' : 'report-incident-location-help'
+                  }
+                  className={`${inputClass} appearance-none pr-9 ${
+                    fieldErrors.incidentLocation ? 'border-rose-400 focus:border-rose-600 focus:ring-rose-500/20' : ''
+                  }`}
+                  required
+                >
+                  <option value="">Select incident street or subdivision</option>
+                  {SABANG_LOCATION_GROUPS.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {SABANG_LOCATIONS.filter((loc) => loc.sectorId === group.sectorId).map((loc) => (
+                        <option key={loc.name} value={loc.name}>
+                          {formatLocationOptionLabel(loc)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                  <option value={OTHER_SABANG_LOCATION}>{OTHER_SABANG_LOCATION}</option>
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-slate-400" aria-hidden="true" />
+              </div>
+              {fieldErrors.incidentLocation ? (
+                <p id="report-incident-location-error" role="alert" className="text-xs font-medium text-rose-700">
+                  {fieldErrors.incidentLocation}
+                </p>
+              ) : !editing && savedLocationResolution.location && incidentLocation === savedLocationResolution.location.name ? (
+                <p id="report-incident-location-help" className="text-xs font-medium text-emerald-700">
+                  Preselected from your saved area.
+                </p>
+              ) : incidentLocation === OTHER_SABANG_LOCATION ? (
+                <p id="report-incident-location-help" className="text-xs font-medium text-amber-700">
+                  SABTRACK only accepts incidents within Barangay Sabang. Enter the unlisted street, sitio, or landmark below.
+                </p>
+              ) : !editing && savedLocationResolution.location && incidentLocation && incidentLocation !== savedLocationResolution.location.name ? (
+                <p id="report-incident-location-help" className="text-xs text-slate-500">
+                  Reporting outside your saved area — your registered residential area will not change.
+                </p>
+              ) : !editing && !savedLocationResolution.location && savedLocationResolution.assignedSectorLabel && !incidentLocation ? (
+                <p id="report-incident-location-help" className="text-xs text-slate-500">
+                  Registered zone: {savedLocationResolution.assignedSectorLabel}. Select the incident street or subdivision.
+                </p>
+              ) : (
+                <p id="report-incident-location-help" className="text-xs text-slate-500">
+                  Choose the street or subdivision where the waste incident is located.
+                </p>
+              )}
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="report-location" className="block text-xs font-bold text-slate-700">Specific location / landmark *</label>
+            <input
+              id="report-location"
+              type="text"
+              value={locationText}
+              onChange={(e) => {
+                setLocationText(e.target.value);
+                if (fieldErrors.locationText) {
+                  setFieldErrors((prev) => ({ ...prev, locationText: undefined }));
+                }
+              }}
+              placeholder="e.g. Block 5, beside the basketball court"
+              aria-invalid={Boolean(fieldErrors.locationText) || undefined}
+              aria-describedby={fieldErrors.locationText ? 'report-location-error' : 'report-location-help'}
+              className={`${inputClass} ${
+                fieldErrors.locationText ? 'border-rose-400 focus:border-rose-600 focus:ring-rose-500/20' : ''
+              }`}
+              required
+              minLength={3}
+              maxLength={255}
+            />
+            {fieldErrors.locationText ? (
+              <p id="report-location-error" role="alert" className="text-xs font-medium text-rose-700">
+                {fieldErrors.locationText}
+              </p>
+            ) : (
+              <p id="report-location-help" className="text-xs text-slate-500">
+                Specify exactly where the incident is located within the selected area.
+              </p>
+            )}
           </div>
 
           <div className="space-y-1.5">
             <label htmlFor="report-title" className="block text-xs font-bold text-slate-700">Report title *</label>
             <input
-              id="report-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)}
+              id="report-title" type="text" value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (fieldErrors.title) setFieldErrors((prev) => ({ ...prev, title: undefined }));
+              }}
+              aria-invalid={Boolean(fieldErrors.title) || undefined}
               placeholder="e.g. Uncollected garbage bags piled on sidewalk" className={inputClass} required minLength={5} maxLength={200}
             />
+            {fieldErrors.title && <p role="alert" className="text-xs font-medium text-rose-700">{fieldErrors.title}</p>}
           </div>
 
           <div className="space-y-1.5">
             <label htmlFor="report-details" className="block text-xs font-bold text-slate-700">Details *</label>
             <textarea
-              id="report-details" value={description} onChange={(e) => setDescription(e.target.value)}
+              id="report-details" value={description}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                if (fieldErrors.description) setFieldErrors((prev) => ({ ...prev, description: undefined }));
+              }}
+              aria-invalid={Boolean(fieldErrors.description) || undefined}
               placeholder="Describe what waste is there, how long it has been there, and any hazards..."
               rows={3} className={`${inputClass} resize-none`} required minLength={10} maxLength={2000}
             />
+            {fieldErrors.description && <p role="alert" className="text-xs font-medium text-rose-700">{fieldErrors.description}</p>}
           </div>
 
           <div className="space-y-1.5">
@@ -414,7 +600,7 @@ const inputClass =
       {/* Filter tabs */}
       <div className={`${CARD} flex items-center gap-1 overflow-x-auto p-1`}>
         {FILTERS.map(({ key, label }) => {
-          const count = key === 'ALL' ? reports.length : reports.filter((r) => r.status === key).length;
+          const count = key === 'ALL' ? reportTotal : statusCount(key);
           const isActive = filterStatus === key;
           return (
             <button
@@ -438,7 +624,12 @@ const inputClass =
       </div>
 
       {/* Reports list */}
-      {loading && reports.length === 0 ? (
+      {error ? (
+        <div role="alert" className={`${CARD} space-y-2 p-5`}>
+          <p>{error}</p>
+          <button type="button" onClick={() => fetchReports()} className="font-bold text-emerald-800 underline">Try again</button>
+        </div>
+      ) : loading && reports.length === 0 ? (
         <SkeletonCardList count={3} />
       ) : filteredReports.length === 0 ? (
         <EmptyState
@@ -448,7 +639,7 @@ const inputClass =
             ? 'Seen uncollected garbage or illegal dumping? Send a report with a photo and staff will follow up.'
             : `You have no reports marked “${statusLabel(filterStatus)}”.`}
           action={filterStatus === 'ALL' && !showForm && (
-            <button type="button" onClick={() => setShowForm(true)} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700">
+            <button type="button" onClick={toggleNewReport} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700">
               <Plus className="h-4 w-4" aria-hidden="true" /> New report
             </button>
           )}
@@ -518,7 +709,14 @@ const inputClass =
                     <div className="flex flex-col gap-1.5 text-xs text-slate-500">
                       <span className="inline-flex items-start">
                         <MapPin className="mr-1.5 mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-slate-400" />
-                        {report.location_text}
+                        <span>
+                          {formatIncidentAreaLabel(report.incident_location, report.area_name) && (
+                            <span className="font-semibold text-slate-700">
+                              {formatIncidentAreaLabel(report.incident_location, report.area_name)} &middot;{' '}
+                            </span>
+                          )}
+                          <span>{report.location_text}</span>
+                        </span>
                       </span>
                       {photo ? (
                         <button
@@ -594,11 +792,13 @@ const inputClass =
         </div>
       )}
 
+      <Pagination {...controls} total={error ? 0 : data?.total ?? 0} label="reports" />
+
       {withdrawing && (
         <ReportActionDialog
           key={withdrawing.id} report={withdrawing} action="withdraw" onClose={() => setWithdrawing(null)}
           onSaved={(updated) => {
-            setReports((previous) => previous.filter((report) => report.id !== updated.id));
+            void fetchReports();
             if (editing?.id === updated.id) { setEditing(null); setShowForm(false); }
             setWithdrawing(null);
             setMessage({ type: 'success', text: `Report #${updated.id} withdrawn.` });

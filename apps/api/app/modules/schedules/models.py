@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     Integer,
     ForeignKey,
+    false,
     Enum as SQLEnum,
     UniqueConstraint,
 )
@@ -62,6 +63,7 @@ class Schedule(Base):
     end_time: Mapped[str] = mapped_column(String(20), nullable=False)    # e.g. "09:00 AM"
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_public: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     is_demo_data: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(
@@ -107,12 +109,13 @@ class ScheduleAdvisory(Base):
         nullable=False,
     )
     effective_date: Mapped[str] = mapped_column(String(30), nullable=False)  # e.g. "2026-10-25"
-    created_by_id: Mapped[int] = mapped_column(
+    created_by_id: Mapped[Optional[int]] = mapped_column(
         Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_public: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     is_demo_data: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(

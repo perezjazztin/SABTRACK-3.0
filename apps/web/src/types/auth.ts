@@ -11,6 +11,8 @@ export interface User {
   display_name?: string | null;
   role: UserRole;
   area_id?: number | null;
+  area_name?: string | null;
+  residential_location?: string | null;
   resident_id_num?: string | null;
   is_active: boolean;
   created_at: string;
@@ -32,6 +34,7 @@ export interface RegisterPayload {
   password: string;
   full_name: string;
   area_id?: number | null;
+  residential_location?: string | null;
   resident_id_num?: string | null;
   verification_token?: string | null;
 }

@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 from sqlalchemy import select
 from starlette.testclient import TestClient
@@ -13,7 +15,8 @@ from app.modules.gamification.models import (
     RewardItem,
     TransactionType,
 )
-from app.modules.identity.models import User
+from app.modules.identity.models import SecurityAuditLog, User
+from app.modules.notifications.models import UserNotification
 from app.modules.identity_verification.models import IdentityVerification, SupportedIdType, VerificationStatus
 
 
@@ -75,6 +78,174 @@ def _review_redemption(
         headers={"x-csrf-token": csrf_token},
         cookies={settings.SESSION_COOKIE_NAME: session_cookie},
     )
+
+
+def _auth_request(client, auth, method, path, payload=None):
+    csrf, session = auth
+    return client.request(
+        method, path, json=payload, headers={"x-csrf-token": csrf},
+        cookies={settings.SESSION_COOKIE_NAME: session},
+    )
+
+
+def _approve_points_award(client, resident, admin, amount, entitlement=100):
+    base = "/api/v1/gamification"
+    claim = _auth_request(client, resident, "POST", f"{base}/claims", {
+        "activity_title": "Community clean-up",
+        "description": "Verified participation in the neighborhood cleanup.",
+        "points_requested": entitlement,
+    })
+    assert claim.status_code == 201, claim.json()
+    approval = _auth_request(client, admin, "PATCH", f"{base}/claims/{claim.json()['id']}/review", {
+        "status": "APPROVED", "points_awarded": amount,
+    })
+    assert approval.status_code == 200, approval.json()
+    return claim.json()["id"]
+
+
+def test_award_corrections_are_cumulative_private_idempotent_and_audited(client, db_session):
+    base = "/api/v1/gamification"
+    resident = _login(client, "resident@sabtrack.test")
+    staff = _login(client, "staff@sabtrack.test")
+    admin = _login(client, "admin@sabtrack.test")
+    claim_id = _approve_points_award(client, resident, admin, 50)
+    award_id = db_session.scalar(select(PointsLedger.id).where(PointsLedger.claim_id == claim_id))
+    detail_path = f"{base}/awards/{award_id}"
+    path = f"{detail_path}/corrections"
+    assert _auth_request(client, staff, "GET", f"{base}/awards").status_code == 403
+    found = _auth_request(client, admin, "GET", f"{base}/awards?search=Community&page=1").json()
+    assert [item["id"] for item in found["items"]] == [award_id]
+    payload = {
+        "action": "adjust", "corrected_entitlement": 100, "reason": "Private verification information",
+        "request_id": str(uuid4()), "expected_correction_id": None,
+    }
+    assert _auth_request(client, resident, "POST", path, payload).status_code == 403
+    assert _auth_request(client, staff, "POST", path, payload).status_code == 403
+    assert _auth_request(client, admin, "POST", path, {**payload, "reason": "  "}).status_code == 422
+    assert _auth_request(client, admin, "POST", path, {**payload, "corrected_entitlement": 101}).status_code == 400
+    assert _auth_request(client, admin, "POST", path, {**payload, "actor_id": 123}).status_code == 422
+
+    result = _auth_request(client, admin, "POST", path, payload)
+    assert result.status_code == 200, result.json()
+    upward = result.json()
+    assert upward["points"] == 50
+    assert _auth_request(client, admin, "POST", path, payload).json()["id"] == upward["id"]
+    assert _auth_request(client, admin, "POST", path, {**payload, "request_id": str(uuid4())}).status_code == 409
+
+    latest = upward["id"]
+    for target, delta in ((70, -30), (50, -20)):
+        result = _auth_request(client, admin, "POST", path, {
+            **payload, "corrected_entitlement": target,
+            "request_id": str(uuid4()), "expected_correction_id": latest,
+        })
+        assert result.status_code == 200, result.json()
+        assert result.json()["points"] == delta
+        latest = result.json()["id"]
+    revoke = {
+        "action": "revoke", "reason": "Private verification information",
+        "request_id": str(uuid4()), "expected_correction_id": latest,
+    }
+    assert _auth_request(client, admin, "POST", path, {**revoke, "reason": ""}).status_code == 422
+    result = _auth_request(client, admin, "POST", path, revoke)
+    assert result.json()["points"] == -50
+    assert _auth_request(client, admin, "POST", path, {
+        **revoke, "expected_correction_id": result.json()["id"], "request_id": str(uuid4()),
+    }).status_code == 409
+    history = _auth_request(client, resident, "GET", f"{base}/my-ledger")
+    assert [row["points"] for row in history.json()["items"]] == [-50, -20, -30, 50, 50]
+    assert "Private verification information" not in history.text
+    assert "correction_actor" not in history.text
+    assert db_session.get(ParticipationClaim, claim_id).status == ClaimStatus.APPROVED
+    assert db_session.get(PointsLedger, award_id).points == 50
+    assert _auth_request(client, resident, "GET", f"{base}/my-points").json()["total_points"] == 0
+    leaderboard = _auth_request(client, resident, "GET", f"{base}/leaderboard").json()
+    assert next(row for row in leaderboard if row["is_current_user"])["total_points"] == 0
+    overview = _auth_request(client, admin, "GET", "/api/v1/analytics/overview?dataset_mode=all").json()
+    engagement = overview["community_engagement"]
+    assert engagement["total_claims_awarded"] == 1
+    assert engagement["unique_participants_count"] == 1
+    assert engagement["total_points_awarded"] == 50
+    assert engagement["total_points_corrected"] == -50
+    assert engagement["net_points_awarded"] == 0
+
+    actor = db_session.scalar(select(User).where(User.email == "admin@sabtrack.test"))
+    db_session.add(User(
+        email="archivist@sabtrack.test", full_name="Archivist Admin",
+        hashed_password=actor.hashed_password, role=actor.role, is_active=True,
+    ))
+    db_session.commit()
+    archivist = _login(client, "archivist@sabtrack.test")
+    archived = _auth_request(client, archivist, "POST", f"/api/v1/users/{actor.id}/archive", {"reason": "Historical test"})
+    assert archived.status_code == 200, archived.json()
+    detail = _auth_request(client, archivist, "GET", detail_path).json()
+    assert detail["corrections"][0]["correction_actor_name"] == "Test Administrator"
+    assert detail["corrections"][0]["correction_actor_id"] == actor.id
+    assert detail["effective_award"] == 0
+    notifications = db_session.scalars(select(UserNotification).where(
+        UserNotification.event_type.in_(["POINTS_ADJUSTMENT", "POINTS_REVOCATION"])
+    )).all()
+    assert len(notifications) == 4
+    assert all("Private verification" not in row.message for row in notifications)
+    assert len(db_session.scalars(select(SecurityAuditLog).where(
+        SecurityAuditLog.actor_id == actor.id, SecurityAuditLog.event_type.in_(["POINTS_ADJUSTMENT", "POINTS_REVOCATION"])
+    )).all()) == 4
+
+
+def test_archived_reward_preserves_pending_voucher_and_original_price(client, db_session):
+    base = "/api/v1/gamification"
+    resident = _login(client, "resident@sabtrack.test")
+    admin = _login(client, "admin@sabtrack.test")
+    staff = _login(client, "staff@sabtrack.test")
+    claim_id = _approve_points_award(client, resident, admin, 100)
+    award_id = db_session.scalar(select(PointsLedger.id).where(PointsLedger.claim_id == claim_id))
+    reward = RewardItem(name="Test Eco-Tote", description="Demo eco-tote voucher.", points_required=80, stock_quantity=1)
+    db_session.add(reward)
+    db_session.commit()
+    path = f"{base}/admin/rewards/{reward.id}"
+    stale_price = _auth_request(client, resident, "POST", f"{base}/redeem", {
+        "reward_id": reward.id, "expected_points_required": 70,
+    })
+    assert stale_price.status_code == 400 and "points cost changed" in stale_price.text
+    pending = _request_redemption(client, resident, reward.id)
+    assert pending.status_code == 201, pending.json()
+    voucher = pending.json()
+    assert _request_redemption(client, resident, reward.id).status_code == 400
+    blocked = _auth_request(client, admin, "POST", f"{base}/awards/{award_id}/corrections", {
+        "action": "revoke", "reason": "Test insufficient balance", "request_id": str(uuid4()),
+        "expected_correction_id": None,
+    })
+    assert blocked.status_code == 400 and "Further review" in blocked.text
+    assert _auth_request(client, resident, "GET", f"{base}/my-points").json()["total_points"] == 20
+
+    updated = {
+        "name": "Renamed Test Eco-Tote", "description": reward.description, "points_required": 200,
+        "is_active": True, "is_available": False,
+    }
+    assert _auth_request(client, staff, "PATCH", path, updated).status_code == 403
+    assert _auth_request(client, admin, "PATCH", path, {
+        **updated, "stock_quantity": 1, "expected_stock_quantity": 1,
+    }).status_code == 409
+    assert _auth_request(client, admin, "PATCH", path, {
+        **updated, "stock_quantity": 1, "expected_stock_quantity": 0,
+    }).status_code == 200
+    assert _request_redemption(client, resident, reward.id).status_code == 400
+    assert _auth_request(client, admin, "POST", f"{path}/archive").status_code == 200
+    assert not any(item["id"] == reward.id for item in client.get(f"{base}/rewards").json())
+    assert _request_redemption(client, resident, reward.id).status_code == 400
+    history = _auth_request(client, admin, "GET", f"{path}/redemptions?status=PENDING").json()
+    assert [item["id"] for item in history["items"]] == [voucher["id"]]
+    resident_history = _auth_request(client, resident, "GET", f"{base}/my-redemptions").json()
+    assert resident_history[0]["reward_name"] == "Test Eco-Tote"
+    assert resident_history[0]["points_spent"] == 80
+    assert resident_history[0]["status"] == "PENDING"
+    assert _auth_request(client, resident, "GET", f"{base}/my-points").json()["total_points"] == 20
+
+    assert _review_redemption(client, voucher["id"], "CANCELLED", staff).status_code == 200
+    assert _review_redemption(client, voucher["id"], "CANCELLED", staff).status_code == 400
+    assert _auth_request(client, resident, "GET", f"{base}/my-points").json()["total_points"] == 100
+    restored = _auth_request(client, admin, "POST", f"{path}/restore").json()
+    assert restored["stock_quantity"] == 2 and not restored["is_available"]
+    assert _request_redemption(client, resident, reward.id).status_code == 400
 
 
 def test_rewards_catalog_lists_default_items(client: TestClient):

@@ -17,7 +17,9 @@ describe('ResidentProfilePage Component', () => {
         full_name: 'Faith A. Valencia',
         role: 'RESIDENT',
         is_active: true,
-        area_id: 2,
+        area_id: 3,
+        area_name: 'Sector 2 (Tuesday & Friday)',
+        residential_location: 'Monte Claro',
         created_at: '2026-01-15T08:00:00Z',
       },
       permissions: [],
@@ -108,12 +110,12 @@ describe('ResidentProfilePage Component', () => {
     render(<ResidentProfilePage />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Purok 2 - Maharlika \(Area ID #2\)/)).toBeInTheDocument();
+      expect(screen.getAllByText(/Monte Claro — Sector 2/).length).toBeGreaterThan(0);
     });
 
     expect(screen.getByText(/4 registered family members/)).toBeInTheDocument();
     expect(screen.getByText(/Waste classification/)).toBeInTheDocument();
-    expect(screen.getByText(/Route A · Bio/)).toBeInTheDocument();
+    expect(screen.getByText(/Monte Claro · 6:00 AM – 10:00 AM/)).toBeInTheDocument();
   });
 
   it('renders contact information, emergency desk, and civic hotlines', async () => {
@@ -208,5 +210,63 @@ describe('ResidentProfilePage Component', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(saveDisplayName).toHaveBeenLastCalledWith(1, null);
+  });
+
+  it('prepopulates and updates residential location via dependent sector and street dropdowns', async () => {
+    const session = authContext.useAuth();
+    const saveLocation = vi
+      .spyOn(apiClient, 'updateResidentialLocation')
+      .mockImplementation(async (_id, areaId, residentialLocation) => {
+        session.user!.area_id = areaId;
+        session.user!.residential_location = residentialLocation;
+        return session.user!;
+      });
+
+    render(<ResidentProfilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: /Edit details/i }));
+
+    const sectorSelect = screen.getByLabelText(/Purok \/ Sector/i);
+    const streetSelect = screen.getByLabelText(/Street or subdivision/i);
+    expect(sectorSelect).toHaveValue('3');
+    expect(streetSelect).toHaveValue('Monte Claro');
+    expect(
+      screen.getByText(/Updating your residential location will also update your default collection schedule/i)
+    ).toBeInTheDocument();
+
+    // Changing sector clears incompatible street and blocks saving until a replacement street is selected
+    fireEvent.change(sectorSelect, { target: { value: '2' } });
+    expect(streetSelect).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Please select your street or subdivision.');
+    expect(saveLocation).not.toHaveBeenCalled();
+
+    // Select valid Sector 1 street and save without needing optional street address
+    fireEvent.change(streetSelect, { target: { value: 'Centro' } });
+    fireEvent.change(screen.getByLabelText(/Specific street or house reference/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+
+    await waitFor(() => {
+      expect(saveLocation).toHaveBeenCalledWith(1, 2, 'Centro');
+      expect(session.refreshSession).toHaveBeenCalledWith(false);
+    });
+  });
+
+  it('allows legacy accounts without standardized street to update contact details without blocking', async () => {
+    const session = authContext.useAuth();
+    session.user!.area_id = null;
+    session.user!.area_name = null;
+    session.user!.residential_location = null;
+    const saveLocation = vi.spyOn(apiClient, 'updateResidentialLocation');
+
+    render(<ResidentProfilePage />);
+    expect((await screen.findAllByText(/Not set yet/i)).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: /Edit details/i }));
+    fireEvent.change(screen.getByPlaceholderText('+63 9XX XXX XXXX'), { target: { value: '+63 918 222 3333' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Your details and notification settings were saved\./i)).toBeInTheDocument();
+    });
+    expect(saveLocation).not.toHaveBeenCalled();
   });
 });

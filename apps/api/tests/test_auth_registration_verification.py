@@ -26,6 +26,7 @@ def test_registration_with_valid_verification_token_succeeds(client, db_session)
         "password": "ValidResidentPass2026!",
         "full_name": "JUAN DELA CRUZ",
         "area_id": 1,
+        "residential_location": "General Luna St.",
         "resident_id_num": "SAB-2026-0001",
         "verification_token": raw_token,
     }
@@ -59,6 +60,7 @@ def test_registration_with_divergent_name_rejected(client, db_session):
         "password": "ValidResidentPass2026!",
         "full_name": "MARIA CLARA SANTOS",
         "area_id": 1,
+        "residential_location": "General Luna St.",
         "verification_token": raw_token,
     }
     res = client.post("/api/v1/auth/register", json=payload)
@@ -90,6 +92,7 @@ def test_registration_with_minor_typo_requires_enrolled_face(client, db_session,
         "password": "ValidResidentPass2026!",
         "full_name": "JUAN DELA CRUZ",  # corrected '2' to 'Z'
         "area_id": 1,
+        "residential_location": "General Luna St.",
         "verification_token": raw_token,
     }
     res = client.post("/api/v1/auth/register", json=payload)
@@ -110,6 +113,7 @@ def test_registration_rejects_empty_verification_token(client):
         "password": "ValidResidentPass2026!",
         "full_name": "JUAN DELA CRUZ",
         "area_id": 1,
+        "residential_location": "General Luna St.",
         "verification_token": "",
     }
     res = client.post("/api/v1/auth/register", json=payload)

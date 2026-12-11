@@ -1074,11 +1074,14 @@ function AdminAnalyticsContent() {
                       {data?.community_engagement.unique_participants_count ?? '--'}
                     </span>
                     <span className="block text-[10px] text-slate-500">
-                      +{(data?.community_engagement.total_points_awarded ?? 0).toLocaleString()} pts issued
+                      {(data?.community_engagement.total_points_awarded ?? 0).toLocaleString()} gross pts awarded
+                    </span>
+                    <span className="block text-[10px] text-slate-500">
+                      {data?.community_engagement.total_points_corrected?.toLocaleString(undefined, { signDisplay: 'exceptZero' }) ?? 0} pts corrected · {(data?.community_engagement.net_points_awarded ?? 0).toLocaleString()} net awarded
                     </span>
                   </div>
                   <div className="rounded-xl bg-emerald-50/60 p-2.5 border border-emerald-200/70">
-                    <span className="text-[10px] text-emerald-900 block font-semibold">Net SAB-Points</span>
+                    <span className="text-[10px] text-emerald-900 block font-semibold">Net Ledger Movement</span>
                     <span className="text-lg font-black text-emerald-900">
                       {(data?.community_engagement.total_points_distributed ?? 0).toLocaleString()}
                     </span>

@@ -5,19 +5,22 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, s
 from app.modules.notifications.service import email_service
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
-from sqlalchemy import select, desc, func
+from sqlalchemy import String, case, cast, literal, or_, select, func
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.pagination import paginate, pagination_params
 from app.core.security import Permission, UserRole, has_permission
-from app.core.deps import get_current_user, require_permission, require_role, verify_csrf
+from app.core.deps import disable_cache, get_current_user, require_permission, require_role, verify_csrf
 from app.modules.identity.models import User
+from app.modules.areas.models import Area
 from app.modules.gamification.models import PointsLedger
 from app.modules.notifications.user_notifications import (
     create_notifications_for_users,
     get_active_user_ids_by_roles,
     resolve_entity_notifications,
 )
+from app.modules.reports.locations import resolve_incident_location
 from app.modules.reports.models import ArchiveReason, Report, ReportDisposition, ReportStatusHistory, ReportCategory, ReportStatus
 from app.modules.reports.schemas import (
     ReportArchive,
@@ -33,7 +36,7 @@ from app.modules.reports.schemas import (
 from app.modules.reports.service import can_resident_change, lock_reports, verify_replacement_photo
 from app.modules.gamification.service import award_verified_report
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(disable_cache)])
 
 
 # Transforms SQLAlchemy Report ORM instance into Pydantic ReportRead schema with full audit history.
@@ -61,6 +64,7 @@ def _to_report_read(report: Report, viewer: User) -> ReportRead:
         title=report.title,
         description=report.description,
         location_text=report.location_text,
+        incident_location=report.incident_location,
         area_id=report.area_id,
         area_name=report.area.name if report.area else None,
         latitude=report.latitude,
@@ -97,13 +101,17 @@ def create_report(
     
     Creates the report and logs the initial immutable status history entry.
     """
+    canonical_incident_location, resolved_area_id = resolve_incident_location(
+        db, payload.incident_location, payload.area_id,
+    )
     new_report = Report(
         resident_id=current_user.id,
         category=payload.category,
         title=payload.title,
         description=payload.description,
         location_text=payload.location_text,
-        area_id=payload.area_id,
+        incident_location=canonical_incident_location,
+        area_id=resolved_area_id,
         latitude=payload.latitude,
         longitude=payload.longitude,
         photo_url=payload.photo_url,
@@ -139,19 +147,16 @@ def create_report(
         entity_id=new_report.id,
         dedup_key=f"report_created:{new_report.id}",
         title=f"New Waste Report #{new_report.id}: {new_report.title}",
-        message=new_report.location_text,
+        message=f"{canonical_incident_location} · {new_report.location_text}"[:255],
         commit=False,
     )
     db.commit()
+    db.refresh(new_report)
     ws_manager.send_to_users_sync(personnel_ids, {"type": "NOTIFICATION_CREATED", "entity": "notifications"})
 
-    ws_manager.broadcast_sync({
-        "type": "REPORT_CREATED",
-        "entity": "reports",
-        "id": new_report.id,
-        "category": new_report.category.value,
-        "title": new_report.title,
-    })
+    ws_manager.send_to_users_sync(
+        {*personnel_ids, current_user.id}, {"type": "REPORT_CREATED", "entity": "reports"},
+    )
 
     return _to_report_read(new_report, current_user)
 
@@ -162,19 +167,17 @@ def create_report(
     summary="List current resident's submitted reports",
 )
 def list_my_reports(
+    report_status: Optional[ReportStatus] = Query(None, alias="status"),
+    paging: tuple[int, int] | None = Depends(pagination_params),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.REPORTS_READ_SELF)),
 ) -> ReportListResponse:
     """Returns all reports submitted by the authenticated resident, newest first."""
-    stmt = (
-        select(Report)
-        .where(Report.resident_id == current_user.id, Report.disposition.is_(None))
-        .order_by(desc(Report.created_at))
+    scope = (Report.resident_id == current_user.id, Report.disposition.is_(None))
+    filters = (*scope, Report.status == report_status) if report_status else scope
+    return _list_report_page(
+        db, current_user, filters, scope, paging, "newest",
     )
-    reports = db.execute(stmt).scalars().all()
-    items = [_to_report_read(r, current_user) for r in reports]
-
-    return ReportListResponse(items=items, total=len(items))
 
 
 @router.get(
@@ -185,34 +188,86 @@ def list_my_reports(
 def list_all_reports(
     category: Optional[ReportCategory] = Query(None, description="Filter by category"),
     report_status: Optional[ReportStatus] = Query(None, alias="status", description="Filter by status"),
+    area_id: Optional[int] = Query(None, description="Filter by service area ID"),
+    unassigned_area: bool = Query(False, description="Filter reports without an assigned service area"),
     scope: Literal["active", "inactive"] = "active",
     include_metrics: bool = False,
+    search: str | None = Query(None, max_length=200),
+    sort: Literal["urgent", "newest", "oldest", "recently_updated"] = "newest",
+    completed_only: bool = False,
+    paging: tuple[int, int] | None = Depends(pagination_params),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.REPORTS_REVIEW)),
 ) -> ReportListResponse:
     """Returns all community reports for staff review, with optional category/status filters."""
-    stmt = select(Report).order_by(desc(Report.created_at))
     if scope == "inactive":
         if current_user.role != UserRole.BARANGAY_ADMIN:
             raise HTTPException(403, "Only barangay administrators can review archived or withdrawn reports.")
-        stmt = stmt.where(Report.disposition.is_not(None))
+        scope_filters = (Report.disposition.is_not(None),)
     else:
-        stmt = stmt.where(Report.disposition.is_(None))
+        scope_filters = (Report.disposition.is_(None),)
 
+    filters = list(scope_filters)
     if category:
-        stmt = stmt.where(Report.category == category)
+        filters.append(Report.category == category)
     if report_status:
-        stmt = stmt.where(Report.status == report_status)
+        filters.append(Report.status == report_status)
+    if unassigned_area:
+        filters.append(Report.area_id.is_(None))
+    elif area_id is not None:
+        filters.append(Report.area_id == area_id)
+    if completed_only:
+        filters.append(Report.status.in_([ReportStatus.RESOLVED, ReportStatus.REJECTED]))
+    if search and (term := search.strip()):
+        filters.append(or_(
+            Report.title.icontains(term, autoescape=True),
+            Report.location_text.icontains(term, autoescape=True),
+            Report.incident_location.icontains(term, autoescape=True),
+            Report.area.has(Area.name.icontains(term, autoescape=True)),
+            Report.description.icontains(term, autoescape=True),
+            Report.resident.has(User.full_name.icontains(term, autoescape=True)),
+            (literal("#") + cast(Report.id, String)).contains(term, autoescape=True),
+        ))
 
-    reports = db.execute(stmt).scalars().all()
-    items = [_to_report_read(r, current_user) for r in reports]
+    result = _list_report_page(db, current_user, filters, scope_filters, paging, sort)
     if include_metrics:
         total, resolved = db.execute(
             select(func.count(Report.id), func.count(Report.id).filter(Report.status == ReportStatus.RESOLVED))
             .where(Report.valid_incident_filter())
         ).one()
-        return ReportListResponse(items=items, total=len(items), valid_total=total, valid_resolved=resolved)
-    return ReportListResponse(items=items, total=len(items))
+        result.valid_total = total
+        result.valid_resolved = resolved
+    return result
+
+
+def _list_report_page(db, viewer, filters, scope_filters, paging, sort):
+    stmt = select(Report).where(*filters)
+    if sort == "urgent":
+        priority = case(
+            {ReportStatus.SUBMITTED: 0, ReportStatus.UNDER_REVIEW: 1, ReportStatus.IN_PROGRESS: 2,
+             ReportStatus.RESOLVED: 3, ReportStatus.REJECTED: 4},
+            value=Report.status, else_=5,
+        )
+        stmt = stmt.order_by(priority)
+    if sort == "oldest":
+        order = (Report.created_at.asc(), Report.id.asc())
+    elif sort == "recently_updated":
+        order = (Report.updated_at.desc(), Report.id.desc())
+    else:
+        order = (Report.created_at.desc(), Report.id.desc())
+    stmt, info = paginate(db, stmt.order_by(*order), paging)
+    items = [_to_report_read(report, viewer) for report in db.scalars(stmt)]
+    counts = None
+    if info:
+        counts = {
+            value.value: count
+            for value, count in db.execute(
+                select(Report.status, func.count()).where(*scope_filters).group_by(Report.status)
+            )
+        }
+    return ReportListResponse(
+        items=items, total=info.total if info else len(items), pagination=info, status_counts=counts,
+    )
 
 
 @router.get(
@@ -295,7 +350,9 @@ def _record_lifecycle_action(db: Session, report: Report, actor: User, action: s
     ws_manager.send_to_users_sync(
         set(reviewers) | {actor.id, report.resident_id}, {"type": "NOTIFICATION_UPDATED", "entity": "notifications"},
     )
-    ws_manager.broadcast_sync({"type": f"REPORT_{action}", "entity": "reports", "id": report.id, "resident_id": report.resident_id})
+    ws_manager.send_to_users_sync(
+        set(reviewers) | {actor.id, report.resident_id}, {"type": f"REPORT_{action}", "entity": "reports"},
+    )
     return _to_report_read(report, actor)
 
 
@@ -306,16 +363,34 @@ def edit_report(
 ) -> ReportRead:
     report = _require_resident_report(db, report_id, current_user.id)
     changes = payload.model_dump(exclude_none=True)
+    submitted_area_id = changes.pop("area_id", None)
+    resolved_area_id = report.area_id
+    area_changed = False
+    if "incident_location" in changes:
+        canonical_loc, resolved_area_id = resolve_incident_location(
+            db, changes["incident_location"], submitted_area_id,
+        )
+        changes["incident_location"] = canonical_loc
+        area_changed = resolved_area_id != report.area_id
+
     changed_fields = [key for key, value in changes.items() if getattr(report, key) != value]
-    if not changed_fields:
+    if not changed_fields and not area_changed:
         return _to_report_read(report, current_user)
     if payload.photo_url is not None and "photo_url" in changed_fields:
         verify_replacement_photo(db, payload.photo_url, current_user.id)
-    if "location_text" in changed_fields:
+    if "incident_location" in changes:
+        if "incident_location" in changed_fields or "location_text" in changed_fields or area_changed:
+            report.latitude = report.longitude = None
+        if area_changed:
+            report.area_id = resolved_area_id
+            db.expire(report, ["area"])
+    elif "location_text" in changed_fields:
         # Coordinates and area mapped to the previous location no longer describe the incident.
         report.latitude = report.longitude = report.area_id = None
     for field in changed_fields:
         setattr(report, field, changes[field])
+    if not changed_fields and area_changed:
+        changed_fields.append("incident_location")
     fields = ", ".join(field.replace("_", " ") for field in changed_fields)
     return _record_lifecycle_action(db, report, current_user, "EDITED", f"Resident edited {fields}.")
 
@@ -490,13 +565,7 @@ def update_report_status(
     affected_users = set(_report_reviewers(db, current_user.id)) | {current_user.id, report.resident_id}
     ws_manager.send_to_users_sync(affected_users, {"type": "NOTIFICATION_UPDATED", "entity": "notifications"})
 
-    ws_manager.broadcast_sync({
-        "type": "REPORT_STATUS_CHANGED",
-        "entity": "reports",
-        "id": report.id,
-        "new_status": report.status.value,
-        "resident_id": report.resident_id,
-    })
+    ws_manager.send_to_users_sync(affected_users, {"type": "REPORT_STATUS_CHANGED", "entity": "reports"})
 
     # Dispatch email advisory to resident (inline on serverless so response return does not freeze delivery)
     if report.resident and report.resident.email:

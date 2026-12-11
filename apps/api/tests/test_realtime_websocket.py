@@ -1,6 +1,8 @@
 import pytest
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from app.core.websocket import ws_manager
+from tests.conftest import TEST_PASSWORD
 
 
 def test_websocket_connect_and_handshake(client: TestClient):
@@ -32,3 +34,18 @@ def test_websocket_broadcast_sync(client: TestClient):
         event = websocket.receive_json()
         assert event["type"] == "REPORT_CREATED"
         assert event["id"] == 999
+
+
+def test_logout_disconnects_the_authenticated_websocket(client: TestClient):
+    login = client.post("/api/v1/auth/login", json={
+        "email": "resident@sabtrack.test",
+        "password": TEST_PASSWORD,
+    })
+    assert login.status_code == 200
+    with client.websocket_connect("/api/v1/ws") as socket:
+        assert socket.receive_json()["authenticated"]
+        result = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": login.json()["csrf_token"]})
+        assert result.status_code == 200
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_text()
+        assert closed.value.code == 1008

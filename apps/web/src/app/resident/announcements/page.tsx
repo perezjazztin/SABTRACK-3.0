@@ -2,6 +2,8 @@
 
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 
+import { Pagination } from '@/components/ui/Pagination';
+import { useDebouncedSearch, usePagedListing } from '@/lib/pagination';
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -26,6 +28,8 @@ import { getAnnouncements } from '@/lib/api-client';
 import { useOptionalNotifications } from '@/lib/notification-context';
 import { MarkAllReadButton, UnreadDotPill } from '@/components/dashboard/UnreadControls';
 import { AnnouncementItem, AnnouncementCategory } from '@/types/announcements';
+import { getAnnouncementPriorityMeta } from '@/lib/announcement-formatting';
+import { RichTextContent } from '@/components/announcements/RichTextContent';
 import { PortalNavigationSkeleton, SkeletonCardList } from '@/components/ui/SystemStates';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
@@ -85,8 +89,14 @@ const CATEGORY_CONFIG: Record<
 
 const cleanName = (n: string) => n.replace(/\s*\(\s*fictional\s*\)/gi, '').trim();
 
+const formatResidentPublisher = (item: AnnouncementItem) =>
+  item.published_by && item.author_name === 'Barangay Sabang'
+    ? `Published by ${item.published_by}`
+    : `Issued by ${cleanName(item.author_name)}`;
+
 const fmtDate = (iso: string, withYear = true) =>
   new Date(iso).toLocaleDateString('en-PH', {
+    timeZone: 'Asia/Manila',
     month: 'short',
     day: 'numeric',
     ...(withYear ? { year: 'numeric' } : {}),
@@ -101,12 +111,9 @@ function ResidentAnnouncementsContent() {
   const canManage = user?.role === 'BARANGAY_STAFF' || user?.role === 'BARANGAY_ADMIN';
   const { isEntityUnread, markEntityRead } = useOptionalNotifications();
 
-  const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<AnnouncementItem | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>(() => searchParams?.get('category') || 'ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
   // Synchronize state with URL search param
   const queryCat = searchParams?.get('category');
@@ -125,38 +132,22 @@ function ResidentAnnouncementsContent() {
   };
 
   // Retrieves public notices matching the selected category filter.
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const categoryParam = selectedCategory === 'ALL' ? undefined : selectedCategory;
-      const res = await getAnnouncements(categoryParam);
-      setAnnouncements(res.items);
-    } catch (err) {
-      setError('Unable to load official advisories.');
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedCategory]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  // Automatic real-time background synchronization
-  useRealtimeSync(loadData, { entity: 'announcements' });
-
-  // Client-side search filter
-  const filtered = announcements.filter((item) => {
-    if (!searchQuery.trim()) return true;
-    const query = searchQuery.toLowerCase();
-    return item.title.toLowerCase().includes(query) || item.content.toLowerCase().includes(query);
-  });
+  const search = useDebouncedSearch(searchQuery);
+  const loadPage = useCallback((page: number, pageSize: number) => getAnnouncements(
+    selectedCategory === 'ALL' ? undefined : selectedCategory,
+    { page, pageSize, search: search || undefined },
+  ), [selectedCategory, search]);
+  const { data, loading, error, refresh: loadData, controls } = usePagedListing(
+    loadPage, JSON.stringify([selectedCategory, search]),
+  );
+  const announcements = data?.items ?? [];
+  const filtered = announcements;
+  useRealtimeSync(() => loadData(true), { entity: 'announcements' });
 
   const pinnedItems = filtered.filter((a) => a.is_pinned);
   const regularItems = filtered.filter((a) => !a.is_pinned);
-  const emergencyCount = announcements.filter((a) => a.category === 'EMERGENCY').length;
+  const pinnedCount = data?.counts?.pinned ?? pinnedItems.length;
+  const emergencyCount = data?.counts?.emergency ?? announcements.filter((a) => a.category === 'EMERGENCY').length;
 
   return (
     <div className={`${display.variable} space-y-4`}>
@@ -178,12 +169,12 @@ function ResidentAnnouncementsContent() {
             <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
               <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 font-semibold">
                 <span className="h-2 w-2 rounded-full bg-[#b6f23a]" />
-                {announcements.length} {announcements.length === 1 ? 'notice' : 'notices'}
+                {(data?.counts?.published ?? data?.total ?? 0)} {(data?.counts?.published ?? data?.total) === 1 ? 'notice' : 'notices'}
               </span>
-              {pinnedItems.length > 0 && (
+              {pinnedCount > 0 && (
                 <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 font-semibold">
                   <Pin className="h-3 w-3 text-[#d5fb8a]" />
-                  {pinnedItems.length} pinned
+                  {pinnedCount} pinned
                 </span>
               )}
               {emergencyCount > 0 && (
@@ -201,7 +192,7 @@ function ResidentAnnouncementsContent() {
               className="h-11 rounded-xl border-white/25 bg-white/15 px-4 text-sm text-white hover:bg-[#b6f23a] hover:text-[#082f23]"
             />
             <button
-              onClick={loadData}
+              onClick={() => loadData()}
               disabled={loading}
               className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-white/10 px-4 text-sm font-semibold text-white ring-1 ring-white/15 transition-colors hover:bg-white/20 disabled:opacity-50"
             >
@@ -248,7 +239,7 @@ function ResidentAnnouncementsContent() {
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
-            value={searchQuery}
+            value={searchQuery} maxLength={200}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search announcements"
             aria-label="Search announcements"
@@ -283,7 +274,9 @@ function ResidentAnnouncementsContent() {
           <div className="space-y-3">
             {pinnedItems.map((item) => {
               const config = CATEGORY_CONFIG[item.category] ?? CATEGORY_CONFIG.GENERAL;
+              const priority = getAnnouncementPriorityMeta(item.category, item.is_pinned);
               const IconComp = config.icon;
+              const PriorityIcon = priority.priorityIcon;
               const unread = isEntityUnread('announcement', item.id);
               const handleOpenNotice = () => {
                 setSelectedAnnouncement(item);
@@ -293,14 +286,18 @@ function ResidentAnnouncementsContent() {
               return (
                 <article
                   key={item.id}
-                  className={`relative overflow-hidden rounded-3xl border bg-gradient-to-br from-emerald-50 to-white p-5 shadow-sm sm:p-6 ${
-                    unread ? 'border-[#84cc16] ring-2 ring-[#b6f23a]/60' : 'border-emerald-200'
-                  }`}
+                  className={`relative overflow-hidden rounded-3xl border p-5 shadow-sm sm:p-6 ${
+                    priority.tier === 'urgent'
+                      ? 'border-rose-300 bg-gradient-to-br from-rose-50 via-white to-rose-50/50'
+                      : priority.tier === 'important'
+                      ? 'border-amber-300/90 bg-gradient-to-br from-amber-50/75 via-white to-white'
+                      : 'border-emerald-200 bg-gradient-to-br from-emerald-50 to-white'
+                  } ${unread ? 'ring-2 ring-[#b6f23a]/70' : ''}`}
                 >
-                  <span className={`absolute inset-y-0 left-0 w-1.5 ${config.accent}`} />
+                  <span className={`absolute inset-y-0 left-0 w-1.5 ${priority.accentClass}`} />
                   <div className="flex gap-4">
                     <span
-                      className={`hidden h-11 w-11 shrink-0 items-center justify-center rounded-2xl sm:flex ${config.iconBox}`}
+                      className={`hidden h-11 w-11 shrink-0 items-center justify-center rounded-2xl sm:flex ${priority.iconBoxClass}`}
                     >
                       <IconComp className="h-5 w-5" />
                     </span>
@@ -311,23 +308,33 @@ function ResidentAnnouncementsContent() {
                             <Pin className="h-3 w-3" />
                             Featured
                           </span>
-                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${config.chip}`}>
+                          {priority.tier !== 'general' && (
+                            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${priority.priorityBadgeClass}`}>
+                              <PriorityIcon className="h-3 w-3" aria-hidden="true" />
+                              {priority.priorityLabel}
+                            </span>
+                          )}
+                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${priority.chipClass}`}>
                             {config.label}
                           </span>
                           {unread && <UnreadDotPill label="New" />}
                         </div>
-                        <span className="text-xs text-slate-500">{fmtDate(item.created_at)}</span>
+                        <span className="text-xs text-slate-500">{fmtDate(item.published_at ?? item.created_at)}</span>
                       </div>
 
-                      <h3 className={`${D} mt-2 text-xl font-bold leading-snug text-[#082f23]`}>{item.title}</h3>
-                      <p className="mt-1.5 max-w-3xl whitespace-pre-line text-sm leading-relaxed text-slate-700">
-                        {item.content}
-                      </p>
+                      <h3 className={`${D} mt-2 text-xl font-bold leading-snug ${priority.titleClass}`}>{item.title}</h3>
+                      <div className="mt-1.5 max-w-3xl">
+                        <RichTextContent
+                          content={item.content}
+                          compact
+                          className="text-sm leading-relaxed text-slate-700"
+                        />
+                      </div>
 
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                         <p className="inline-flex items-center gap-1.5 text-xs text-slate-500">
                           <User className="h-3.5 w-3.5 text-slate-400" />
-                          Issued by {cleanName(item.author_name)}
+                          {formatResidentPublisher(item)}
                         </p>
                         <button
                           type="button"
@@ -370,7 +377,8 @@ function ResidentAnnouncementsContent() {
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {regularItems.map((item) => {
               const config = CATEGORY_CONFIG[item.category] ?? CATEGORY_CONFIG.GENERAL;
-              const IconComp = config.icon;
+              const priority = getAnnouncementPriorityMeta(item.category, item.is_pinned);
+              const PriorityIcon = priority.priorityIcon;
               const unread = isEntityUnread('announcement', item.id);
               const handleOpenNotice = () => {
                 setSelectedAnnouncement(item);
@@ -380,35 +388,46 @@ function ResidentAnnouncementsContent() {
               return (
                 <article
                   key={item.id}
-                  className={`group relative flex flex-col justify-between gap-3 overflow-hidden rounded-3xl border bg-white p-5 shadow-sm transition-shadow hover:shadow-md ${
-                    unread ? 'border-[#84cc16] ring-2 ring-[#b6f23a]/55' : 'border-slate-200/80'
-                  }`}
+                  className={`group relative flex flex-col justify-between gap-3 overflow-hidden rounded-3xl border p-5 shadow-sm transition-shadow hover:shadow-md ${
+                    priority.cardClass
+                  } ${unread ? 'ring-2 ring-[#b6f23a]/60' : ''}`}
                 >
-                  <span className={`absolute inset-y-0 left-0 w-1 ${config.accent}`} />
-                  <div className="space-y-2">
+                  <span className={`absolute inset-y-0 left-0 w-1.5 ${priority.accentClass}`} />
+                  <div className="space-y-2 pl-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {priority.tier !== 'general' && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${priority.priorityBadgeClass}`}
+                          >
+                            <PriorityIcon className="h-3 w-3" aria-hidden="true" />
+                            {priority.priorityLabel}
+                          </span>
+                        )}
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${config.chip}`}
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${priority.chipClass}`}
                         >
-                          <IconComp className="h-3 w-3" />
                           {config.label}
                         </span>
                         {unread && <UnreadDotPill label="New" />}
                       </div>
-                      <span className="text-xs text-slate-400">{fmtDate(item.created_at, false)}</span>
+                      <span className="text-xs text-slate-500">{fmtDate(item.published_at ?? item.created_at, false)}</span>
                     </div>
 
-                    <h3 className={`${D} text-base font-bold leading-snug text-[#082f23]`}>{item.title}</h3>
-                    <p className="line-clamp-4 whitespace-pre-line text-sm leading-relaxed text-slate-600">
-                      {item.content}
-                    </p>
+                    <h3 className={`${D} text-base font-bold leading-snug ${priority.titleClass}`}>{item.title}</h3>
+                    <RichTextContent
+                      content={item.content}
+                      compact
+                      className="text-sm leading-relaxed text-slate-600"
+                    />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 pl-1 pt-3">
                     <p className="flex items-center gap-1.5 text-xs text-slate-500">
                       <User className="h-3.5 w-3.5 text-slate-400" />
-                      {cleanName(item.author_name)}
+                      {item.published_by && item.author_name === 'Barangay Sabang'
+                        ? item.published_by
+                        : cleanName(item.author_name)}
                     </p>
                     <button
                       type="button"
@@ -425,50 +444,70 @@ function ResidentAnnouncementsContent() {
         )}
       </section>
 
-      {selectedAnnouncement && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={selectedAnnouncement.title}
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-        >
-          <div className="w-full max-w-xl rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-                  {(CATEGORY_CONFIG[selectedAnnouncement.category] ?? CATEGORY_CONFIG.GENERAL).label}
-                </span>
-                <h3 className={`${D} mt-2 text-xl font-extrabold text-[#082f23]`}>
-                  {selectedAnnouncement.title}
-                </h3>
-                <p className="mt-1 text-xs text-slate-500">
-                  {fmtDate(selectedAnnouncement.created_at)} · Issued by {cleanName(selectedAnnouncement.author_name)}
-                </p>
+      <Pagination {...controls} total={data?.total ?? 0} label="announcements" />
+
+      {selectedAnnouncement && (() => {
+        const selectedPriority = getAnnouncementPriorityMeta(
+          selectedAnnouncement.category,
+          selectedAnnouncement.is_pinned,
+        );
+        const SelectedPriorityIcon = selectedPriority.priorityIcon;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedAnnouncement.title}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          >
+            <div className="w-full max-w-xl overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {selectedPriority.tier !== 'general' && (
+                      <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${selectedPriority.priorityBadgeClass}`}>
+                        <SelectedPriorityIcon className="h-3 w-3" aria-hidden="true" />
+                        {selectedPriority.priorityLabel}
+                      </span>
+                    )}
+                    <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${selectedPriority.chipClass}`}>
+                      {(CATEGORY_CONFIG[selectedAnnouncement.category] ?? CATEGORY_CONFIG.GENERAL).label}
+                    </span>
+                  </div>
+                  <h3 className={`${D} mt-2 text-xl font-extrabold ${selectedPriority.titleClass}`}>
+                    {selectedAnnouncement.title}
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {fmtDate(selectedAnnouncement.published_at ?? selectedAnnouncement.created_at)} · {formatResidentPublisher(selectedAnnouncement)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedAnnouncement(null)}
+                  aria-label="Close notice"
+                  className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-5 w-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedAnnouncement(null)}
-                aria-label="Close notice"
-                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="max-h-[55vh] overflow-y-auto whitespace-pre-line text-sm leading-relaxed text-slate-700">
-              {selectedAnnouncement.content}
-            </p>
-            <div className="flex justify-end border-t border-slate-100 pt-3">
-              <button
-                type="button"
-                onClick={() => setSelectedAnnouncement(null)}
-                className="rounded-xl bg-[#082f23] px-4 py-2 text-xs font-bold text-white hover:bg-[#0b5d3f]"
-              >
-                Close
-              </button>
+              <div className="max-h-[55vh] overflow-y-auto pr-1">
+                <RichTextContent
+                  content={selectedAnnouncement.content}
+                  className="text-sm leading-relaxed text-slate-700"
+                />
+              </div>
+              <div className="flex justify-end border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setSelectedAnnouncement(null)}
+                  className="rounded-xl bg-[#082f23] px-4 py-2 text-xs font-bold text-white hover:bg-[#0b5d3f]"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

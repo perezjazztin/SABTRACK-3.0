@@ -49,6 +49,7 @@ from app.modules.gamification.service import DEFAULT_REWARDS, ELIGIBLE_ARTICLE_I
 from app.modules.identity.models import User
 from app.modules.notifications.models import UserNotification
 from app.modules.reports.demo_evidence import load_demo_evidence, register_demo_image
+from app.modules.gamification.demo_evidence import register_demo_claim_photos
 from app.modules.reports.models import Report, ReportCategory, ReportStatus, ReportStatusHistory
 from app.modules.schedules.models import (
     AdvisoryType,
@@ -1329,6 +1330,7 @@ def _seed_gamification_and_rewards(
     seg_counts: Dict[int, int] = {r.id: 0 for r in residents}
     waste_warrior_awarded: set[int] = set()
     claims_created: List[ParticipationClaim] = []
+    participation_photos = register_demo_claim_photos(db)
     # Focus higher participation among first 65 residents + showcase resident[0] so some qualify for higher-tier rewards
     active_participants = residents[:65]
 
@@ -1391,7 +1393,7 @@ def _seed_gamification_and_rewards(
             initiative_id=init.id,
             activity_title=title_map[act_type][:150],
             description=f"Synthetic civic participation record ({act_type.value.lower().replace('_', ' ')}) at {init.location}.",
-            evidence_url="/storage/claims/demo_participation_proof.jpg",
+            evidence_url=participation_photos[act_type],
             activity_type=act_type,
             points_requested=pts_req,
             status=c_status,

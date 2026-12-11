@@ -7,6 +7,7 @@ import { Bricolage_Grotesque, Figtree } from 'next/font/google';
 import { useAuth } from '@/lib/auth-context';
 import { isAuthRoute } from '@/lib/auth-routes';
 import { getPortalBasePath } from '@/lib/portal-routes';
+import { isPublicServicePath, PUBLIC_SERVICES } from '@/lib/public-routes';
 import {
   ArrowRight,
   LogIn,
@@ -20,6 +21,9 @@ import {
   Compass,
   Globe2,
   PhoneCall,
+  CalendarDays,
+  Megaphone,
+  ChevronDown,
 } from 'lucide-react';
 import { SabtrackLogo } from '@/components/SabtrackLogo';
 import { RealTimeClock } from '@/components/RealTimeClock';
@@ -36,6 +40,7 @@ const NAV = [
   { label: 'About', id: 'about', href: '/#about', icon: Globe2 },
   { label: 'Contact', id: 'contact', href: '/#contact', icon: PhoneCall },
 ];
+const SERVICE_ICONS = [CalendarDays, Megaphone];
 
 const ROLE_LABELS: Record<string, string> = {
   RESIDENT: 'Resident',
@@ -47,12 +52,16 @@ const ROLE_LABELS: Record<string, string> = {
 export const Header: React.FC = () => {
   const { user, isAuthenticated, logout, loading } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [servicesOpen, setServicesOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [progress, setProgress] = useState(0);
   const [activeId, setActiveId] = useState('home');
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
   const navRef = useRef<HTMLElement>(null);
+  const servicesRef = useRef<HTMLDivElement>(null);
+  const servicesButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileToggleRef = useRef<HTMLButtonElement>(null);
   const pathname = usePathname() || '';
 
   const isAuthPage = isAuthRoute(pathname);
@@ -64,8 +73,15 @@ export const Header: React.FC = () => {
     pathname === '/admin' ||
     pathname.startsWith('/admin/');
   const isLanding = pathname === '' || pathname === '/' || pathname.startsWith('/#');
-  const isTimeHidden = isLanding || isAuthPage;
-  const isOverlayPage = isLanding || isAuthPage;
+  const isPublicService = isPublicServicePath(pathname);
+  const showServices = isLanding || isPublicService || isAuthPage;
+  const showLandingLinks = !isAuthenticated || isPublicService;
+  const showNavigation = showLandingLinks || showServices;
+  const activeNav = isPublicService ? 'public-services' : isLanding && showLandingLinks ? activeId : null;
+  const isTimeHidden = showServices || isAuthPage;
+  const isOverlayPage = isTimeHidden;
+  const desktop = showServices ? 'lg:flex' : 'md:flex';
+  const mobile = showServices ? 'lg:hidden' : 'md:hidden';
   // Signed-in dashboard pages use the unified sidebar layout instead of the global top header.
   const isDashboard = !isOverlayPage && isAuthenticated && !!user;
 
@@ -141,27 +157,56 @@ export const Header: React.FC = () => {
 
   /* Position the sliding indicator behind the active nav link */
   useEffect(() => {
-    if (!isLanding || isAuthenticated) {
+    if (!activeNav || !showNavigation) {
       setPill(null);
       return;
     }
     const measure = () => {
-      const el = navRef.current?.querySelector<HTMLElement>(`[data-nav="${activeId}"]`);
-      if (el) setPill({ left: el.offsetLeft, width: el.offsetWidth });
+      const nav = navRef.current;
+      const activeLink = nav?.querySelector<HTMLElement>(`[data-nav="${activeNav}"]`);
+      if (!nav || !activeLink) return;
+      const rect = activeLink.getBoundingClientRect();
+      setPill({ left: rect.left - nav.getBoundingClientRect().left, width: rect.width });
     };
     measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    if (navRef.current) observer?.observe(navRef.current);
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [activeId, isLanding, isAuthenticated]);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [activeNav, showNavigation]);
 
   /* Close the mobile menu on navigation or Escape */
-  useEffect(() => setMobileMenuOpen(false), [pathname]);
   useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMobileMenuOpen(false);
+    setMobileMenuOpen(false);
+    setServicesOpen(false);
+  }, [pathname]);
+  useEffect(() => {
+    if (!mobileMenuOpen && !servicesOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (servicesOpen) {
+        setServicesOpen(false);
+        servicesButtonRef.current?.focus();
+      } else {
+        setMobileMenuOpen(false);
+        mobileToggleRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Node && !servicesRef.current?.contains(e.target)) {
+        setServicesOpen(false);
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [mobileMenuOpen]);
+    if (servicesOpen) document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [mobileMenuOpen, servicesOpen]);
 
   const handleLogout = async () => {
     setIsSigningOut(true);
@@ -249,7 +294,7 @@ export const Header: React.FC = () => {
           <div
             className={`relative flex items-center justify-between gap-3 py-2.5 backdrop-blur-2xl backdrop-saturate-150 transition-colors duration-300 motion-reduce:transition-none ${
               isOverlayPage
-                ? `overflow-hidden rounded-[1.75rem] px-3 ring-1 ring-white/70 sm:px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] ${
+                ? `${servicesOpen ? '' : 'overflow-hidden'} rounded-[1.75rem] px-3 ring-1 ring-white/70 sm:px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] ${
                     scrolled ? 'bg-white/85' : 'bg-gradient-to-r from-white/70 via-white/55 to-emerald-50/60'
                   }`
                 : isDashboard
@@ -273,12 +318,12 @@ export const Header: React.FC = () => {
               </span>
             </Link>
 
-            {/* Desktop navigation with sliding indicator (visitors only) */}
-            {!isAuthenticated && (
+            {/* Desktop navigation with sliding indicator */}
+            {showNavigation && (
               <nav
                 ref={navRef}
                 aria-label="Primary"
-                className={`relative z-10 hidden items-center gap-0.5 rounded-full p-1 md:flex ${t.navWrap}`}
+                className={`relative z-20 hidden items-center gap-0.5 whitespace-nowrap rounded-full p-1 ${desktop} ${t.navWrap}`}
               >
                 {pill && (
                   <span
@@ -287,7 +332,7 @@ export const Header: React.FC = () => {
                     style={{ left: pill.left, width: pill.width }}
                   />
                 )}
-                {NAV.map((n) => {
+                {showLandingLinks && NAV.map((n) => {
                   const active = isLanding && activeId === n.id;
                   return (
                     <Link
@@ -295,7 +340,8 @@ export const Header: React.FC = () => {
                       href={n.href}
                       data-nav={n.id}
                       aria-current={active ? 'location' : undefined}
-                      className={`relative z-10 rounded-full px-4 py-2 text-sm font-bold transition-colors motion-reduce:transition-none ${ring} ${
+                      onClick={() => setServicesOpen(false)}
+                      className={`relative z-10 rounded-full ${showServices ? 'px-3 xl:px-4' : 'px-4'} py-2 text-sm font-bold transition-colors motion-reduce:transition-none ${ring} ${
                         active ? t.navActive : t.navIdle
                       }`}
                     >
@@ -303,6 +349,47 @@ export const Header: React.FC = () => {
                     </Link>
                   );
                 })}
+                {showServices && (
+                  <div
+                    ref={servicesRef}
+                    className="relative"
+                    onBlur={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget)) setServicesOpen(false);
+                    }}
+                  >
+                    <button
+                      ref={servicesButtonRef}
+                      type="button"
+                      data-nav="public-services"
+                      aria-expanded={servicesOpen}
+                      aria-controls="public-services-menu"
+                      onClick={() => setServicesOpen((open) => !open)}
+                      className={`relative flex items-center gap-1.5 rounded-full px-3 py-2 text-sm font-bold transition-colors xl:px-4 motion-reduce:transition-none ${ring} ${isPublicService ? t.navActive : t.navIdle}`}
+                    >
+                      Public Services
+                      <ChevronDown className={`h-4 w-4 transition-transform motion-reduce:transition-none ${servicesOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+                    </button>
+                    <ul id="public-services-menu" hidden={!servicesOpen} className="absolute right-0 top-full mt-3 w-56 space-y-1 rounded-2xl border border-emerald-900/10 bg-white p-2 shadow-xl shadow-emerald-900/15">
+                      {PUBLIC_SERVICES.map((service, index) => {
+                        const Icon = SERVICE_ICONS[index];
+                        const active = isPublicServicePath(pathname, service.href);
+                        return (
+                          <li key={service.href}>
+                            <Link
+                              href={service.href}
+                              aria-current={active ? 'page' : undefined}
+                              onClick={() => setServicesOpen(false)}
+                              className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-bold ${active ? 'bg-emerald-100 text-emerald-950' : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-900'} ${ring}`}
+                            >
+                              <Icon className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                              {service.label}
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
               </nav>
             )}
 
@@ -335,7 +422,7 @@ export const Header: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="relative z-10 hidden items-center gap-2 md:flex">
+              <div className={`relative z-10 hidden shrink-0 items-center gap-2 ${desktop}`}>
                 {!isTimeHidden && <RealTimeClock />}
 
                 {isAuthenticated && user ? (
@@ -394,8 +481,9 @@ export const Header: React.FC = () => {
             )}
 
             {/* Mobile hamburger */}
-            <div className="relative z-10 flex items-center md:hidden">
+            <div className={`relative z-10 flex items-center ${mobile}`}>
               <button
+                ref={mobileToggleRef}
                 type="button"
                 onClick={() => setMobileMenuOpen((o) => !o)}
                 aria-label="Toggle navigation menu"
@@ -423,9 +511,9 @@ export const Header: React.FC = () => {
         {mobileMenuOpen && (
           <div
             id="mobile-menu"
-            className={`sab-menu pointer-events-auto space-y-3 bg-white/90 p-4 shadow-2xl shadow-emerald-900/15 backdrop-blur-2xl md:hidden ${
+            className={`sab-menu pointer-events-auto space-y-3 bg-white/90 p-4 shadow-2xl shadow-emerald-900/15 backdrop-blur-2xl ${mobile} ${
               isOverlayPage
-                ? 'mx-auto mt-2 max-w-7xl rounded-[1.75rem] ring-1 ring-emerald-900/10'
+                ? 'absolute inset-x-3 top-full mx-auto mt-2 max-h-[calc(100dvh-6rem)] max-w-7xl overflow-y-auto rounded-[1.75rem] ring-1 ring-emerald-900/10 sm:inset-x-6'
                 : 'rounded-none border-b border-emerald-100'
             }`}
           >
@@ -435,7 +523,7 @@ export const Header: React.FC = () => {
               </div>
             )}
 
-            {!isAuthenticated && (
+            {showLandingLinks && (
               <div className="grid grid-cols-2 gap-2.5">
                 {NAV.map((n) => {
                   const active = isLanding && activeId === n.id;
@@ -462,6 +550,30 @@ export const Header: React.FC = () => {
                     </Link>
                   );
                 })}
+              </div>
+            )}
+
+            {showServices && (
+              <div className="space-y-2 border-t border-emerald-900/10 pt-3">
+                <p className="px-1 text-sm font-bold text-slate-700">Public Services</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {PUBLIC_SERVICES.map((service, index) => {
+                    const Icon = SERVICE_ICONS[index];
+                    const active = isPublicServicePath(pathname, service.href);
+                    return (
+                      <Link
+                        key={service.href}
+                        href={service.href}
+                        aria-current={active ? 'page' : undefined}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-bold ${active ? 'bg-[#064e3b] text-white' : 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100'} ${ring}`}
+                      >
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                        {service.label}
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

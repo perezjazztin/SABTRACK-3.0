@@ -1,5 +1,10 @@
 'use client';
 
+import { ClaimEvidenceViewer } from '@/components/ClaimEvidence';
+import type { ClaimItem } from '@/types/gamification';
+
+import { asPagedItems, useLocalPagination, usePagedListing } from '@/lib/pagination';
+import { Pagination } from '@/components/ui/Pagination';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import Link from 'next/link';
@@ -12,7 +17,7 @@ import {
 import { ImageUpload } from '@/components/ImageUpload';
 import {
   getMyPointsSummary, getInitiatives, submitClaim, getLeaderboard, getCivicTasks, getRewards,
-  redeemReward, getMyRedemptions,
+  redeemReward, getMyRedemptions, getMyClaims, getMyLedger,
 } from '@/lib/api-client';
 import { useOptionalNotifications } from '@/lib/notification-context';
 import { MarkAllReadButton, ModuleNotificationBanner, UnreadDotPill } from '@/components/dashboard/UnreadControls';
@@ -33,7 +38,7 @@ const inputClass =
 /* ─── constants ─── */
 
 type Tab = 'leaderboard' | 'tasks' | 'redeem' | 'history';
-type DataSection = 'points summary' | 'initiatives' | 'leaderboard' | 'civic tasks' | 'rewards' | 'redemptions';
+type DataSection = 'points summary' | 'initiatives' | 'leaderboard' | 'civic tasks' | 'rewards';
 
 // Points needed to reach Bronze / Silver / Gold. Edit these to match your backend tier rules.
 const TIER_AT = [0, 50, 200];
@@ -66,6 +71,15 @@ const REDEMPTION_STATUS_STYLES: Record<string, string> = {
 const DEFAULT_PLACEHOLDER_IMAGE = '/images/placeholder_card.jpg';
 
 /* ─── helpers ─── */
+
+function HistoryFeedback({ error, retry }: { error: string | null; retry: () => void }) {
+  return (
+    <div role={error ? 'alert' : 'status'} className="space-y-2 p-4 text-sm text-slate-700">
+      <p>{error || 'Loading history?'}</p>
+      {error && <button onClick={retry} type="button" className="font-bold text-emerald-800 underline">Try again</button>}
+    </div>
+  );
+}
 
 function Skeleton({ className = '' }: { className?: string }) {
   return <div className={`animate-pulse rounded-2xl bg-slate-200/70 ${className}`} />;
@@ -152,7 +166,6 @@ function ResidentPointsContent() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [civicTasks, setCivicTasks] = useState<CivicTaskItem[]>([]);
   const [rewards, setRewards] = useState<RewardItem[]>([]);
-  const [myRedemptions, setMyRedemptions] = useState<RedemptionRequest[]>([]);
 
   const [activeTab, setActiveTab] = useState<Tab>('leaderboard');
   const [loading, setLoading] = useState(true);
@@ -186,6 +199,8 @@ function ResidentPointsContent() {
   // Claim modal
   const [showClaimModal, setShowClaimModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingProof, setUploadingProof] = useState(false);
+  const [proof, setProof] = useState<ClaimItem | null>(null);
   const emptyForm: ClaimCreatePayload = {
     initiative_id: null, activity_title: '', description: '', evidence_url: '', activity_type: 'OTHER', points_requested: 25,
   };
@@ -199,21 +214,19 @@ function ResidentPointsContent() {
   const loadData = useCallback(async () => {
     setLoading(true);
     const res = await Promise.allSettled([
-      getMyPointsSummary(), getInitiatives(), getLeaderboard(), getCivicTasks(), getRewards(), getMyRedemptions(),
+      getMyPointsSummary(), getInitiatives(), getLeaderboard(), getCivicTasks(), getRewards(),
     ]);
     if (res[0].status === 'fulfilled') setSummary(res[0].value);
     if (res[1].status === 'fulfilled') setInitiatives(res[1].value);
     if (res[2].status === 'fulfilled') setLeaderboard(res[2].value);
     if (res[3].status === 'fulfilled') setCivicTasks(res[3].value);
     if (res[4].status === 'fulfilled') setRewards(res[4].value);
-    if (res[5].status === 'fulfilled') setMyRedemptions(res[5].value);
     const sectionNames: DataSection[] = [
       'points summary',
       'initiatives',
       'leaderboard',
       'civic tasks',
       'rewards',
-      'redemptions',
     ];
     const errors: Partial<Record<DataSection, string>> = {};
     res.forEach((result, index) => {
@@ -225,6 +238,21 @@ function ResidentPointsContent() {
     setLoadErrors(errors);
     setLoading(false);
   }, []);
+
+  const loadClaims = useCallback(async (page: number, pageSize: number) => asPagedItems(await getMyClaims({ page, pageSize })), []);
+  const loadLedger = useCallback((page: number, pageSize: number) => getMyLedger({ page, pageSize }), []);
+  const loadVouchers = useCallback(async (page: number, pageSize: number) => asPagedItems(await getMyRedemptions({ page, pageSize })), []);
+  const claims = usePagedListing(loadClaims, 'claims', 10, activeTab === 'history');
+  const ledger = usePagedListing(loadLedger, 'ledger', 10, activeTab === 'history');
+  const vouchers = usePagedListing(loadVouchers, 'vouchers', 10, activeTab === 'history');
+  const myRedemptions = vouchers.data?.items ?? [];
+  const myClaims = claims.data?.items ?? [];
+  const ledgerEntries = ledger.data?.items ?? [];
+  useRealtimeSync(() => {
+    void claims.refresh(true);
+    void ledger.refresh(true);
+    void vouchers.refresh(true);
+  }, { intervalMs: 10000, enabled: activeTab === 'history' });
 
   const { isEntityUnread, markEntityRead } = useOptionalNotifications();
 
@@ -239,6 +267,7 @@ function ResidentPointsContent() {
 
   const handleSubmitClaim = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploadingProof || submitting) return;
     setSubmitting(true);
     try {
       await submitClaim(form);
@@ -269,12 +298,15 @@ function ResidentPointsContent() {
 
   const totalPoints = summary?.total_points ?? 0;
   const tier = summary?.tier ?? 'Bronze Eco-Citizen';
+  const currentReward = rewards.find((reward) => reward.id === redeemTarget?.id);
+  const canConfirmReward = !!redeemTarget && !!currentReward && currentReward.is_available !== false
+    && currentReward.stock_quantity > 0 && currentReward.points_required === redeemTarget.points_required;
 
   const handleRedeem = async () => {
-    if (!redeemTarget || totalPoints < redeemTarget.points_required || redeemTarget.stock_quantity <= 0) return;
+    if (redeemLoading || !redeemTarget || !canConfirmReward || totalPoints < redeemTarget.points_required) return;
     setRedeemLoading(true);
     try {
-      const result = await redeemReward(redeemTarget.id);
+      const result = await redeemReward(redeemTarget.id, redeemTarget.points_required);
       setRedeemResult(result);
       await loadData();
     } catch (err: unknown) {
@@ -301,12 +333,13 @@ function ResidentPointsContent() {
 
   const me = leaderboard.find((e) => e.is_current_user);
   const doneTasks = civicTasks.filter((t) => t.status === 'COMPLETED').length;
-  const pendingClaims = (summary?.recent_claims ?? []).filter((c) => c.status === 'PENDING').length;
+  const pendingClaims = summary?.pending_claims_count ?? (summary?.recent_claims ?? []).filter((c) => c.status === 'PENDING').length;
 
   const nextTask = civicTasks.find((t) => t.status !== 'COMPLETED' && t.status !== 'UNAVAILABLE');
   const sortedRewards = [...rewards].sort((a, b) => a.points_required - b.points_required);
-  const nextReward = sortedRewards.find((r) => r.points_required > totalPoints && r.stock_quantity > 0);
-  const affordableCount = rewards.filter((r) => totalPoints >= r.points_required && r.stock_quantity > 0).length;
+  const availableRewards = sortedRewards.filter((r) => r.is_available !== false && r.stock_quantity > 0);
+  const nextReward = availableRewards.find((r) => r.points_required > totalPoints);
+  const affordableCount = availableRewards.filter((r) => totalPoints >= r.points_required).length;
   const taskOrder = (t: CivicTaskItem) => (t.status === 'COMPLETED' ? 1 : t.status === 'UNAVAILABLE' ? 2 : 0);
   const sortedTasks = [...civicTasks].sort((a, b) => taskOrder(a) - taskOrder(b));
   const availableTasks = civicTasks.filter((t) => taskOrder(t) === 0).length;
@@ -323,6 +356,7 @@ function ResidentPointsContent() {
     { key: 'history', label: 'My Claims & Vouchers', icon: FileText, count: pendingClaims },
   ];
 
+  const rewardPage = useLocalPagination(sortedRewards);
   return (
     <div className={`${display.variable} relative space-y-4`}>
       {/* page-wide background */}
@@ -722,9 +756,11 @@ function ResidentPointsContent() {
             <div className={`${CARD} py-6 text-center text-xs text-slate-500`}>No rewards available at the moment.</div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {sortedRewards.map((reward) => {
+              {rewardPage.items.map((reward) => {
                 const canAfford = totalPoints >= reward.points_required;
-                const canRedeem = canAfford && reward.stock_quantity > 0;
+                const unavailable = reward.stock_quantity <= 0 ? 'Out of Stock'
+                  : reward.is_available === false ? 'Temporarily Unavailable' : null;
+                const canRedeem = canAfford && !unavailable;
                 const pct = Math.round((totalPoints / reward.points_required) * 100);
                 return (
                   <article
@@ -740,6 +776,7 @@ function ResidentPointsContent() {
                       />
                       <span className="absolute left-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-xs font-black text-emerald-800 shadow">{reward.points_required.toLocaleString()} pts</span>
                       {canRedeem && <span className="absolute right-3 top-3 rounded-full bg-[#b6f23a] px-2.5 py-1 text-[11px] font-extrabold text-emerald-950">Ready!</span>}
+                      {unavailable && <span className="absolute right-3 top-3 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-extrabold text-slate-700">{unavailable}</span>}
                     </div>
                     <div className="flex flex-1 flex-col justify-between gap-4 p-4">
                       <div>
@@ -747,7 +784,7 @@ function ResidentPointsContent() {
                         <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500">{reward.description}</p>
                       </div>
                       <div className="space-y-2.5">
-                        {!canAfford && (
+                        {!unavailable && !canAfford && (
                           <div className="space-y-1">
                             <Bar pct={pct} color="bg-violet-500" track="bg-violet-100" />
                             <p className="text-[11px] font-semibold text-slate-500">{totalPoints} / {reward.points_required.toLocaleString()} pts</p>
@@ -758,7 +795,7 @@ function ResidentPointsContent() {
                           disabled={!canRedeem}
                           className={`w-full rounded-full py-2.5 text-xs font-bold transition ${canRedeem ? 'bg-[#0b5d3f] text-white hover:bg-[#0a6b48]' : 'cursor-not-allowed bg-slate-100 text-slate-400'}`}
                         >
-                          {!canAfford ? `Earn ${(reward.points_required - totalPoints).toLocaleString()} more pts` : reward.stock_quantity <= 0 ? 'Out of stock' : 'Redeem now'}
+                          {unavailable ? 'Redemption unavailable' : canAfford ? 'Redeem now' : `Earn ${(reward.points_required - totalPoints).toLocaleString()} more pts`}
                         </button>
                       </div>
                     </div>
@@ -767,6 +804,7 @@ function ResidentPointsContent() {
               })}
             </div>
           )}
+          <Pagination {...rewardPage.controls} total={sortedRewards.length} label="rewards" />
         </section>
       )}
 
@@ -775,7 +813,9 @@ function ResidentPointsContent() {
         <section className="space-y-4">
           <div className={`${CARD} space-y-3 p-4 sm:p-5`}>
             <SectionTitle icon={Ticket} tint="bg-violet-100 text-violet-700" title="My reward vouchers" />
-            {myRedemptions.length === 0 ? (
+            {vouchers.error || (vouchers.loading && !vouchers.data) ? (
+              <HistoryFeedback error={vouchers.error} retry={() => vouchers.refresh()} />
+            ) : myRedemptions.length === 0 ? (
               <div className="rounded-2xl bg-slate-50/70 py-5 text-center text-xs text-slate-500">No vouchers yet. Earn points and redeem your first reward!</div>
             ) : (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -820,6 +860,7 @@ function ResidentPointsContent() {
                 })}
               </div>
             )}
+            <Pagination {...vouchers.controls} total={vouchers.data?.total ?? 0} label="vouchers" />
           </div>
 
           <div className={`${CARD} space-y-3 p-4 sm:p-5`}>
@@ -831,10 +872,12 @@ function ResidentPointsContent() {
                     <tr><th className="px-4 py-3">Activity</th><th className="px-4 py-3">Points</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Submitted</th><th className="px-4 py-3">Remarks</th></tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
-                    {!summary?.recent_claims.length ? (
+                    {claims.error || (claims.loading && !claims.data) ? (
+                      <tr><td colSpan={5}><HistoryFeedback error={claims.error} retry={() => claims.refresh()} /></td></tr>
+                    ) : !myClaims.length ? (
                       <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-500">No claims yet. Tap “Claim participation” to submit your first one!</td></tr>
                     ) : (
-                      summary.recent_claims.map((claim) => {
+                      myClaims.map((claim) => {
                         const unread = isEntityUnread('claim', claim.id);
                         return (
                           <tr
@@ -848,6 +891,10 @@ function ResidentPointsContent() {
                                 {unread && <UnreadDotPill label="Updated" />}
                               </div>
                               <div className="truncate text-[11px] text-slate-500">{claim.description}</div>
+                              {claim.evidence_url && (
+                                <button type="button" className="mt-1 font-semibold text-emerald-700 hover:underline"
+                                  onClick={() => setProof(claim)}>View Evidence Photo</button>
+                              )}
                             </td>
                             <td className="px-4 py-3 font-bold text-emerald-800">+{claim.points_requested}</td>
                             <td className="px-4 py-3">
@@ -883,16 +930,28 @@ function ResidentPointsContent() {
                 </table>
               </div>
             </div>
+            <Pagination {...claims.controls} total={claims.data?.total ?? 0} label="claims" />
           </div>
 
           <div className={`${CARD} space-y-3 p-4 sm:p-5`}>
-            <SectionTitle icon={Layers} tint="bg-slate-100 text-slate-600" title="Points history" right={`${summary?.ledger_history.length ?? 0} entries`} />
-            {!summary?.ledger_history.length ? (
+            <SectionTitle icon={Layers} tint="bg-slate-100 text-slate-600" title="Points history" right={`${ledger.data?.total ?? 0} entries`} />
+            {ledger.error || (ledger.loading && !ledger.data) ? (
+              <HistoryFeedback error={ledger.error} retry={() => ledger.refresh()} />
+            ) : !ledgerEntries.length ? (
               <div className="rounded-2xl bg-slate-50/70 py-5 text-center text-xs text-slate-500">No points activity yet.</div>
             ) : (
               <ul className="divide-y divide-slate-100">
-                {summary.ledger_history.map((entry) => {
+                {ledgerEntries.map((entry) => {
                   const unread = isEntityUnread('points_ledger', entry.id);
+                  const label = {
+                    CLAIM_AWARD: 'Points Earned',
+                    CIVIC_BONUS: 'Points Earned',
+                    ARTICLE_READ_AWARD: 'Points Earned',
+                    REWARD_REDEMPTION: 'Points Redeemed',
+                    REWARD_REFUND: 'Points Refunded',
+                    POINTS_ADJUSTMENT: 'Points Adjustment',
+                    POINTS_REVOCATION: 'Points Revoked',
+                  }[entry.transaction_type];
                   return (
                     <li
                       key={entry.id}
@@ -904,10 +963,13 @@ function ResidentPointsContent() {
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <p className="truncate text-sm font-semibold text-slate-900">{entry.description}</p>
+                          <p className="text-sm font-semibold text-slate-900">{entry.description}</p>
                           {unread && <UnreadDotPill label="New" />}
                         </div>
-                        <p className="text-[11px] text-slate-500">{entry.transaction_type.replace(/_/g, ' ')} · {new Date(entry.created_at).toLocaleString()}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {label} · {new Date(entry.created_at).toLocaleString()}
+                          {entry.original_award_id && ` · Award #${entry.original_award_id}`}
+                        </p>
                       </div>
                       <span className={`flex-shrink-0 text-sm font-black tabular-nums ${entry.points >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>{entry.points >= 0 ? '+' : ''}{entry.points} pts</span>
                       {unread && (
@@ -927,6 +989,7 @@ function ResidentPointsContent() {
                 })}
               </ul>
             )}
+            <Pagination {...ledger.controls} total={ledger.data?.total ?? 0} label="point entries" />
           </div>
         </section>
       )}
@@ -947,7 +1010,7 @@ function ResidentPointsContent() {
                 <span className="grid h-8 w-8 place-items-center rounded-xl bg-emerald-100 text-emerald-700"><Award className="h-4 w-4" /></span>
                 Claim SAB-Points
               </h3>
-              <button onClick={() => setShowClaimModal(false)} aria-label="Close" className="p-1 text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
+              <button onClick={() => setShowClaimModal(false)} disabled={uploadingProof || submitting} aria-label="Close" className="p-1 text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
             </div>
             <form onSubmit={handleSubmitClaim} className="space-y-3.5 text-xs">
               <div>
@@ -978,11 +1041,12 @@ function ResidentPointsContent() {
               </div>
               <div>
                 <label className="mb-1 flex items-center font-bold text-slate-700"><Camera className="mr-1 h-3.5 w-3.5 text-slate-400" /> Photo proof (EXIF sanitized)</label>
-                <ImageUpload value={form.evidence_url || ''} onChange={(url: string) => setForm({ ...form, evidence_url: url })} />
+                <ImageUpload value={form.evidence_url || ''} onChange={(url) => setForm((draft) => ({ ...draft, evidence_url: url }))}
+                  onUploadingChange={setUploadingProof} disabled={submitting} />
               </div>
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-                <button type="button" onClick={() => setShowClaimModal(false)} className="rounded-full border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>
-                <button type="submit" disabled={submitting} className="rounded-full bg-[#0b5d3f] px-5 py-2 text-xs font-bold text-white hover:bg-[#0a6b48] disabled:opacity-50">{submitting ? 'Submitting...' : 'Submit claim'}</button>
+                <button type="button" onClick={() => setShowClaimModal(false)} disabled={uploadingProof || submitting} className="rounded-full border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>
+                <button type="submit" disabled={submitting || uploadingProof} className="rounded-full bg-[#0b5d3f] px-5 py-2 text-xs font-bold text-white hover:bg-[#0a6b48] disabled:opacity-50">{submitting ? 'Submitting...' : 'Submit claim'}</button>
               </div>
             </form>
           </div>
@@ -990,6 +1054,7 @@ function ResidentPointsContent() {
       )}
 
       {/* ===== REDEEM CONFIRM ===== */}
+      {proof && <ClaimEvidenceViewer claim={proof} close={() => setProof(null)} />}
       {redeemTarget && !redeemResult && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <div role="dialog" aria-modal="true" aria-labelledby="redeem-confirm-title" className="w-full max-w-sm space-y-5 rounded-3xl bg-white p-6 shadow-2xl sm:p-7">
@@ -1008,10 +1073,11 @@ function ResidentPointsContent() {
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><p className="text-[11px] font-medium text-emerald-600">Left</p><p className="text-base font-black text-emerald-700">{totalPoints - redeemTarget.points_required}</p></div>
               </div>
               <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-slate-600">Academic demonstration voucher only; it does not provide phone credit or represent goods delivered.</p>
+              {!canConfirmReward && <p role="status" className="text-xs font-semibold text-rose-700">This reward changed or is unavailable. Close this dialog and check the catalog.</p>}
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
               <button onClick={() => setRedeemTarget(null)} className="rounded-full border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>
-              <button onClick={handleRedeem} disabled={redeemLoading || totalPoints < redeemTarget.points_required || redeemTarget.stock_quantity <= 0} className="rounded-full bg-[#0b5d3f] px-5 py-2 text-xs font-bold text-white hover:bg-[#0a6b48] disabled:opacity-50">
+              <button onClick={handleRedeem} disabled={redeemLoading || !canConfirmReward || totalPoints < redeemTarget.points_required} className="rounded-full bg-[#0b5d3f] px-5 py-2 text-xs font-bold text-white hover:bg-[#0a6b48] disabled:opacity-50">
                 {redeemLoading ? 'Processing...' : 'Confirm redemption'}
               </button>
             </div>

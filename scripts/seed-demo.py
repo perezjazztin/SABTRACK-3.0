@@ -17,6 +17,7 @@ os.environ.setdefault("DISABLE_SQLALCHEMY_CEXT", "1")
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "apps", "api")))
 
 from app.core.config import settings
+from app.modules.gamification.demo_evidence import backfill_demo_claim_photos
 from app.modules.reports.demo_evidence import backfill_demo_evidence
 
 
@@ -92,6 +93,11 @@ def main() -> None:
         action="store_true",
         help="Attach sample images to existing synthetic reports with missing or legacy photo references.",
     )
+    maintenance.add_argument(
+        "--backfill-participation-evidence",
+        action="store_true",
+        help="Repair legacy photos on verified synthetic participation claims in the local development database.",
+    )
     parser.add_argument(
         "--verify",
         action="store_true",
@@ -99,6 +105,27 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+
+    if args.backfill_participation_evidence:
+        from ipaddress import ip_address
+
+        from sqlalchemy import text
+
+        engine, sessions = _seed_reports._create_session_factory(args.database_url)
+        try:
+            with sessions.begin() as db:
+                address = db.scalar(text("SELECT host(inet_server_addr())"))
+                if settings.ENVIRONMENT.lower() != "development" or settings.VERCEL or not (
+                    address and ip_address(address).is_loopback
+                ):
+                    raise RuntimeError("Participation evidence repair requires a local development PostgreSQL database.")
+                counts = backfill_demo_claim_photos(db, dry_run=args.dry_run)
+            print(f"{'Would update' if args.dry_run else 'Updated'} {sum(counts.values())} synthetic participation claims.")
+            for category, count in sorted(counts.items()):
+                print(f"  {category}: {count}")
+        finally:
+            engine.dispose()
+        return
 
     if args.backfill_evidence:
         engine, sessions = _seed_reports._create_session_factory(args.database_url)

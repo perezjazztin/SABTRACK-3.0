@@ -128,6 +128,37 @@ describe('Admin Overview & Reports Portals', () => {
     vi.spyOn(apiClient, 'getAnnouncements').mockResolvedValue({ items: [], total: 0 });
   });
 
+  it('requests another queue page while retaining full-scope counts', async () => {
+    vi.spyOn(authContext, 'useAuth').mockReturnValue({
+      user: { id: 1, email: 'admin@sabtrack.local', full_name: 'Admin', role: 'BARANGAY_ADMIN', is_active: true },
+      permissions: ['reports:review'], isAuthenticated: true, loading: false, isLoggingOut: false,
+      error: null, login: vi.fn(), loginWithFace: vi.fn(), logout: vi.fn(), refreshSession: vi.fn(),
+      hasRole: vi.fn().mockReturnValue(true), hasPermission: vi.fn().mockReturnValue(true),
+    });
+    const list = vi.spyOn(apiClient, 'getAllReports').mockImplementation(async (params) => {
+      const page = params?.page ?? 1;
+      const pageSize = params?.pageSize ?? 10;
+      return {
+        items: [sampleReports[page === 1 ? 0 : 1]],
+        total: 1201,
+        status_counts: { SUBMITTED: 800, RESOLVED: 401 },
+        pagination: {
+          page, page_size: pageSize, total: 1201, total_pages: Math.ceil(1201 / pageSize),
+          has_previous: page > 1, has_next: true,
+        },
+      };
+    });
+    render(<AdminReportsPage />);
+    expect(await screen.findByText('Showing 1–10 of 1,201 reports')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Showing 11–20 of 1,201 reports')).toBeInTheDocument();
+    expect(await screen.findByText('Cleared Alley Trash Pile')).toBeInTheDocument();
+    expect(screen.getByText('800 submitted')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Per page'), { target: { value: '50' } });
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, pageSize: 50 })));
+    expect(await screen.findByText('Showing 1–50 of 1,201 reports')).toBeInTheDocument();
+  });
+
   it('AdminDashboard prioritizes unresolved reports and pending claims in actionable queues for BARANGAY_ADMIN', async () => {
     const authMock: ReturnType<typeof authContext.useAuth> = {
       user: {
@@ -242,11 +273,40 @@ describe('Admin Overview & Reports Portals', () => {
       ...sampleReports[0],
       status: 'IN_PROGRESS',
     });
+    vi.spyOn(apiClient, 'getScheduleAreas').mockResolvedValue([
+      { id: 1, code: 'GEN_LUNA_ST', name: 'General Luna St.' },
+      { id: 3, code: 'SECTOR_TUE_FRI', name: 'Sector 2 (Tuesday & Friday)' },
+    ]);
+    vi.spyOn(apiClient, 'getAllReports').mockImplementation(async (params) => {
+      const items = sampleReports.filter((report) => {
+        if (params?.search && !report.title.includes(params.search)) return false;
+        if (params?.areaId !== undefined && report.area_id !== params.areaId) return false;
+        if (params?.unassignedArea && report.area_id !== null) return false;
+        return true;
+      });
+      return { items, total: items.length };
+    });
 
     render(<AdminReportsPage />);
 
     await waitFor(() => {
       expect(screen.getByText('Blocked Drainage Near Market')).toBeInTheDocument();
+      expect(screen.getByText('Cleared Alley Trash Pile')).toBeInTheDocument();
+      expect(screen.getByText(/Incident area: Purok 2/i)).toBeInTheDocument();
+      expect(screen.getByText(/Specific location: Purok 2 Market Gate/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText('Filter by service area'), {
+      target: { value: '1' },
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Blocked Drainage Near Market')).toBeInTheDocument();
+      expect(screen.queryByText('Cleared Alley Trash Pile')).not.toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText('Filter by service area'), {
+      target: { value: 'ALL' },
+    });
+    await waitFor(() => {
       expect(screen.getByText('Cleared Alley Trash Pile')).toBeInTheDocument();
     });
 
@@ -254,8 +314,10 @@ describe('Admin Overview & Reports Portals', () => {
       target: { value: 'Drainage' },
     });
 
-    expect(screen.getByText('Blocked Drainage Near Market')).toBeInTheDocument();
-    expect(screen.queryByText('Cleared Alley Trash Pile')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Blocked Drainage Near Market')).toBeInTheDocument();
+      expect(screen.queryByText('Cleared Alley Trash Pile')).not.toBeInTheDocument();
+    });
 
     fireEvent.click(screen.getByLabelText('Actions for report #101'));
     if (role === 'BARANGAY_STAFF') {

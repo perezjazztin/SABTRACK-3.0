@@ -6,6 +6,7 @@ from app.api.v1.endpoints import (
     reports,
     schedules,
     announcements,
+    public_services,
     gamification,
     analytics,
     users,
@@ -47,6 +48,7 @@ api_router.include_router(schedules.router, prefix="/schedules", tags=["Garbage 
 
 # Official barangay advisories and bulletin announcements
 api_router.include_router(announcements.router, prefix="/announcements", tags=["Official Announcements"])
+api_router.include_router(public_services.router, prefix="/public", tags=["Public Services"])
 
 # Civic task awards, gamification ledger, and voucher redemption routes
 api_router.include_router(gamification.router, prefix="/gamification", tags=["SAB-Points Gamification"])

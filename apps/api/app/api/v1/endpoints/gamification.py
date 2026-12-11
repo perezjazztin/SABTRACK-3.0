@@ -1,14 +1,17 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.pagination import PageResponse, paginate, pagination_params
 from app.core.deps import get_current_user, require_permission, require_role, verify_csrf
-from app.core.security import Permission, UserRole
+from app.core.security import Permission, UserRole, has_permission
 from app.core.websocket import ws_manager
-from app.modules.gamification.models import PointsLedger, TransactionType
+from app.modules.gamification.demo_evidence import is_demo_claim_photo
+from app.modules.gamification.evidence import read_claim_photo
+from app.modules.gamification.models import ParticipationClaim, PointsLedger, RedemptionStatus, TransactionType
 from app.modules.identity.models import User
 from app.modules.notifications.user_notifications import (
     create_notifications_for_users,
@@ -22,6 +25,7 @@ from app.modules.gamification.schemas import (
     ClaimRead,
     ClaimReviewPayload,
     ResidentPointsSummary,
+    PointsLedgerRead,
     ClaimStatus,
     RewardItemRead,
     RedemptionCreate,
@@ -37,6 +41,11 @@ from app.modules.gamification.schemas import (
     AwarenessHeartbeatRequest,
     AwarenessHeartbeatResponse,
     AwarenessStatusResponse,
+    AwardRead,
+    AwardDetail,
+    AwardCorrectionPayload,
+    AwardCorrectionRead,
+    RewardUpdate,
 )
 from app.modules.gamification.service import (
     create_initiative,
@@ -56,9 +65,96 @@ from app.modules.gamification.service import (
     complete_article_reading,
     record_awareness_heartbeat,
     get_awareness_status,
+    list_awards,
+    get_award_detail,
+    correct_award,
+    CorrectionConflict,
+    RewardConflict,
+    manage_reward,
+    get_reward_redemptions,
 )
 
 router = APIRouter()
+require_admin = require_role(UserRole.BARANGAY_ADMIN)
+
+
+@router.get("/awards", response_model=PageResponse[AwardRead])
+def list_awards_endpoint(
+    search: str | None = Query(None, max_length=200),
+    paging: tuple[int, int] | None = Depends(pagination_params),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    return list_awards(db, paging or (1, 10), search)
+
+
+@router.get("/awards/{award_id}", response_model=AwardDetail)
+def award_detail_endpoint(
+    award_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_admin),
+):
+    try:
+        return get_award_detail(db, award_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/awards/{award_id}/corrections", response_model=AwardCorrectionRead,
+             dependencies=[Depends(verify_csrf)])
+def correct_award_endpoint(
+    award_id: int, payload: AwardCorrectionPayload,
+    db: Session = Depends(get_db), current_user: User = Depends(require_admin),
+):
+    try:
+        result, created = correct_award(db, award_id, current_user, payload)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409 if isinstance(exc, CorrectionConflict) else 400, detail=str(exc)) from exc
+    if created:
+        # The ledger and notification were committed together.
+        resident_id = db.scalar(select(PointsLedger.resident_id).where(PointsLedger.id == result.id))
+        ws_manager.send_to_users_sync(
+            [resident_id], {"type": "NOTIFICATION_CREATED", "entity": "notifications", "module": "points"}
+        )
+    return result
+
+
+@router.get("/admin/rewards", response_model=List[RewardItemRead])
+def list_managed_rewards_endpoint(db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+    return get_reward_items(db, active_only=False)
+
+
+@router.patch("/admin/rewards/{reward_id}", response_model=RewardItemRead, dependencies=[Depends(verify_csrf)])
+def update_reward_endpoint(
+    reward_id: int, payload: RewardUpdate, db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    return _manage_reward(db, reward_id, current_user.id, "update", payload)
+
+
+@router.post("/admin/rewards/{reward_id}/{action}", response_model=RewardItemRead,
+             dependencies=[Depends(verify_csrf)])
+def transition_reward_endpoint(
+    reward_id: int, action: Literal["archive", "restore"], db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    return _manage_reward(db, reward_id, current_user.id, action)
+
+
+def _manage_reward(db: Session, reward_id: int, actor_id: int, action: str, payload: RewardUpdate | None = None):
+    try:
+        return manage_reward(db, reward_id, actor_id, action, payload)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409 if isinstance(exc, RewardConflict) else 404, detail=str(exc)) from exc
+
+
+@router.get("/admin/rewards/{reward_id}/redemptions", response_model=PageResponse[RedemptionRequestRead])
+def list_reward_redemptions_endpoint(
+    reward_id: int, status_filter: RedemptionStatus | None = Query(None, alias="status"),
+    paging: tuple[int, int] | None = Depends(pagination_params),
+    db: Session = Depends(get_db), current_user: User = Depends(require_admin),
+):
+    return get_reward_redemptions(db, reward_id, paging or (1, 10), status_filter)
 
 
 @router.post(
@@ -193,8 +289,23 @@ def get_my_points_endpoint(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Returns total points, active tier, and complete immutable transaction history."""
+    """Returns the balance, tier, and recent activity preview."""
     return get_resident_points_summary(db, current_user.id)
+
+
+@router.get("/my-ledger", response_model=PageResponse[PointsLedgerRead])
+def list_my_ledger_endpoint(
+    paging: tuple[int, int] | None = Depends(pagination_params),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    stmt, info = paginate(db, select(PointsLedger)
+        .where(PointsLedger.resident_id == current_user.id)
+        .order_by(PointsLedger.created_at.desc(), PointsLedger.id.desc()), paging or (1, 10))
+    return PageResponse(
+        items=[PointsLedgerRead.model_validate(entry) for entry in db.scalars(stmt)],
+        total=info.total, pagination=info,
+    )
 
 
 @router.get(
@@ -245,11 +356,11 @@ def get_rewards_endpoint(db: Session = Depends(get_db)):
 def redeem_reward_endpoint(
     payload: RedemptionCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_role(UserRole.RESIDENT)),
 ):
     """Record an in-app academic demonstration voucher using accumulated points."""
     try:
-        redemption = redeem_reward(db, current_user.id, payload.reward_id)
+        redemption = redeem_reward(db, current_user.id, payload.reward_id, payload.expected_points_required)
         ws_manager.broadcast_sync({
             "type": "REWARD_REDEEMED",
             "entity": "rewards",
@@ -259,20 +370,22 @@ def redeem_reward_endpoint(
         })
         return redemption
     except ValueError as e:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.get(
     "/my-redemptions",
-    response_model=List[RedemptionRequestRead],
+    response_model=List[RedemptionRequestRead] | PageResponse[RedemptionRequestRead],
     summary="List my academic demonstration vouchers",
 )
 def get_my_redemptions_endpoint(
+    paging: tuple[int, int] | None = Depends(pagination_params),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Returns only the current resident's in-app voucher history."""
-    return get_my_redemptions(db, current_user.id)
+    return get_my_redemptions(db, current_user.id, paging=paging)
 
 
 @router.patch(
@@ -312,6 +425,7 @@ def review_redemption_endpoint(
         })
         return redemption
     except ValueError as e:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
@@ -404,27 +518,55 @@ def submit_claim_endpoint(
         title=f"New Participation Claim: {claim.activity_title}",
         message=claim.description[:200],
     )
-    ws_manager.broadcast_sync({"type": "CLAIM_SUBMITTED", "entity": "claims", "id": claim.id})
+    ws_manager.send_to_users_sync(
+        {*personnel_ids, current_user.id}, {"type": "CLAIM_SUBMITTED", "entity": "claims"},
+    )
     return claim
 
 
-@router.get("/claims/my", response_model=List[ClaimRead], summary="List my participation claims")
+@router.get("/claims/my", response_model=List[ClaimRead] | PageResponse[ClaimRead], summary="List my participation claims")
 def list_my_claims_endpoint(
+    paging: tuple[int, int] | None = Depends(pagination_params),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Retrieve all participation claims submitted by current resident."""
-    return get_claims(db, resident_id=current_user.id)
+    return get_claims(db, resident_id=current_user.id, paging=paging)
 
 
-@router.get("/claims", response_model=List[ClaimRead], summary="List claims review queue (Staff / Admin)")
+@router.get("/claims", response_model=List[ClaimRead] | PageResponse[ClaimRead], summary="List claims review queue (Staff / Admin)")
 def list_all_claims_endpoint(
     status_filter: Optional[ClaimStatus] = Query(None, alias="status"),
+    search: str | None = Query(None, max_length=200),
+    completed_only: bool = False,
+    sort: Literal["newest", "oldest", "recently_reviewed"] = "newest",
+    paging: tuple[int, int] | None = Depends(pagination_params),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.PARTICIPATION_REVIEW)),
 ):
     """Retrieve claims queue for verification and point issuance."""
-    return get_claims(db, status=status_filter)
+    return get_claims(db, status=status_filter, search=search, paging=paging, completed_only=completed_only, sort=sort)
+
+
+@router.get("/claims/{claim_id}/evidence", summary="View private participation evidence")
+def claim_evidence_endpoint(
+    claim_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    claim = db.get(ParticipationClaim, claim_id)
+    if not claim or (
+        claim.resident_id != current_user.id
+        and not has_permission(current_user.role, Permission.PARTICIPATION_REVIEW)
+    ):
+        raise HTTPException(404, "Participation evidence is unavailable.")
+    contents, media_type = read_claim_photo(
+        db, claim.evidence_url, claim.resident_id, demo=is_demo_claim_photo(claim),
+    )
+    return Response(
+        contents, media_type=media_type,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.patch(
@@ -483,13 +625,10 @@ def review_claim_endpoint(
             entity_id=claim.id,
             sub_key="PENDING",
         )
-        ws_manager.broadcast_sync({
-            "type": "CLAIM_REVIEWED",
-            "entity": "claims",
-            "id": claim.id,
-            "status": claim.status.value,
-            "resident_id": claim.resident_id,
-        })
+        reviewers = get_active_user_ids_by_roles(db, [UserRole.BARANGAY_STAFF, UserRole.BARANGAY_ADMIN])
+        ws_manager.send_to_users_sync(
+            {*reviewers, claim.resident_id}, {"type": "CLAIM_REVIEWED", "entity": "claims"},
+        )
         return claim
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

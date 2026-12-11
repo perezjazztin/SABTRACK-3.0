@@ -1,5 +1,7 @@
 'use client';
 
+import { Pagination } from '@/components/ui/Pagination';
+import { asPagedItems, useDebouncedSearch, useLocalPagination, usePagedListing } from '@/lib/pagination';
 import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { getPersonnelBasePath } from '@/lib/portal-routes';
@@ -12,15 +14,18 @@ import {
   Calendar,
   MapPin,
   Clock,
-  ExternalLink,
+  Camera,
   ShieldCheck,
   Sparkles,
   Search,
 } from 'lucide-react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
+import { ClaimEvidencePreview, ClaimEvidenceViewer } from '@/components/ClaimEvidence';
+import { PointsAwards } from '@/components/admin/PointsAwards';
+import { RewardManagement } from '@/components/admin/RewardManagement';
+import { useOptionalAuth } from '@/lib/auth-context';
 import { PortalNavigationSkeleton, SkeletonTableRows } from '@/components/ui/SystemStates';
 import {
-  resolveImageUrl,
   getAllClaims,
   getInitiatives,
   createInitiative,
@@ -56,13 +61,13 @@ function AdminParticipationContent() {
   const searchParams = useSearchParams();
   const basePath = getPersonnelBasePath(pathname);
   const { isEntityUnread, markEntityRead } = useOptionalNotifications();
+  const isAdmin = useOptionalAuth()?.user?.role === 'BARANGAY_ADMIN';
+  const [management, setManagement] = useState<'awards' | 'rewards' | null>(null);
 
-  const [claims, setClaims] = useState<ClaimItem[]>([]);
   const [initiatives, setInitiatives] = useState<InitiativeItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('PENDING');
   const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [initiativeError, setInitiativeError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const queryStatus = searchParams?.get('status');
@@ -87,6 +92,8 @@ function AdminParticipationContent() {
 
   // Review modal
   const [selectedClaim, setSelectedClaim] = useState<ClaimItem | null>(null);
+  const [proof, setProof] = useState<ClaimItem | null>(null);
+  const [evidenceReady, setEvidenceReady] = useState(false);
   const [reviewNotes, setReviewNotes] = useState('');
   const [customPoints, setCustomPoints] = useState<number>(25);
   const [reviewing, setReviewing] = useState(false);
@@ -109,39 +116,40 @@ function AdminParticipationContent() {
     }
   };
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const search = useDebouncedSearch(searchQuery);
+  const loadClaims = useCallback(async (page: number, pageSize: number) => asPagedItems(await getAllClaims(
+    statusFilter === 'ALL' ? undefined : statusFilter,
+    { page, pageSize, search: search || undefined },
+  )), [statusFilter, search]);
+  const { data, loading, error: claimError, refresh: refreshClaims, clearError, controls } = usePagedListing(
+    loadClaims, JSON.stringify([statusFilter, search]), 20,
+  );
+  const claims = data?.items ?? [];
+  const error = claimError || initiativeError;
+  const initiativePage = useLocalPagination(initiatives);
+
+  const loadInitiatives = useCallback(async () => {
     try {
-      const [claimList, initList] = await Promise.all([
-        getAllClaims(statusFilter === 'ALL' ? undefined : statusFilter),
-        getInitiatives(),
-      ]);
-      setClaims(claimList);
-      setInitiatives(initList);
-    } catch (err) {
-      setError('Failed to fetch claims and initiatives.');
-      console.error(err);
-    } finally {
-      setLoading(false);
+      setInitiatives(await getInitiatives());
+      setInitiativeError(null);
+    } catch {
+      setInitiativeError('Failed to fetch initiatives.');
     }
-  }, [statusFilter]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  useRealtimeSync(loadData, { entity: 'claims' });
+  }, []);
+  useEffect(() => { void loadInitiatives(); }, [loadInitiatives]);
+  useRealtimeSync(() => refreshClaims(true), { entity: 'claims' });
+  useRealtimeSync(loadInitiatives, { entity: 'initiatives' });
 
   const handleOpenReview = (claim: ClaimItem) => {
     setSelectedClaim(claim);
+    setEvidenceReady(false);
     setReviewNotes('');
     setCustomPoints(claim.activity_type === 'SEGREGATION' ? 25 : claim.points_requested);
     void markEntityRead('claim', claim.id);
   };
 
   const handleReviewDecision = async (status: 'APPROVED' | 'REJECTED') => {
-    if (!selectedClaim) return;
+    if (!selectedClaim || (status === 'APPROVED' && selectedClaim.evidence_url && !evidenceReady)) return;
     setReviewing(true);
     try {
       const payload: ClaimReviewPayload = {
@@ -159,7 +167,7 @@ function AdminParticipationContent() {
           ? 'Participation claim approved and SAB-Points issued.'
           : 'Participation claim marked as rejected.'
       );
-      await loadData();
+      await refreshClaims();
     } catch (err: unknown) {
       showToast('error', (err as Error).message || 'Failed to review claim.');
     } finally {
@@ -181,7 +189,7 @@ function AdminParticipationContent() {
         location: '',
       });
       showToast('success', 'Community clean-up initiative published.');
-      await loadData();
+      await loadInitiatives();
     } catch (err: unknown) {
       showToast('error', (err as Error).message || 'Failed to create initiative.');
     } finally {
@@ -189,26 +197,10 @@ function AdminParticipationContent() {
     }
   };
 
-  const filteredClaims = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return claims;
-    return claims.filter(
-      (c) =>
-        (c.resident_name || '').toLowerCase().includes(q) ||
-        (c.activity_title || '').toLowerCase().includes(q) ||
-        (c.description || '').toLowerCase().includes(q) ||
-        (c.activity_type || '').toLowerCase().includes(q)
-    );
-  }, [claims, searchQuery]);
-
-  const pendingCount = useMemo(
-    () => claims.filter((c) => c.status === 'PENDING').length,
-    [claims]
-  );
-  const approvedCount = useMemo(
-    () => claims.filter((c) => c.status === 'APPROVED').length,
-    [claims]
-  );
+  const filteredClaims = claims;
+  const totalClaims = data?.total ?? 0;
+  const pendingCount = data?.counts?.PENDING ?? claims.filter((claim) => claim.status === 'PENDING').length;
+  const approvedCount = data?.counts?.APPROVED ?? claims.filter((claim) => claim.status === 'APPROVED').length;
   const activeInitiativesCount = useMemo(
     () => initiatives.filter((i) => i.is_active).length,
     [initiatives]
@@ -230,9 +222,17 @@ function AdminParticipationContent() {
           actions={
             <>
               <MarkAllReadButton module="participation" />
+              {isAdmin && (
+                <>
+                  <button type="button" className={ADMIN_BTN_GHOST_LIGHT} aria-pressed={management === 'awards'}
+                    onClick={() => setManagement(management === 'awards' ? null : 'awards')}>Points Awards</button>
+                  <button type="button" className={ADMIN_BTN_GHOST_LIGHT} aria-pressed={management === 'rewards'}
+                    onClick={() => setManagement(management === 'rewards' ? null : 'rewards')}>Manage Rewards</button>
+                </>
+              )}
               <button
                 type="button"
-                onClick={loadData}
+                onClick={() => { void refreshClaims(); void loadInitiatives(); }}
                 disabled={loading}
                 className={ADMIN_BTN_GHOST_LIGHT}
                 title="Refresh claims and campaigns"
@@ -252,6 +252,9 @@ function AdminParticipationContent() {
           }
         />
 
+        {isAdmin && management === 'awards' && <PointsAwards />}
+        {isAdmin && management === 'rewards' && <RewardManagement />}
+
         {feedback && (
           <AdminFeedbackBanner
             type={feedback.type}
@@ -264,7 +267,7 @@ function AdminParticipationContent() {
           <AdminFeedbackBanner
             type="error"
             text={error}
-            onDismiss={() => setError(null)}
+            onDismiss={() => { clearError(); setInitiativeError(null); }}
           />
         )}
 
@@ -287,7 +290,7 @@ function AdminParticipationContent() {
           />
           <AdminKpiCard
             label="Filtered Claims"
-            value={filteredClaims.length}
+            value={totalClaims}
             hint={`View: ${statusFilter}`}
             icon={ShieldCheck}
             tone="sky"
@@ -313,7 +316,7 @@ function AdminParticipationContent() {
                   Resident Participation Claims Queue
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Showing {filteredClaims.length} claim{filteredClaims.length === 1 ? '' : 's'}
+                  {totalClaims} matching claim{totalClaims === 1 ? '' : 's'}
                 </p>
               </div>
             </div>
@@ -323,7 +326,7 @@ function AdminParticipationContent() {
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
-                  value={searchQuery}
+                  value={searchQuery} maxLength={200}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search resident or activity..."
                   aria-label="Search participation claims"
@@ -412,16 +415,17 @@ function AdminParticipationContent() {
                         </td>
                         <td className="px-4 py-3.5">
                           {claim.evidence_url ? (
-                            <a
-                              href={resolveImageUrl(claim.evidence_url)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={() => unread && void markEntityRead('claim', claim.id)}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProof(claim);
+                                if (unread) void markEntityRead('claim', claim.id);
+                              }}
                               className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
                             >
                               <span>View Proof</span>
-                              <ExternalLink className="h-3 w-3" />
-                            </a>
+                              <Camera className="h-3 w-3" />
+                            </button>
                           ) : (
                             <span className="text-slate-400">None attached</span>
                           )}
@@ -471,6 +475,7 @@ function AdminParticipationContent() {
                 )}
               </tbody>
             </table>
+            <div className="p-3"><Pagination {...controls} total={totalClaims} label="claims" /></div>
           </div>
         </section>
 
@@ -510,7 +515,7 @@ function AdminParticipationContent() {
               </div>
             ) : (
               <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {initiatives.map((init) => {
+                {initiativePage.items.map((init) => {
                   const matchingClaims = claims.filter((c) => c.initiative_id === init.id);
                   const pendingMatching = matchingClaims.filter(
                     (c) => c.status === 'PENDING'
@@ -591,10 +596,12 @@ function AdminParticipationContent() {
           </div>
         </section>
 
+        <Pagination {...initiativePage.controls} total={initiatives.length} label="initiatives" />
+
         {/* Modal: Review Claim */}
         <AdminModal
           isOpen={Boolean(selectedClaim)}
-          onClose={() => setSelectedClaim(null)}
+          onClose={() => { if (!proof) setSelectedClaim(null); }}
           title={selectedClaim ? `Verify Participation Claim #${selectedClaim.id}` : ''}
           subtitle="Validate resident evidence and approve or reject SAB-Points issuance."
           icon={ShieldCheck}
@@ -622,19 +629,8 @@ function AdminParticipationContent() {
                   <span className="text-slate-500">Description: </span>
                   <p className="mt-0.5 text-slate-700">{selectedClaim.description}</p>
                 </div>
-                {selectedClaim.evidence_url && (
-                  <div>
-                    <span className="text-slate-500">Evidence Link: </span>
-                    <a
-                      href={resolveImageUrl(selectedClaim.evidence_url)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="break-all font-semibold text-emerald-700 underline"
-                    >
-                      {selectedClaim.evidence_url}
-                    </a>
-                  </div>
-                )}
+                <ClaimEvidencePreview key={selectedClaim.id} claim={selectedClaim}
+                  open={() => setProof(selectedClaim)} onReady={setEvidenceReady} />
               </div>
 
               {selectedClaim.activity_type === 'SEGREGATION' ? (
@@ -693,7 +689,7 @@ function AdminParticipationContent() {
                 <button
                   type="button"
                   onClick={() => handleReviewDecision('APPROVED')}
-                  disabled={reviewing}
+                  disabled={reviewing || Boolean(selectedClaim.evidence_url && !evidenceReady)}
                   className={ADMIN_BTN_PRIMARY}
                 >
                   {reviewing ? 'Processing...' : 'Approve & Issue Points'}
@@ -702,6 +698,7 @@ function AdminParticipationContent() {
             </div>
           )}
         </AdminModal>
+        {proof && <ClaimEvidenceViewer claim={proof} close={() => setProof(null)} />}
 
         {/* Modal: Create Initiative */}
         <AdminModal

@@ -185,6 +185,32 @@ describe('Cross-tab Auth Session Sync & Resident Active Reports', () => {
     });
   });
 
+  it('remounts protected data when another tab switches between residents', async () => {
+    const account = {
+      id: 1, email: 'first@sabtrack.test', full_name: 'First Resident',
+      role: 'RESIDENT' as const, is_active: true, created_at: '2026-01-01',
+    };
+    vi.mocked(apiClient.getMe)
+      .mockResolvedValueOnce({ user: account, permissions: [], csrf_token: 'first' })
+      .mockResolvedValueOnce({
+        user: { ...account, id: 2, email: 'second@sabtrack.test' }, permissions: [], csrf_token: 'second',
+      });
+
+    function ResidentData() {
+      const { user } = useAuth();
+      const [owner] = React.useState(user?.email);
+      return <p>{owner}</p>;
+    }
+
+    render(<AuthProvider><ProtectedRoute requiredRole="RESIDENT"><ResidentData /></ProtectedRoute></AuthProvider>);
+    expect(await screen.findByText('first@sabtrack.test')).toBeInTheDocument();
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'sabtrack_auth_sync', newValue: 'second' }));
+    });
+    expect(await screen.findByText('second@sabtrack.test')).toBeInTheDocument();
+    expect(screen.queryByText('first@sabtrack.test')).not.toBeInTheDocument();
+  });
+
   it('re-validates and clears session on browser Back navigation (pageshow persisted / popstate)', async () => {
     vi.mocked(apiClient.getMe)
       .mockResolvedValueOnce({

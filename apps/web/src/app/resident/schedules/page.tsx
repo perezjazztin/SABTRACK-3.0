@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { Pagination } from '@/components/ui/Pagination';
+import { useLocalPagination } from '@/lib/pagination';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Bricolage_Grotesque } from 'next/font/google';
 import { useRealtimeSync } from '@/lib/use-realtime-sync';
 import {
@@ -26,140 +28,26 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { getSchedules, subscribeScheduleNotification } from '@/lib/api-client';
+import {
+  SABANG_LOCATION_GROUPS,
+  SABANG_LOCATIONS,
+  SECTOR_CARDS,
+  STD_WINDOW,
+  formatSectorLabel,
+  resolveResidentSavedLocation,
+  type SabangLocation,
+  type SectorDefinition,
+} from '@/lib/sabang-locations';
 import { ModuleNotificationBanner } from '@/components/dashboard/UnreadControls';
 import { ScheduleItem, DayOfWeek, WasteType } from '@/types/schedules';
 import { SkeletonSchedulesWorkspace } from '@/components/ui/SystemStates';
 
 // -------------------------------------------------------------
-// 1. DATA STRUCTURES & DEFINITIONS (unchanged values)
+// 1. DATA STRUCTURES & DEFINITIONS (shared via @/lib/sabang-locations)
 // -------------------------------------------------------------
 
-export interface SabangLocation {
-  name: string;
-  sectorId: number;
-  sectorName: string;
-  days: string;
-  scheduleDays: number[]; // 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
-  timeWindow: string;
-  bioDays: string;
-  nonBioDays: string;
-}
-
-const STD_WINDOW = '6:00 AM – 10:00 AM';
-
-function sectorLocations(
-  names: string[],
-  base: Omit<SabangLocation, 'name'>
-): SabangLocation[] {
-  return names.map((name) => ({ name, ...base }));
-}
-
-// Mapping of Barangay Sabang streets, subdivisions, and purok corridors to collection days and sectors.
-export const SABANG_LOCATIONS: SabangLocation[] = [
-  {
-    name: 'General Luna St.',
-    sectorId: 1,
-    sectorName: 'General Luna St.',
-    days: 'Daily Scheduled Pickup',
-    scheduleDays: [1, 2, 3, 4, 5, 6, 0],
-    timeWindow: '6:00 AM – 9:00 AM',
-    bioDays: 'Mon, Wed, Fri, Sat, Sun',
-    nonBioDays: 'Tue & Thu',
-  },
-  ...sectorLocations(
-    ['Centro', 'Cabal', 'Duhatan', 'South Valley', 'Sauz', 'Llamar', 'Liams', 'Ladeco', 'Lynville', 'Athenians'],
-    {
-      sectorId: 2,
-      sectorName: 'Sector 1',
-      days: 'Monday & Thursday',
-      scheduleDays: [1, 4],
-      timeWindow: STD_WINDOW,
-      bioDays: 'Monday & Thursday',
-      nonBioDays: 'Monday & Thursday (Segregated)',
-    }
-  ),
-  ...sectorLocations(
-    ['Monte Claro', 'P. Laygo', 'GBLMIS', 'Monte Flora', 'Monte Carlo', 'Silverlaz', 'Sona', 'Greenville', 'Mindanao', 'Malleta'],
-    {
-      sectorId: 3,
-      sectorName: 'Sector 2',
-      days: 'Tuesday & Friday',
-      scheduleDays: [2, 5],
-      timeWindow: STD_WINDOW,
-      bioDays: 'Tuesday & Friday',
-      nonBioDays: 'Tuesday & Friday (Segregated)',
-    }
-  ),
-  ...sectorLocations(
-    ['City Park & 105', 'SVDL II (Phase 1-3)', 'SVDL III', 'Lucky Homes', 'Golden Homes', 'Bahayang Pilipino'],
-    {
-      sectorId: 4,
-      sectorName: 'Sector 3',
-      days: 'Wednesday & Saturday',
-      scheduleDays: [3, 6],
-      timeWindow: STD_WINDOW,
-      bioDays: 'Wednesday & Saturday',
-      nonBioDays: 'Wednesday & Saturday (with Recyclables)',
-    }
-  ),
-];
-
-export interface SectorDefinition {
-  id: number;
-  title: string;
-  badge: string;
-  scheduleSummary: string;
-  timeWindow: string;
-  subdivisions: string[];
-  rulesHighlight: string;
-}
-
-export const SECTOR_CARDS: SectorDefinition[] = [
-  {
-    id: 1,
-    title: 'General Luna St.',
-    badge: 'Main Arterial Corridor',
-    scheduleSummary: 'Daily Scheduled Collections',
-    timeWindow: '6:00 AM – 9:00 AM',
-    subdivisions: ['General Luna Street (Commercial & Residential)'],
-    rulesHighlight:
-      'Mon, Wed, Fri, Sat, Sun: Basurang Nabubulok | Tue & Thu: Basurang Hindi Nabubulok. Ilabas sa tapat bago dumating ang trak.',
-  },
-  {
-    id: 2,
-    title: 'Sector 1',
-    badge: 'North & West Subdivisions',
-    scheduleSummary: 'Every Monday & Thursday',
-    timeWindow: STD_WINDOW,
-    subdivisions: ['Centro', 'Cabal', 'Duhatan', 'South Valley', 'Sauz', 'Llamar', 'Liams', 'Ladeco', 'Lynville', 'Athenians'],
-    rulesHighlight:
-      'Ihiwalay ang nabubulok (berdeng sako) at di-nabubulok (itim/selyado). Mahigpit na ipinatutupad ang RA 9003 at Ordinance No. 01-2022.',
-  },
-  {
-    id: 3,
-    title: 'Sector 2',
-    badge: 'Central & East Subdivisions',
-    scheduleSummary: 'Every Tuesday & Friday',
-    timeWindow: STD_WINDOW,
-    subdivisions: ['P. Laygo', 'GBLMIS', 'Monte Claro', 'Monte Flora', 'Monte Carlo', 'Silverlaz', 'Sona', 'Greenville', 'Mindanao', 'Malleta'],
-    rulesHighlight:
-      'Curbside and corner pickup points. Mahigpit na ipinagbabawal ang paghalo ng basurang nabubulok at di-nabubulok.',
-  },
-  {
-    id: 4,
-    title: 'Sector 3',
-    badge: 'South Communities & Housing',
-    scheduleSummary: 'Every Wednesday & Saturday',
-    timeWindow: STD_WINDOW,
-    subdivisions: ['City Park & 105', 'SVDL II (Phase 1-3)', 'SVDL III', 'Lucky Homes', 'Golden Homes', 'Bahayang Pilipino'],
-    rulesHighlight:
-      'Tuwing Miyerkules at Sabado. Ang mga tuyong mareresiklo (bote, lata, karton) ay sinasabay sa hakot tuwing Sabado.',
-  },
-];
-
-function formatSectorLabel(label: string): string {
-  return label.replace(/^(Sector [123]) \([^)]*\)$/, '$1');
-}
+export type { SabangLocation, SectorDefinition };
+export { SABANG_LOCATIONS, SECTOR_CARDS };
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-display', axes: ['opsz'] });
 const D = 'font-[family-name:var(--font-display)]';
@@ -305,12 +193,7 @@ function fmtTime(t?: string | null) {
   return `${h % 12 || 12}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
 }
 
-const GROUPS: { label: string; sectorId: number }[] = [
-  { label: 'Main Thoroughfare', sectorId: 1 },
-  { label: 'Sector 1', sectorId: 2 },
-  { label: 'Sector 2', sectorId: 3 },
-  { label: 'Sector 3', sectorId: 4 },
-];
+const GROUPS = SABANG_LOCATION_GROUPS;
 
 // -------------------------------------------------------------
 // 2. SMALL SHARED PIECES
@@ -354,7 +237,17 @@ export default function ResidentSchedulesPage() {
 
   const [roadReady, setRoadReady] = useState(false);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('table');
-  const [selectedLocationName, setSelectedLocationName] = useState<string>('Monte Claro');
+  const savedLocationResolution = useMemo(() => resolveResidentSavedLocation(user), [user]);
+  const savedLocationName = savedLocationResolution.location?.name ?? '';
+  const lastSavedLocationRef = useRef<string>(savedLocationName);
+  const [selectedLocationName, setSelectedLocationName] = useState<string>(savedLocationName);
+
+  useEffect(() => {
+    if (lastSavedLocationRef.current !== savedLocationName) {
+      lastSavedLocationRef.current = savedLocationName;
+      setSelectedLocationName(savedLocationName);
+    }
+  }, [savedLocationName]);
 
   // Table filters
   const [selectedDay, setSelectedDay] = useState<string>('');
@@ -365,10 +258,11 @@ export default function ResidentSchedulesPage() {
   const [notifyGroup, setNotifyGroup] = useState<ScheduleGroup | null>(null);
   const [emailInput, setEmailInput] = useState<string>('');
   const [submittingNotification, setSubmittingNotification] = useState<boolean>(false);
-  const [notificationFeedback, setNotificationFeedback] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
+  const [notificationFeedback, setNotificationFeedback] = useState<
+    | { type: 'success' | 'error'; message: string }
+    | { type: 'warning'; message: string; retryScheduleIds: number[] }
+    | null
+  >(null);
   const [subscribedScheduleIds, setSubscribedScheduleIds] = useState<Record<number, string>>({});
 
   useEffect(() => {
@@ -488,6 +382,8 @@ export default function ResidentSchedulesPage() {
   const allGroups = useMemo(() => groupSchedules(schedules), [schedules]);
   const filteredGroups = useMemo(() => groupSchedules(filteredSchedules), [filteredSchedules]);
 
+  const schedulePage = useLocalPagination(filteredGroups, JSON.stringify([activeLocation, selectedDay, selectedWasteType, searchQuery]));
+
   // The sector column only helps when the list spans more than one sector
   const showSectorColumn = useMemo(
     () => new Set(filteredGroups.map((g) => g.area_id ?? g.area_name ?? '')).size > 1,
@@ -496,13 +392,13 @@ export default function ResidentSchedulesPage() {
 
   const handleOpenNotify = (group: ScheduleGroup) => {
     setNotifyGroup(group);
-    setEmailInput(user?.email || '');
+    setEmailInput(groupSubscribedEmail(group) || user?.email || '');
     setNotificationFeedback(null);
   };
 
   const handleConfirmNotification = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!notifyGroup) return;
+    if (!notifyGroup || submittingNotification) return;
 
     const emailToUse = emailInput.trim() || user?.email || '';
     if (!emailToUse || !emailToUse.includes('@')) {
@@ -510,14 +406,18 @@ export default function ResidentSchedulesPage() {
       return;
     }
 
+    const retrying = notificationFeedback?.type === 'warning';
+    const scheduleIds = retrying
+      ? notificationFeedback.retryScheduleIds
+      : notifyGroup.items.map((item) => item.id);
     setSubmittingNotification(true);
-    setNotificationFeedback(null);
+    if (!retrying) setNotificationFeedback(null);
 
     try {
       // One "Notify me" covers every waste type collected that day,
       // so each underlying schedule gets subscribed.
       const results = await Promise.allSettled(
-        notifyGroup.items.map((item) => subscribeScheduleNotification(item.id, emailToUse))
+        scheduleIds.map((id) => subscribeScheduleNotification(id, emailToUse))
       );
 
       const updated = { ...subscribedScheduleIds };
@@ -525,18 +425,21 @@ export default function ResidentSchedulesPage() {
       let firstError: unknown;
       let deliveryMessage: string | undefined;
       let failed = 0;
+      const retryScheduleIds: number[] = [];
 
       for (let i = 0; i < results.length; i += 1) {
         const result = results[i];
         if (result.status === 'fulfilled') {
-          updated[notifyGroup.items[i].id] = result.value.recipient_email;
+          updated[scheduleIds[i]] = result.value.recipient_email;
           firstMessage = firstMessage ?? result.value.message;
           if (result.value.confirmation_sent === false) {
             deliveryMessage ??= result.value.message;
+            retryScheduleIds.push(scheduleIds[i]);
           }
         } else {
           failed += 1;
           firstError = firstError ?? result.reason;
+          retryScheduleIds.push(scheduleIds[i]);
         }
       }
 
@@ -547,19 +450,22 @@ export default function ResidentSchedulesPage() {
         // Storage quota
       }
 
-      if (failed === 0 && deliveryMessage) {
+      if (retryScheduleIds.length > 0 && (retrying || failed === 0)) {
         setNotificationFeedback({
-          type: 'error',
-          message: notifyGroup.items.length === 1
+          type: 'warning',
+          retryScheduleIds,
+          message: notifyGroup.items.length === 1 && deliveryMessage
             ? deliveryMessage
-            : 'Subscriptions saved. Some confirmation emails were not submitted for delivery.',
+            : 'Reminders saved for this collection. One or more confirmation emails could not be sent.',
         });
       } else if (failed === 0) {
         setNotificationFeedback({
           type: 'success',
           message:
             (notifyGroup.items.length === 1 ? firstMessage : undefined) ||
-            `Subscribed! Reminders will be emailed to ${emailToUse} the day before and on the day of collection.`,
+            (retrying
+              ? 'Confirmation emails submitted for delivery.'
+              : `Subscribed! Reminders will be emailed to ${emailToUse} the day before and on the day of collection.`),
         });
         setTimeout(() => setNotifyGroup(null), 2500);
       } else {
@@ -623,45 +529,69 @@ export default function ResidentSchedulesPage() {
         <div className="relative z-10 grid gap-5 lg:grid-cols-[minmax(0,1fr)_27rem] lg:gap-8">
           {/* Left: where, then when */}
           <div className="flex flex-col justify-between gap-4">
-            <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
-              <div className="w-full sm:max-w-xs">
-                <label
-                  htmlFor="location-selector"
-                  className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-100/85"
-                >
-                  <MapPin className="h-3.5 w-3.5 text-[#b6f23a]" />
-                  Your street or subdivision
-                </label>
-                <div className="relative">
-                  <select
-                    id="location-selector"
-                    value={selectedLocationName}
-                    onChange={(e) => setSelectedLocationName(e.target.value)}
-                    className="w-full cursor-pointer appearance-none rounded-xl border border-white/20 bg-white py-2.5 pl-3.5 pr-9 text-sm font-bold text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#b6f23a]"
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+                <div className="w-full sm:max-w-xs">
+                  <label
+                    htmlFor="location-selector"
+                    className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-100/85"
                   >
-                    <option value="">All Barangay Sabang (Full Overview)</option>
-                    {GROUPS.map((g) => (
-                      <optgroup key={g.label} label={g.label}>
-                        {SABANG_LOCATIONS.filter((l) => l.sectorId === g.sectorId).map((l) => (
-                          <option key={l.name} value={l.name}>
-                            {l.name}
-                            {l.sectorId === 1 ? ' (Daily)' : ''}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-slate-500" />
+                    <MapPin className="h-3.5 w-3.5 text-[#b6f23a]" />
+                    Your street or subdivision
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="location-selector"
+                      value={selectedLocationName}
+                      onChange={(e) => setSelectedLocationName(e.target.value)}
+                      className="w-full cursor-pointer appearance-none rounded-xl border border-white/20 bg-white py-2.5 pl-3.5 pr-9 text-sm font-bold text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#b6f23a]"
+                    >
+                      <option value="">All Barangay Sabang (Full Overview)</option>
+                      {GROUPS.map((g) => (
+                        <optgroup key={g.label} label={g.label}>
+                          {SABANG_LOCATIONS.filter((l) => l.sectorId === g.sectorId).map((l) => (
+                            <option key={l.name} value={l.name}>
+                              {l.name}
+                              {l.sectorId === 1 ? ' (Daily)' : ''}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-slate-500" />
+                  </div>
                 </div>
+                {selectedLocationName && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLocationName('')}
+                    className="mb-2.5 rounded-md text-xs font-semibold text-emerald-50/90 underline underline-offset-4 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    Show all sectors
+                  </button>
+                )}
               </div>
-              {selectedLocationName && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedLocationName('')}
-                  className="mb-2.5 rounded-md text-xs font-semibold text-emerald-50/90 underline underline-offset-4 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                  Show all sectors
-                </button>
+              {savedLocationName ? (
+                selectedLocationName === savedLocationName ? (
+                  <p className="text-xs font-medium text-emerald-100/85">
+                    Defaulting to your saved residential area ({savedLocationName}).
+                  </p>
+                ) : (
+                  <p className="text-xs font-medium text-emerald-100/85">
+                    Browsing another area — your saved residential area remains {savedLocationName}.{' '}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLocationName(savedLocationName)}
+                      className="font-bold text-[#d5fb8a] underline underline-offset-2 hover:text-white"
+                    >
+                      Return to {savedLocationName}
+                    </button>
+                  </p>
+                )
+              ) : (
+                <p className="text-xs font-medium text-emerald-100/80">
+                  Set your residential area in Profile to auto-select your street or subdivision here.
+                </p>
               )}
             </div>
 
@@ -994,7 +924,7 @@ export default function ResidentSchedulesPage() {
 
                 {/* Phones: one card per pickup day */}
                 <ul className="space-y-2.5 md:hidden">
-                  {filteredGroups.map((group) => {
+                  {schedulePage.items.map((group) => {
                     const dayMeta = DAY_LABELS[group.day_of_week];
                     const subscribedEmail = groupSubscribedEmail(group);
                     return (
@@ -1049,7 +979,7 @@ export default function ResidentSchedulesPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 bg-white">
-                        {filteredGroups.map((group) => {
+                        {schedulePage.items.map((group) => {
                           const dayMeta = DAY_LABELS[group.day_of_week];
                           const subscribedEmail = groupSubscribedEmail(group);
                           return (
@@ -1098,6 +1028,8 @@ export default function ResidentSchedulesPage() {
           </div>
         )}
       </section>
+
+      <Pagination {...schedulePage.controls} total={filteredGroups.length} label="pickup windows" />
 
       {/* ============ 3. What to put out ============ */}
       <section
@@ -1240,6 +1172,7 @@ export default function ResidentSchedulesPage() {
                   autoFocus
                   autoComplete="email"
                   value={emailInput}
+                  readOnly={notificationFeedback?.type === 'warning'}
                   onChange={(e) => setEmailInput(e.target.value)}
                   placeholder="resident@example.com"
                   className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm text-slate-900 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-emerald-600"
@@ -1252,7 +1185,9 @@ export default function ResidentSchedulesPage() {
                   className={`rounded-xl border p-3 text-xs font-medium ${
                     notificationFeedback.type === 'success'
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                      : 'border-red-200 bg-red-50 text-red-800'
+                      : notificationFeedback.type === 'warning'
+                        ? 'border-amber-200 bg-amber-50 text-amber-900'
+                        : 'border-red-200 bg-red-50 text-red-800'
                   }`}
                 >
                   {notificationFeedback.message}
@@ -1265,7 +1200,7 @@ export default function ResidentSchedulesPage() {
                   onClick={() => setNotifyGroup(null)}
                   className="rounded-full px-4 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-100 hover:text-slate-800"
                 >
-                  Cancel
+                  {notificationFeedback?.type === 'warning' ? 'Done' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
@@ -1275,12 +1210,12 @@ export default function ResidentSchedulesPage() {
                   {submittingNotification ? (
                     <>
                       <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                      Subscribing...
+                      {notificationFeedback?.type === 'warning' ? 'Retrying…' : 'Subscribing…'}
                     </>
                   ) : (
                     <>
                       <Check className="h-3.5 w-3.5" />
-                      Confirm &amp; notify me
+                      {notificationFeedback?.type === 'warning' ? 'Retry confirmation email' : 'Confirm & notify me'}
                     </>
                   )}
                 </button>

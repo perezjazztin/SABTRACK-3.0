@@ -33,6 +33,7 @@ export interface WasteReport {
   title: string;
   description: string;
   location_text: string;
+  incident_location?: string | null;
   area_id: number | null;
   area_name: string | null;
   latitude: number | null;
@@ -55,6 +56,7 @@ export interface ReportCreatePayload {
   category: ReportCategory;
   title: string;
   description: string;
+  incident_location: string;
   location_text: string;
   area_id?: number | null;
   latitude?: number | null;
@@ -68,7 +70,15 @@ export interface ReportStatusUpdatePayload {
   admin_notes?: string | null;
 }
 
-export type ReportEditPayload = Omit<ReportCreatePayload, 'area_id' | 'latitude' | 'longitude' | 'photo_url'> & { photo_url?: string };
+export type ReportEditPayload = {
+  category: ReportCategory;
+  title: string;
+  description: string;
+  incident_location?: string;
+  location_text: string;
+  area_id?: number | null;
+  photo_url?: string;
+};
 
 export interface ReportDispositionPayload {
   reason: string;
@@ -79,6 +89,8 @@ export interface ReportDispositionPayload {
 export interface ReportListResponse {
   items: WasteReport[];
   total: number;
+  pagination?: import('@/lib/pagination').PageInfo | null;
+  status_counts?: Partial<Record<ReportStatus, number>> | null;
   valid_total?: number | null;
   valid_resolved?: number | null;
 }

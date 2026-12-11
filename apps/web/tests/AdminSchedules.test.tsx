@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import AdminSchedulesPage from '@/app/admin/schedules/page';
 import * as authContext from '@/lib/auth-context';
@@ -24,6 +24,7 @@ const mockSchedules = [
     end_time: '09:00 AM',
     notes: 'Green bins at curbside',
     is_active: true,
+    is_public: true,
     created_at: '2026-10-25T08:00:00Z',
   },
 ];
@@ -155,6 +156,18 @@ describe('AdminSchedulesPage Component Role & View-Only Mode', () => {
     expect(screen.getByTitle('Deactivate schedule')).toBeInTheDocument();
     expect(screen.getByTitle('Delete advisory')).toBeInTheDocument();
     expect(screen.getByText('Actions')).toBeInTheDocument();
+    expect(screen.getByText('Public')).toBeInTheDocument();
+    expect(screen.getByText('Private')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Collection Slot' }));
+    const scheduleForm = screen.getByRole('dialog', { name: 'Add Collection Schedule Slot' });
+    const scheduleVisibility = within(scheduleForm).getByRole('checkbox', { name: 'Show on the public website' });
+    expect(scheduleVisibility).toBeChecked();
+    fireEvent.click(scheduleVisibility);
+    expect(scheduleVisibility).not.toBeChecked();
+    fireEvent.click(within(scheduleForm).getByRole('button', { name: 'Close Add Collection Schedule Slot' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Broadcast Advisory' }));
+    expect(screen.getByRole('checkbox', { name: 'Show on the public website' })).not.toBeChecked();
   });
 
   it('allows BARANGAY_ADMIN to open edit modal, change schedule details, and submit updates', async () => {

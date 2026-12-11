@@ -101,7 +101,7 @@ function setupApi() {
   vi.spyOn(apiClient, 'getLeaderboard').mockResolvedValue(leaderboard);
   vi.spyOn(apiClient, 'getCivicTasks').mockResolvedValue([]);
   vi.spyOn(apiClient, 'getRewards').mockResolvedValue([availableReward]);
-  vi.spyOn(apiClient, 'getMyRedemptions').mockResolvedValue([]);
+  vi.spyOn(apiClient, 'getMyRedemptions').mockResolvedValue({ items: [], total: 0 });
 }
 
 describe('ResidentPointsPage', () => {
@@ -121,6 +121,37 @@ describe('ResidentPointsPage', () => {
     expect(screen.getByRole('button', { name: 'Civic Tasks' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Redeem Rewards' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'My Claims & Vouchers' })).toBeInTheDocument();
+  });
+
+  it('prioritizes reward availability while preserving affordable and earn-more cards', async () => {
+    vi.spyOn(apiClient, 'getRewards').mockResolvedValue([
+      availableReward,
+      { ...availableReward, id: 2, name: 'Unavailable Voucher', is_available: false },
+      { ...availableReward, id: 3, name: 'Sold Out Voucher', stock_quantity: 0, points_required: 400 },
+      { ...availableReward, id: 4, name: 'Stretch Goal Voucher', points_required: 500 },
+    ]);
+    render(<ResidentPointsPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Redeem Rewards' }));
+
+    const ready = within((await screen.findByText(availableReward.name)).closest('article')!);
+    expect(ready.getByText('Ready!')).toBeInTheDocument();
+    expect(ready.getByRole('button', { name: 'Redeem now' })).toBeEnabled();
+    expect(ready.getByRole('img')).toHaveAttribute('src', availableReward.image_url);
+
+    const unavailable = within(screen.getByText('Unavailable Voucher').closest('article')!);
+    expect(unavailable.getByText('Temporarily Unavailable')).toBeInTheDocument();
+    expect(unavailable.queryByText('Ready!')).toBeNull();
+    expect(unavailable.getByRole('button', { name: 'Redemption unavailable' })).toBeDisabled();
+
+    const soldOut = within(screen.getByText('Sold Out Voucher').closest('article')!);
+    expect(soldOut.getByText('Out of Stock')).toBeInTheDocument();
+    expect(soldOut.queryByRole('button', { name: /Earn .* more pts/ })).toBeNull();
+    expect(soldOut.getByRole('button', { name: 'Redemption unavailable' })).toBeDisabled();
+
+    const goalCard = screen.getAllByText('Stretch Goal Voucher').map((heading) => heading.closest('article')).find(Boolean);
+    const goal = within(goalCard!);
+    expect(goal.getByText('300 / 500 pts')).toBeInTheDocument();
+    expect(goal.getByRole('button', { name: 'Earn 200 more pts' })).toBeDisabled();
   });
 
   it('renders leaderboard nicknames and fallback aliases with a separate You badge', async () => {
@@ -261,7 +292,8 @@ describe('ResidentPointsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Redeem Rewards' }));
 
     expect(await screen.findByRole('button', { name: /Earn 80 more pts/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Out of stock' })).toBeDisabled();
+    expect(screen.getByText('Out of Stock')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Redemption unavailable' })).toBeDisabled();
   });
 
   it('hides stock quantities from the rewards catalog', async () => {
@@ -311,10 +343,11 @@ describe('ResidentPointsPage', () => {
   });
 
   it('shows cancellation status and both redemption and refund ledger entries in history', async () => {
-    vi.spyOn(apiClient, 'getMyRedemptions').mockResolvedValue([
-      { ...redemption, status: 'CANCELLED', review_notes: 'Cancelled for this demo.' },
-    ]);
-    vi.spyOn(apiClient, 'getMyPointsSummary').mockResolvedValue({
+    vi.spyOn(apiClient, 'getMyRedemptions').mockResolvedValue({
+      items: [{ ...redemption, status: 'CANCELLED', review_notes: 'Cancelled for this demo.' }],
+      total: 1,
+    });
+    const activity: ResidentPointsSummary = {
       ...summary,
       ledger_history: [
         {
@@ -345,14 +378,17 @@ describe('ResidentPointsPage', () => {
           created_at: '2026-11-01T00:00:00Z',
         },
       ],
-    });
+    };
+    vi.spyOn(apiClient, 'getMyPointsSummary').mockResolvedValue(activity);
+    vi.spyOn(apiClient, 'getMyClaims').mockResolvedValue({ items: activity.recent_claims, total: activity.recent_claims.length });
+    vi.spyOn(apiClient, 'getMyLedger').mockResolvedValue({ items: activity.ledger_history, total: activity.ledger_history.length });
     render(<ResidentPointsPage />);
 
     fireEvent.click(screen.getByRole('button', { name: 'My Claims & Vouchers' }));
 
     expect(await screen.findByText('CANCELLED')).toBeInTheDocument();
-    expect(screen.getByText('PENDING')).toBeInTheDocument();
-    expect(await screen.findByText(/REWARD REFUND/)).toBeInTheDocument();
+    expect(await screen.findByText('PENDING')).toBeInTheDocument();
+    expect(await screen.findByText(/Points Refunded/)).toBeInTheDocument();
     expect(screen.getAllByText('-80 pts').length).toBeGreaterThan(0);
     expect(screen.getByText('+80 pts')).toBeInTheDocument();
   });

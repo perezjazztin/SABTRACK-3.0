@@ -264,13 +264,13 @@ export function AdminFeedbackBanner({
           : 'border-rose-200 bg-rose-50 text-rose-800'
       )}
     >
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-start gap-2 min-w-0 flex-1">
         {type === 'success' ? (
-          <CheckCircle2 className="h-4 w-4 flex-shrink-0 text-emerald-600" aria-hidden="true" />
+          <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" aria-hidden="true" />
         ) : (
-          <AlertCircle className="h-4 w-4 flex-shrink-0 text-rose-600" aria-hidden="true" />
+          <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-rose-600" aria-hidden="true" />
         )}
-        <span>{text}</span>
+        <span className="min-w-0 break-words">{text}</span>
       </div>
       {onDismiss && (
         <button
