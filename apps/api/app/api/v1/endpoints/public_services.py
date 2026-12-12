@@ -3,55 +3,39 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.security import UserRole
+from app.modules.identity.models import User
 from app.core.deps import NO_STORE, disable_cache
 from app.core.pagination import PageResponse, paginate, pagination_params
 from app.modules.announcements.models import Announcement, AnnouncementCategory, PublicationState
 from app.modules.areas.models import Area
 from app.modules.public_services.schemas import (
-    PublicAdvisory,
     PublicAnnouncement,
     PublicCollectionSchedules,
-    PublicSchedule,
 )
-from app.modules.schedules.models import Schedule, ScheduleAdvisory
-from app.modules.schedules.service import DAY_TO_WEEKDAY
+from app.modules.schedules.models import Schedule
+from app.modules.public_services.service import public_collection_schedules, public_schedules_query
 
 
 router = APIRouter(dependencies=[Depends(disable_cache)])
 
 
+@router.get("/community-stats")
+def community_stats(db: Session = Depends(get_db)) -> dict[str, int]:
+    residents = select(func.count(User.id)).where(
+        User.role == UserRole.RESIDENT, User.is_active.is_(True), User.is_archived.is_(False)
+    ).scalar_subquery()
+    row = db.execute(public_schedules_query(
+        select(func.count(Area.id)).where(Area.is_active.is_(True)).correlate(None).scalar_subquery().label("service_areas"),
+        residents.label("resident_accounts"),
+        func.count(Schedule.waste_type.distinct()).label("waste_types"),
+    )).mappings().one()
+    return dict(row)
+
+
 @router.get("/collection-schedules", response_model=PublicCollectionSchedules)
 def list_public_collection_schedules(db: Session = Depends(get_db)):
-    schedule_rows = db.execute(
-        select(
-            Schedule.id, Schedule.area_id, Area.name.label("area_name"),
-            Schedule.day_of_week, Schedule.waste_type, Schedule.start_time, Schedule.end_time,
-        )
-        .join(Area, Schedule.area_id == Area.id)
-        .where(Schedule.is_active.is_(True), Schedule.is_public.is_(True), Area.is_active.is_(True))
-        .order_by(Area.name, Schedule.id)
-    ).mappings()
-    schedules = [PublicSchedule.model_validate(row) for row in schedule_rows]
-    schedules.sort(key=lambda schedule: DAY_TO_WEEKDAY[schedule.day_of_week])
-
-    advisory_rows = db.execute(
-        select(
-            ScheduleAdvisory.id, ScheduleAdvisory.area_id, Area.name.label("area_name"),
-            ScheduleAdvisory.title, ScheduleAdvisory.message,
-            ScheduleAdvisory.advisory_type, ScheduleAdvisory.effective_date,
-        )
-        .outerjoin(Area, ScheduleAdvisory.area_id == Area.id)
-        .where(
-            ScheduleAdvisory.is_active.is_(True),
-            ScheduleAdvisory.is_public.is_(True),
-            or_(ScheduleAdvisory.area_id.is_(None), Area.is_active.is_(True)),
-        )
-        .order_by(ScheduleAdvisory.created_at.desc(), ScheduleAdvisory.id.desc())
-    ).mappings()
-    return PublicCollectionSchedules(
-        schedules=schedules,
-        advisories=[PublicAdvisory.model_validate(row) for row in advisory_rows],
-    )
+    return public_collection_schedules(db)
 
 
 def public_announcements_query():

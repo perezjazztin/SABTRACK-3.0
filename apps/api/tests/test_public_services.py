@@ -177,3 +177,32 @@ def test_new_regular_schedule_defaults_to_public_and_allows_private_opt_out(clie
     feed = client.get(f"{PUBLIC}/collection-schedules")
     assert feed.status_code == 200
     assert [item["id"] for item in feed.json()["schedules"]] == [public.json()["id"]]
+
+
+def test_community_stats_count_active_areas_and_public_waste_types(client, db_session):
+    from app.modules.identity.models import User
+    from app.modules.schedules.models import Schedule
+
+    def stats():
+        response = client.get(f"{PUBLIC}/community-stats")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        return response.json()
+
+    assert stats() == {"service_areas": 0, "resident_accounts": 1, "waste_types": 0}
+    area = Area(name="Test zone", code="TEST")
+    db_session.add(area)
+    db_session.commit()
+    assert stats() == {"service_areas": 1, "resident_accounts": 1, "waste_types": 0}
+    for day, kind, visible in [
+        ("MONDAY", "RECYCLABLE", True), ("FRIDAY", "RECYCLABLE", True),
+        ("SATURDAY", "BIODEGRADABLE", False),
+    ]:
+        db_session.add(Schedule(area_id=area.id, day_of_week=day, waste_type=kind,
+                                is_public=visible, start_time="06:00 AM", end_time="09:00 AM"))
+    db_session.commit()
+    assert stats() == {"service_areas": 1, "resident_accounts": 1, "waste_types": 1}
+    area.is_active = False
+    db_session.scalar(select(User).where(User.email == "resident@sabtrack.test")).is_archived = True
+    db_session.commit()
+    assert stats() == {"service_areas": 0, "resident_accounts": 0, "waste_types": 0}

@@ -49,6 +49,31 @@ describe('EcoBotWidget Component', () => {
     ]);
   });
 
+  it('opens admin analytics with dashboard filters and separates conversations', async () => {
+    const auth = authContext.useAuth();
+    vi.mocked(authContext.useAuth).mockReturnValue({
+      ...auth, user: { ...auth.user!, role: 'BARANGAY_ADMIN' },
+    });
+    const ask = vi.spyOn(apiClient, 'askAnalytics').mockResolvedValue({
+      reply: 'Sample computed response', topic: 'trend', filters: { days: 7, area_id: 3 },
+    });
+    render(<EcoBotWidget />);
+    const detail = { days: 14, dataset_mode: 'production', area_id: 3 };
+    fireEvent(window, new CustomEvent('ecobot:ask', { detail }));
+    fireEvent.click(screen.getByText('Compare reporting trends'));
+    expect(await screen.findByText('Sample computed response')).toBeInTheDocument();
+    expect(ask).toHaveBeenCalledWith('Compare reporting trends', detail, undefined);
+    fireEvent.click(screen.getByText('General'));
+    expect(screen.queryByText('Sample computed response')).toBeNull();
+    fireEvent.click(screen.getByText('Analytics'));
+    expect(screen.getByText('Sample computed response')).toBeInTheDocument();
+    const input = screen.getByPlaceholderText('Ask about your analytics...');
+    fireEvent.change(input, { target: { value: 'What about yesterday?' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(ask).toHaveBeenLastCalledWith('What about yesterday?', { days: 7, area_id: 3 }, 'trend');
+    await waitFor(() => expect(input).toBeEnabled());
+  });
+
   it('renders closed floating button by default with EcoBot label', () => {
     render(<EcoBotWidget />);
     const trigger = screen.getByRole('button', { name: /Open EcoBot Chat Assistant/i });
@@ -64,6 +89,7 @@ describe('EcoBotWidget Component', () => {
 
     expect(screen.getByRole('dialog', { name: /EcoBot Chat Window/i })).toBeInTheDocument();
     expect(screen.getByText(/Mabuhay! Ako si/i)).toBeInTheDocument();
+    expect(screen.queryByText('Analytics')).toBeNull();
     expect(screen.getByPlaceholderText(/Tanungin si EcoBot/i)).toBeInTheDocument();
   });
 

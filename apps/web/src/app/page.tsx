@@ -4,7 +4,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Bricolage_Grotesque, Figtree } from 'next/font/google';
-import { submitEnvironmentalInquiry } from '@/lib/api-client';
+import { getCommunityStats, type CommunityStats, submitEnvironmentalInquiry } from '@/lib/api-client';
 import {
   Award, ArrowRight, BellRing, CheckCircle2, Clock, Compass, FileText,
   Globe2, Mail, MapPin, Phone, Recycle, Send, ShieldCheck, Truck,
@@ -77,32 +77,34 @@ function Reveal({ children, delay = 0, className = '' }: { children: React.React
 }
 
 
-// Counts up to a number the first time it scrolls into view.
-function CountUp({ to, suffix = '', duration = 1400 }: { to: number; suffix?: string; duration?: number }) {
-  const { ref, inView } = useInView<HTMLSpanElement>();
-  const [value, setValue] = useState(0);
+function useCommunityStats() {
+  const [stats, setStats] = useState<CommunityStats | null>(null);
   useEffect(() => {
-    if (!inView) return;
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      setValue(to);
-      return;
-    }
-    let raf = 0;
-    const start = performance.now();
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / duration);
-      setValue(Math.round(to * (1 - Math.pow(1 - p, 3))));
-      if (p < 1) raf = requestAnimationFrame(tick);
+    const controller = new AbortController();
+    let pending = false;
+    const refresh = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      const timeout = AbortSignal.timeout(8000);
+      try {
+        const data = await getCommunityStats(AbortSignal.any([controller.signal, timeout]));
+        if (!controller.signal.aborted) setStats(data);
+      } catch {
+        if (!controller.signal.aborted) setStats(null);
+      } finally {
+        pending = false;
+      }
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [inView, to, duration]);
-  return (
-    <span ref={ref}>
-      {value.toLocaleString('en-US')}
-      {suffix}
-    </span>
-  );
+    void refresh();
+    const timer = window.setInterval(refresh, 10000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+  return stats;
 }
 
 
@@ -164,12 +166,11 @@ function Wave({ fill }: { fill: string }) {
 /* ---------------------------------------------------------------------------
    Content
    --------------------------------------------------------------------------- */
-// Key community metrics shown under the hero buttons (numeric ones count up).
-const STATS: { icon: React.ElementType; value: React.ReactNode; label: string }[] = [
-  { icon: MapPin, value: <CountUp to={7} suffix="+" />, label: 'Puroks covered' },
-  { icon: Users, value: <CountUp to={25003} />, label: 'Estimated residents' },
-  { icon: Recycle, value: <CountUp to={4} />, label: 'Waste categories' },
-];
+const STATS = [
+  { icon: MapPin, key: 'service_areas', label: 'Service areas' },
+  { icon: Users, key: 'resident_accounts', label: 'Resident accounts' },
+  { icon: Recycle, key: 'waste_types', label: 'Waste categories' },
+] as const;
 
 
 // Three-stage resident user journey mapping schedule lookup, incident reporting, and civic rewards.
@@ -210,6 +211,7 @@ const CONTACTS = [
 
 // Public landing page featuring platform objectives, waste sorting guides, SDGs, and civic contact desk.
 export default function Home() {
+  const stats = useCommunityStats();
   // State variables managing citizen contact inquiries and feedback banners.
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
@@ -218,8 +220,6 @@ export default function Home() {
   const [contactSubmitting, setContactSubmitting] = useState(false);
   const [contactSubmitted, setContactSubmitted] = useState(false);
   const [contactError, setContactError] = useState<string | null>(null);
-  const [bulletinContact, setBulletinContact] = useState('');
-  const [bulletinSubscribed, setBulletinSubscribed] = useState(false);
   const [streamIdx, setStreamIdx] = useState(0);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -268,13 +268,7 @@ export default function Home() {
       setContactSubmitting(false);
     }
   };
-  // Handles SMS and email bulletin opt-in subscription submissions.
-  const handleBulletinSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!bulletinContact.trim()) return;
-    setBulletinSubscribed(true);
-    setBulletinContact('');
-  };
+
 
 
   return (
@@ -341,7 +335,7 @@ export default function Home() {
                 <div key={s.label} className="flex min-w-0 flex-col items-start gap-1.5 px-3 first:pl-0 last:pr-0 sm:flex-row sm:items-center sm:gap-3 sm:px-5 lg:px-7">
                   <s.icon className="h-7 w-7 shrink-0 text-emerald-700 sm:h-8 sm:w-8 lg:h-9 lg:w-9" aria-hidden="true" />
                   <div className="min-w-0">
-                    <dt className={`${D} text-[1.375rem] sm:text-[1.7rem] lg:text-[2rem] font-extrabold leading-none tracking-tight text-slate-900`}>{s.value}</dt>
+                    <dt className={`${D} text-[1.375rem] sm:text-[1.7rem] lg:text-[2rem] font-extrabold leading-none tracking-tight text-slate-900`}>{stats?.[s.key]?.toLocaleString('en-US') ?? '—'}</dt>
                     <dd className="mt-1 text-xs font-medium leading-snug text-slate-700 sm:text-[13px] lg:text-[15px]">{s.label}</dd>
                   </div>
                 </div>
@@ -479,22 +473,11 @@ export default function Home() {
                 <div className="space-y-3 relative">
                   <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-transparent bg-slate-900/10 text-sm font-bold"><BellRing className="w-4 h-4 shrink-0" aria-hidden="true" />Collection Updates and Advisories</span>
                   <h3 className={`${D} text-3xl sm:text-4xl font-extrabold text-slate-950 tracking-[-0.03em] leading-[1.05]`}>Stay informed.<br />Stay prepared.</h3>
-                  <p className="text-base text-slate-800 leading-relaxed">Access the latest collection advisories, schedule changes, and official announcements through your resident account.</p>
+                  <p className="text-base text-slate-800 leading-relaxed">Access the latest collection advisories, schedule changes, and official announcements on our public service pages.</p>
                 </div>
                 <div className="space-y-3 relative">
-                  {bulletinSubscribed ? (
-                    <div role="status" className="p-4 rounded-2xl bg-white text-emerald-950 text-base flex items-center gap-2.5 shadow-sm">
-                      <CheckCircle2 className="w-5 h-5 text-emerald-700 flex-shrink-0" aria-hidden="true" />
-                      <span className="font-bold">Subscribed! You’ll receive collection updates.</span>
-                    </div>
-                  ) : (
-                    <form onSubmit={handleBulletinSubmit} className="flex flex-col sm:flex-row lg:flex-col xl:flex-row gap-2.5">
-                      <label htmlFor="bulletin" className="sr-only">Mobile number or email</label>
-                      <input id="bulletin" type="text" required value={bulletinContact} onChange={(e) => setBulletinContact(e.target.value)} placeholder="Mobile number or email" className={`${input} h-12 min-w-0 sm:flex-1 lg:flex-none xl:flex-1 !bg-white !border-slate-400`} />
-                      <button type="submit" className={`h-12 shrink-0 px-7 rounded-full bg-slate-900 text-white text-base font-bold hover:bg-slate-800 transition-colors ${ring}`}>Subscribe</button>
-                    </form>
-                  )}
-                  <p className="text-sm text-slate-900 flex items-start gap-1.5"><ShieldCheck className="mt-0.5 w-4 h-4 flex-shrink-0" aria-hidden="true" />Protected under RA 10173 (Data Privacy Act). No advertising.</p>
+                  <Link href="/collection-schedules" className="inline-flex rounded-full bg-slate-900 px-6 py-3 font-bold text-white hover:bg-slate-800">View collection schedules</Link>
+                  <Link href="/announcements" className="block font-semibold text-slate-900 underline underline-offset-4">Read announcements</Link>
                 </div>
               </div>
             </Reveal>

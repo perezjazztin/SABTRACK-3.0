@@ -8,7 +8,7 @@ services:
     environment:
       POSTGRES_DB: sabtrack_dev
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres_dev_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env}
     ports:
       - "5432:5432"
     volumes:
@@ -27,7 +27,7 @@ services:
     restart: always
     environment:
       ENVIRONMENT: development
-      DATABASE_URL: postgresql+psycopg://postgres:postgres_dev_password@db:5432/sabtrack_dev
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env}@db:5432/sabtrack_dev
       CORS_ORIGINS: '["http://localhost:3000"]'
     ports:
       - "8000:8000"

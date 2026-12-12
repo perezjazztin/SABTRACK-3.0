@@ -5,6 +5,7 @@ import Home from '@/app/page';
 import * as apiClient from '@/lib/api-client';
 
 vi.mock('@/lib/api-client', () => ({
+  getCommunityStats: vi.fn().mockResolvedValue({ service_areas: 7, resident_accounts: 151, waste_types: 4 }),
   submitEnvironmentalInquiry: vi.fn(),
 }));
 

@@ -12,7 +12,7 @@ from app.core.database import get_db
 from app.core.pagination import paginate, pagination_params
 from app.core.security import Permission, UserRole, has_permission
 from app.core.deps import disable_cache, get_current_user, require_permission, require_role, verify_csrf
-from app.modules.identity.models import User
+from app.modules.identity.models import is_seed_account, User
 from app.modules.areas.models import Area
 from app.modules.gamification.models import PointsLedger
 from app.modules.notifications.user_notifications import (
@@ -21,6 +21,7 @@ from app.modules.notifications.user_notifications import (
     resolve_entity_notifications,
 )
 from app.modules.reports.locations import resolve_incident_location
+from app.modules.reports.preparation import prepared_report_rows
 from app.modules.reports.models import ArchiveReason, Report, ReportDisposition, ReportStatusHistory, ReportCategory, ReportStatus
 from app.modules.reports.schemas import (
     ReportArchive,
@@ -116,7 +117,7 @@ def create_report(
         longitude=payload.longitude,
         photo_url=payload.photo_url,
         status=ReportStatus.SUBMITTED,
-        is_demo_data=True if "demo" in current_user.email else False,
+        is_demo_data=is_seed_account(current_user.email),
         civic_task_eligible=True,
     )
     db.add(new_report)
@@ -231,9 +232,11 @@ def list_all_reports(
 
     result = _list_report_page(db, current_user, filters, scope_filters, paging, sort)
     if include_metrics:
+        prepared = prepared_report_rows(datetime.now(timezone.utc))
         total, resolved = db.execute(
             select(func.count(Report.id), func.count(Report.id).filter(Report.status == ReportStatus.RESOLVED))
-            .where(Report.valid_incident_filter())
+            .join(prepared, Report.id == prepared.c.id)
+            .where(prepared.c.outcome == "included")
         ).one()
         result.valid_total = total
         result.valid_resolved = resolved

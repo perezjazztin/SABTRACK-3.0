@@ -145,7 +145,7 @@ export default function AdminOverviewPage() {
     loadAdminMetrics();
   }, [loadAdminMetrics]);
 
-  useRealtimeSync(() => loadAdminMetrics(true), { entity: '*' });
+  useRealtimeSync(() => loadAdminMetrics(true), { entity: '*', intervalMs: 15000 });
 
   // Actionable queues strictly separated from completed activity
   const actionableReports = useMemo(

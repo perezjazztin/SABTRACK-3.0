@@ -29,6 +29,10 @@ export interface AnalyticsFilterState {
 export interface DatasetProfile {
   dataset_mode: DatasetMode;
   total_reports_in_scope: number;
+  source_rows?: number;
+  excluded_duplicates?: number;
+  excluded_invalid?: number;
+  excluded_lifecycle?: number;
   production_reports_count: number;
   demo_reports_count: number;
   contains_demo_data: boolean;
@@ -36,6 +40,8 @@ export interface DatasetProfile {
   data_start_date: string | null;
   data_end_date: string | null;
   span_days: number;
+  reporting_days?: number;
+  unassigned_area_count?: number;
   active_observation_days: number;
   aggregated_periods_count?: number;
   observation_cutoff_date?: string | null;

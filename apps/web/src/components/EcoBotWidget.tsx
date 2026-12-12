@@ -22,7 +22,8 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { isAuthRoute } from '@/lib/auth-routes';
 import { useAuthEcoBotSlot } from '@/components/auth/EcoBotSlot';
-import { queryEcoBot, getEcoBotPrompts } from '@/lib/api-client';
+import type { AnalyticsQueryFilters } from '@/types/analytics';
+import { askAnalytics, queryEcoBot, getEcoBotPrompts } from '@/lib/api-client';
 import {
   ChatQueryResponse,
   QuickPromptItem,
@@ -38,6 +39,9 @@ interface ChatMessage {
   featuredProject?: UpcyclingProject | null;
   suggestedPrompts?: string[];
   isFallback?: boolean;
+  topic?: string;
+  scopeVersion?: number;
+  filters?: AnalyticsQueryFilters;
 }
 
 const DEFAULT_PROMPTS: QuickPromptItem[] = [
@@ -70,17 +74,58 @@ const DEFAULT_PROMPTS: QuickPromptItem[] = [
 // Floating chat widget providing resident access to EcoBot AI for upcycling guides and schedules.
 export const EcoBotWidget: React.FC = () => {
   const { user } = useAuth();
+  return <ChatWindow key={`${user?.id}-${user?.role}`} />;
+};
+
+const analyticsPrompts = [
+  ['Overview', 'Summarize report counts and resolution'],
+  ['Trends', 'Compare reporting trends'],
+  ['Forecast', 'Forecast upcoming reports'],
+  ['Actions', 'What should we prioritize?'],
+].map(([category, prompt]) => ({ id: category, category, prompt, icon: 'Sparkles' }));
+
+const ChatWindow = () => {
+  const { user } = useAuth();
   const inline = isAuthRoute(usePathname());
   const authSlot = useAuthEcoBotSlot();
   // State variables managing chat window expansion, user inputs, and asynchronous loading.
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
-  const [inputMessage, setInputMessage] = useState('');
-  const [loading, setLoading] = useState(false);
+  const admin = !inline && user?.role === 'BARANGAY_ADMIN';
+  const [analyticsActive, setAnalytics] = useState(false);
+  const analytics = admin && analyticsActive;
+  const [scopeVersion, setScopeVersion] = useState(0);
+  const [dashboardFilters, setFilters] = useState<AnalyticsQueryFilters>({ days: 30, dataset_mode: 'production' });
+  React.useLayoutEffect(() => {
+    if (!admin) return;
+    const update = (event: Event) => {
+      setScopeVersion(version => version + 1);
+      setFilters((event as CustomEvent<AnalyticsQueryFilters>).detail);
+      if (event.type === 'ecobot:ask') {
+        setAnalytics(true);
+        setIsOpen(true);
+        setIsMinimized(false);
+      }
+    };
+    window.addEventListener('ecobot:ask', update);
+    window.addEventListener('ecobot:filters', update);
+    return () => {
+      window.removeEventListener('ecobot:ask', update);
+      window.removeEventListener('ecobot:filters', update);
+    };
+  }, [admin]);
+
+  const generalDraftState = useState('');
+  const analyticsDraftState = useState('');
+  const [inputMessage, setInputMessage] = analytics ? analyticsDraftState : generalDraftState;
+  const generalLoading = useState(false);
+  const analyticsLoading = useState(false);
+  const [loading, setLoading] = analytics ? analyticsLoading : generalLoading;
+
   const [prompts, setPrompts] = useState<QuickPromptItem[]>(DEFAULT_PROMPTS);
   const [expandedProject, setExpandedProject] = useState<string | null>(null);
 
-  const [messages, setMessages] = useState<ChatMessage[]>([
+  const generalChat = useState<ChatMessage[]>([
     {
       id: 'welcome',
       sender: 'bot',
@@ -93,6 +138,19 @@ export const EcoBotWidget: React.FC = () => {
       ],
     },
   ]);
+
+  const analyticsWelcome: ChatMessage = {
+    id: 'welcome', sender: 'bot', timestamp: '',
+    text: 'Ask about the selected reports, hotspots, forecasts or priority actions. Specify a period, area, category or status. Reset chat to restore dashboard filters. Keep personal details out of questions.',
+    suggestedPrompts: ['Show area hotspots', 'Which categories lead?'],
+  };
+  const analyticsChat = useState<ChatMessage[]>([analyticsWelcome]);
+  const [messages, setMessages] = analytics ? analyticsChat : generalChat;
+
+  const context = [...analyticsChat[0]].reverse().find(
+    m => m.scopeVersion === scopeVersion && m.topic && m.topic !== 'unknown'
+  );
+  const filters = context?.filters ?? dashboardFilters;
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -266,6 +324,11 @@ export const EcoBotWidget: React.FC = () => {
   }, [messages, isOpen, isMinimized]);
 
   const handleResetChat = () => {
+    if (analytics) {
+      setMessages([analyticsWelcome]);
+      setInputMessage('');
+      return;
+    }
     setMessages([
       {
         id: 'welcome',
@@ -308,6 +371,15 @@ export const EcoBotWidget: React.FC = () => {
       }));
 
     try {
+      if (analytics) {
+        const result = await askAnalytics(query, filters, context?.topic);
+        setMessages(prev => [...prev, {
+          id: `bot-${Date.now()}`, sender: 'bot', text: result.reply, topic: result.topic,
+          filters: result.filters, scopeVersion,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        }]);
+        return;
+      }
       const res = await queryEcoBot({
         message: query,
         area_id: user?.area_id || null,
@@ -333,9 +405,9 @@ export const EcoBotWidget: React.FC = () => {
       const errorMsg: ChatMessage = {
         id: `err-${Date.now()}`,
         sender: 'bot',
-        text: 'Paumanhin, pansamantalang hindi maabot ang server. Maaari ninyong subukan muli o tingnan ang mga opisyal na iskedyul sa resident portal.',
+        text: analytics ? 'Could not load analytics. Check your session and try again.' : 'Paumanhin, pansamantalang hindi maabot ang server. Maaari ninyong subukan muli o tingnan ang mga opisyal na iskedyul sa resident portal.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        suggestedPrompts: DEFAULT_PROMPTS.map((p) => p.prompt).slice(0, 3),
+        suggestedPrompts: analytics ? [] : DEFAULT_PROMPTS.map((p) => p.prompt).slice(0, 3),
       };
       setMessages((prev) => [...prev, errorMsg]);
     } finally {
@@ -523,7 +595,7 @@ export const EcoBotWidget: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-[10px] text-emerald-800/80 font-bold tracking-tight">
-                  Barangay Sabang Civic Assistant
+                  {analytics ? 'Analytics Assistant' : 'Barangay Sabang Civic Assistant'}
                 </p>
               </div>
             </div>
@@ -537,6 +609,7 @@ export const EcoBotWidget: React.FC = () => {
 
             <div className="flex items-center space-x-1">
               <button
+                disabled={loading}
                 onClick={() => handleResetChat()}
                 className="p-1.5 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 rounded-xl transition-all"
                 title="Bagong Usapan (Reset)"
@@ -566,16 +639,35 @@ export const EcoBotWidget: React.FC = () => {
           {/* Chat Body & Messages (Hidden if minimized) */}
           {!isMinimized && (
             <>
+              {admin && (
+                <div className="bg-white px-4 py-2 border-b border-emerald-100">
+                  <div className="flex rounded-xl bg-emerald-50 p-1">
+                    {['General', 'Analytics'].map((label, i) => (
+                      <button key={label} aria-pressed={analytics === Boolean(i)}
+                        onClick={() => setAnalytics(Boolean(i))}
+                        className={`flex-1 rounded-lg py-2 text-xs font-bold transition-colors ${analytics === Boolean(i) ? 'bg-teal-800 text-white' : 'text-teal-900 hover:bg-emerald-100'}`}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {analytics && <p className="mt-2 text-[11px] font-semibold text-teal-800">
+                    {[filters.start_date ? [filters.start_date, filters.end_date].join(' to ') :
+                      filters.days ? `Last ${filters.days} days` : 'All dates', filters.dataset_mode,
+                      filters.area_id && `Area #${filters.area_id}`, filters.category, filters.status,
+                      `${filters.horizon_days ?? 7}d forecast`].filter(Boolean).join(' · ')}
+                  </p>}
+                </div>
+              )}
               <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs bg-[#f4f8f5]">
                 {/* Initial Quick Suggestion Chips */}
                 {messages.length === 1 && (
                   <div className="space-y-2.5 pt-1 pb-2">
                     <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
                       <Sparkles className="w-3 h-3 text-emerald-600" />
-                      Mabilis na mga katanungan:
+                      {analytics ? 'Suggested questions' : 'Mabilis na mga katanungan:'}
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {prompts.slice(0, 4).map((p) => (
+                      {(analytics ? analyticsPrompts : prompts).slice(0, 4).map((p) => (
                         <button
                           key={p.id}
                           onClick={() => handleSendMessage(p.prompt)}
@@ -784,7 +876,8 @@ export const EcoBotWidget: React.FC = () => {
                     onChange={(e) => setInputMessage(e.target.value)}
                     onKeyDown={handleKeyDown}
                     disabled={loading}
-                    placeholder="Tanungin si EcoBot (e.g. iskedyul, tamang pagbukod)..."
+                    maxLength={analytics ? 500 : undefined}
+                    placeholder={analytics ? 'Ask about your analytics...' : 'Tanungin si EcoBot (e.g. iskedyul, tamang pagbukod)...'}
                     className="neu-input w-full pl-4 pr-12 py-3 rounded-2xl text-xs text-slate-900 placeholder:text-slate-400 font-medium focus:outline-none"
                   />
                   <button

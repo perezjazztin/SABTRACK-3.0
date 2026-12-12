@@ -15,8 +15,8 @@ from app.modules.reports.demo_evidence import DEMO_EVIDENCE_PREFIX
 # Request schema validating client submission payload for a new waste report.
 class ReportCreate(BaseModel):
     category: ReportCategory = Field(..., description="Category of waste report")
-    title: str = Field(..., min_length=5, max_length=200, description="Brief summary of issue")
-    description: str = Field(..., min_length=10, max_length=2000, description="Detailed description")
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=200)]
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)]
     incident_location: str = Field(..., max_length=120, description="Standardized Barangay Sabang street or subdivision")
     location_text: str = Field(..., max_length=255, description="Required specific location, street, block, or landmark description")
     area_id: Optional[int] = Field(None, description="Optional associated barangay area/purok ID")

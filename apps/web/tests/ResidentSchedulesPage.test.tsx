@@ -212,6 +212,17 @@ describe('ResidentSchedulesPage', () => {
     expect(screen.getByRole('table')).toBeInTheDocument();
   });
 
+  it('matches the saved sector code even when database IDs differ and preserves minutes', async () => {
+    const response = await apiClient.getSchedules();
+    const slot = { ...response.items[1], area_id: 6, area_code: 'SECTOR_TUE_FRI',
+      start_time: '07:30 AM', end_time: '01:30 PM' };
+    vi.mocked(apiClient.getSchedules).mockResolvedValue({ items: [slot], total: 1 });
+    render(<ResidentSchedulesPage />);
+    const table = await screen.findByRole('table');
+    expect(within(table).getByText('7:30 AM – 1:30 PM')).toBeInTheDocument();
+    expect(screen.getAllByText('7:30 AM – 1:30 PM').length).toBeGreaterThan(1);
+  });
+
   it('updates the pickup summary when a resident changes their location', async () => {
     render(<ResidentSchedulesPage />);
 
@@ -224,8 +235,8 @@ describe('ResidentSchedulesPage', () => {
 
     fireEvent.change(locationSelector, { target: { value: 'General Luna St.' } });
 
-    expect(screen.getByText(/General Luna St\., General Luna St\./i)).toBeInTheDocument();
-    expect(screen.getAllByText('6:00 AM – 9:00 AM').length).toBeGreaterThan(0);
+    expect(screen.getByText(/No scheduled pickup found for General Luna St/i)).toBeInTheDocument();
+    expect(screen.queryByText('6:00 AM – 9:00 AM')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Show all sectors/i }));
     expect(screen.getByRole('heading', { name: /Barangay Sabang.*All sectors/i })).toBeInTheDocument();

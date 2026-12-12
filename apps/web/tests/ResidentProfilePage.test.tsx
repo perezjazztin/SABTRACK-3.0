@@ -78,6 +78,15 @@ describe('ResidentProfilePage Component', () => {
     });
   });
 
+  it('does not invent points or report counts after a failed refresh', async () => {
+    vi.mocked(apiClient.getMyPointsSummary).mockRejectedValueOnce(new Error('Offline'));
+    vi.mocked(apiClient.getMyReports).mockRejectedValueOnce(new Error('Offline'));
+    render(<ResidentProfilePage />);
+    expect(await screen.findByText('Report breakdown unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('150')).toBeNull();
+    expect(screen.queryByText('Green Champion')).toBeNull();
+  });
+
   it('renders resident identity header, citizen ID, and verified status', async () => {
     render(<ResidentProfilePage />);
 

@@ -216,3 +216,23 @@ def test_profile_location_update_preserves_legacy_reports_analytics_and_explicit
     hotspots = analytics["descriptive"]["area_hotspots"]
     assert any(h["area_id"] == areas["GEN_LUNA_ST"].id and h["report_count"] == 1 for h in hotspots)
     assert all(h["area_id"] != areas["SECTOR_MON_THU"].id for h in hotspots)
+
+
+def test_sector_form_resolves_by_code_when_ids_differ(db_session):
+    from fastapi import HTTPException
+    from app.modules.reports.locations import resolve_residential_location
+    import pytest
+
+    area = Area(code="SECTOR_TUE_FRI", name="Sector 2", is_active=True)
+    db_session.add(area)
+    db_session.commit()
+    assert area.id != 3
+    assert resolve_residential_location(db_session, 3, "Monte Claro", "SECTOR_TUE_FRI") == (
+        area.id, "Monte Claro"
+    )
+    with pytest.raises(HTTPException):
+        resolve_residential_location(db_session, 3, "Centro", "SECTOR_TUE_FRI")
+    area.is_active = False
+    db_session.commit()
+    with pytest.raises(HTTPException):
+        resolve_residential_location(db_session, 3, "Monte Claro", "SECTOR_TUE_FRI")

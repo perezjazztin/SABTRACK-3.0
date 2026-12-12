@@ -6,6 +6,11 @@ from app.core.security import UserRole
 from app.modules.areas.models import Area  # noqa: F401
 
 
+def is_seed_account(email: str) -> bool:
+    """Reserved account domains used by seed-users and seed-synthetic-reports."""
+    return email.strip().lower().endswith(("@sabtrack.example", "@sabtrack.local"))
+
+
 # Core user table storing resident and staff accounts with hashed credentials and roles.
 class User(Base):
     """User account entity with role-based access control."""

@@ -112,6 +112,7 @@ def resolve_residential_location(
     db: Session,
     area_id: Optional[int],
     residential_location: Optional[str],
+    sector_code: Optional[str] = None,
 ) -> Tuple[int, str]:
     """Validates and resolves a resident's Purok/Sector (area_id) and standardized street/subdivision."""
     if area_id is None or area_id <= 0:
@@ -129,6 +130,14 @@ def resolve_residential_location(
     expected_area = db.scalar(
         select(Area).where(Area.code == expected_sector_code, Area.is_active.is_(True))
     )
+
+    # The form uses stable sector options. Database IDs vary with the seed order.
+    if sector_code is not None:
+        if sector_code != expected_sector_code or area_id != _SECTOR_CODE_TO_DEFAULT_ID[expected_sector_code]:
+            raise HTTPException(status_code=422, detail="The street does not match the selected sector.")
+        if expected_area is None:
+            raise HTTPException(status_code=422, detail="This service area is currently unavailable.")
+        return expected_area.id, canonical_street
 
     if expected_area is not None:
         # Check submitted area_id exists and belongs to the expected sector.

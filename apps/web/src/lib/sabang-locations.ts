@@ -249,7 +249,7 @@ export function resolveResidentSavedLocation(user: User | null): ResidentSavedLo
   // 1. Authoritative saved residential location from authenticated User record.
   if (user.residential_location) {
     const dbMatch = findSabangLocation(user.residential_location);
-    if (dbMatch && (!user.area_id || user.area_id === dbMatch.sectorId || user.area_id > 4)) {
+    if (dbMatch) {
       return { location: dbMatch, assignedSectorLabel: dbMatch.sectorName };
     }
   }

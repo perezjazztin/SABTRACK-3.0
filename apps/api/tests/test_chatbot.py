@@ -523,3 +523,28 @@ def test_gemini_multipart_response_preserves_words_and_suppresses_stale_blueprin
 
 
 
+
+
+def test_schedule_answers_track_public_visibility(client, db_session, monkeypatch):
+    from app.modules.areas.models import Area
+    from app.modules.schedules.models import Schedule
+    monkeypatch.setattr("app.modules.chatbot.service.get_api_keys", lambda: [])
+    area = Area(name="North", code="NORTH")
+    db_session.add(area)
+    db_session.flush()
+    slot = Schedule(area_id=area.id, day_of_week="MONDAY", waste_type="RECYCLABLE",
+                    start_time="07:30 AM", end_time="09:00 AM", notes="Internal only", is_public=True)
+    db_session.add(slot)
+    db_session.commit()
+
+    def ask():
+        return client.post("/api/v1/chatbot/query", json={
+            "message": "What is the pickup schedule?", "area_id": area.id
+        }).json()["reply"]
+
+    reply = ask()
+    assert "07:30 AM" in reply and "Internal only" not in reply
+    slot.is_public = False
+    db_session.commit()
+    reply = ask()
+    assert "07:30 AM" not in reply and "No public collection schedule" in reply

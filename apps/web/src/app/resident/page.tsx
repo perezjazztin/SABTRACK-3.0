@@ -14,6 +14,7 @@ import {
 } from '@/lib/api-client';
 import { ReportStatus, ReportListResponse } from '@/types/reports';
 import { ResidentPointsSummary, LeaderboardEntry } from '@/types/gamification';
+import { toMinutes } from '@/lib/pickup-time';
 import { ScheduleItem } from '@/types/schedules';
 import { AnnouncementItem } from '@/types/announcements';
 import {
@@ -89,19 +90,6 @@ function manilaParts(d: Date) {
     month: parseInt(p.month, 10),
     date: parseInt(p.day, 10),
   };
-}
-
-function toMinutes(t?: string): number | null {
-  if (!t) return null;
-  const m = t.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?$/);
-  if (!m) return null;
-  let h = parseInt(m[1], 10);
-  const min = parseInt(m[2], 10);
-  const ap = m[3]?.toLowerCase();
-  if (ap === 'pm' && h < 12) h += 12;
-  if (ap === 'am' && h === 12) h = 0;
-  if (h > 23 || min > 59) return null;
-  return h * 60 + min;
 }
 
 function fmtDuration(mins: number) {
@@ -406,7 +394,9 @@ export default function ResidentDashboard() {
   const reports = reportFeed?.items ?? [];
   const [pointsSummary, setPointsSummary] = useState<ResidentPointsSummary | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
-  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
+  const [slots, setSchedules] = useState<ScheduleItem[]>([]);
+  const schedules = slots.filter(slot => slot.area_id === user?.area_id && slot.is_active)
+    .sort((a, b) => (toMinutes(a.start_time) ?? 1440) - (toMinutes(b.start_time) ?? 1440));
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
 
   const loadDashboardData = useCallback(async (silent = false) => {
@@ -414,21 +404,23 @@ export default function ResidentDashboard() {
     if (!silent) setLoading(true);
     try {
       const [reportsRes, pointsRes, announcementsRes, schedulesRes, boardRes] = await Promise.allSettled([
-        getMyReports({ page: 1, pageSize: 3 }), getMyPointsSummary(), getAnnouncements(undefined, { page: 1, pageSize: 3 }), getSchedules(), getLeaderboard(),
+        getMyReports({ page: 1, pageSize: 3 }), getMyPointsSummary(), getAnnouncements(undefined, { page: 1, pageSize: 3 }), getSchedules({ areaId: user?.area_id ?? undefined }), getLeaderboard(),
       ]);
       if (reportsRes.status === 'fulfilled') setReportFeed(reportsRes.value);
       if (pointsRes.status === 'fulfilled') setPointsSummary(pointsRes.value);
       if (announcementsRes.status === 'fulfilled') setAnnouncements(announcementsRes.value.items || []);
       if (schedulesRes.status === 'fulfilled') setSchedules(schedulesRes.value.items || []);
       if (boardRes.status === 'fulfilled') setLeaderboard(Array.isArray(boardRes.value) ? boardRes.value : []);
-      setSyncedAt(new Date());
+      if ([reportsRes, pointsRes, announcementsRes, schedulesRes, boardRes].every(r => r.status === 'fulfilled')) {
+        setSyncedAt(new Date());
+      }
     } finally {
       if (!silent) setLoading(false);
     }
   }, [user]);
 
   useEffect(() => { loadDashboardData(); }, [loadDashboardData]);
-  useRealtimeSync(() => loadDashboardData(true), { entity: '*' });
+  useRealtimeSync(() => loadDashboardData(true), { entity: '*', intervalMs: 15000 });
 
   /* derived */
   const counts = reportFeed?.status_counts;
@@ -503,7 +495,7 @@ export default function ResidentDashboard() {
               {now === null ? (
                 <Skeleton className="mt-3 h-9 w-72 max-w-full !bg-white/10" />
               ) : (
-                <h1 className={`${D} mt-1.5 text-2xl font-extrabold leading-tight tracking-tight sm:text-3xl`}>{pickup.headline}</h1>
+                <h1 className={`${D} mt-1.5 text-2xl font-extrabold leading-tight tracking-tight sm:text-3xl`}>{user?.area_id ? pickup.headline : 'Select your service area'}</h1>
               )}
 
               <div className="mt-2.5 flex min-h-[1.75rem] flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-emerald-50/85">
@@ -527,7 +519,7 @@ export default function ResidentDashboard() {
                     <span>{next.offset === 1 ? 'tomorrow' : titleCase(DAYS[next.idx])}, {next.s.start_time} – {next.s.end_time}</span>
                   </>
                 )}
-                {now !== null && showNext && !next && !loading && <span>No collections are scheduled yet.</span>}
+                {now !== null && showNext && !next && !loading && <span>{user?.area_id ? 'No collections are scheduled yet.' : 'Set your location in your profile to see pickup times.'}</span>}
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-3">

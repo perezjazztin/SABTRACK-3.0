@@ -1,3 +1,4 @@
+import { SABANG_SECTOR_OPTIONS } from './sabang-locations';
 import { ChatQueryRequest, ChatQueryResponse, QuickPromptItem } from '@/types/chatbot';
 import { API_BASE_URL } from './config';
 import { AUTH_SYNC_STORAGE_KEY } from './session-sync';
@@ -288,10 +289,14 @@ export async function getHealth(): Promise<HealthResponse> {
 /**
  * Register a new resident user account.
  */
+function sectorCode(id?: number | null) {
+  return SABANG_SECTOR_OPTIONS.find(option => option.sectorId === id)?.sectorCode;
+}
+
 export async function registerResident(payload: RegisterPayload): Promise<User> {
   return apiFetch<User>('/api/v1/auth/register', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, sector_code: sectorCode(payload.area_id) }),
   });
 }
 
@@ -495,7 +500,7 @@ export async function updateResidentialLocation(
 ): Promise<import('@/types/auth').User> {
   return apiFetch(`/api/v1/auth/me/residential-location?expected_account_id=${accountId}`, {
     method: 'PATCH',
-    body: JSON.stringify({ area_id: areaId, residential_location: residentialLocation }),
+    body: JSON.stringify({ area_id: areaId, sector_code: sectorCode(areaId), residential_location: residentialLocation }),
   });
 }
 
@@ -761,6 +766,16 @@ async function fetchPublicService<T>(path: string, signal: AbortSignal): Promise
     signal,
   });
   return readResponse<T>(response);
+}
+
+export interface CommunityStats {
+  service_areas: number;
+  resident_accounts: number;
+  waste_types: number;
+}
+
+export function getCommunityStats(signal: AbortSignal) {
+  return fetchPublicService<CommunityStats>('community-stats', signal);
 }
 
 export function getPublicCollectionSchedules(signal: AbortSignal) {
@@ -1319,4 +1334,11 @@ export async function submitEnvironmentalInquiry(
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+export function askAnalytics(question: string, filters: AnalyticsQueryFilters, previousTopic?: string) {
+  return apiFetch<{ reply: string; topic: string; filters?: AnalyticsQueryFilters }>(
+    `/api/v1/analytics/ask${buildAnalyticsQuery(filters)}`,
+    { method: 'POST', body: JSON.stringify({ question, previous_topic: previousTopic }) }
+  );
 }

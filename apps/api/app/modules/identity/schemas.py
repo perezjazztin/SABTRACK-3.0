@@ -50,6 +50,7 @@ class ResidentialLocationUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     area_id: int = Field(..., ge=1)
+    sector_code: str | None = Field(default=None, max_length=50)
     residential_location: str = Field(..., min_length=1, max_length=120)
 
 
@@ -124,6 +125,7 @@ class UserCreate(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=150)
     role: UserRole = Field(default=UserRole.RESIDENT)
     area_id: int | None = Field(default=None)
+    sector_code: str | None = Field(default=None, max_length=50)
     residential_location: str | None = Field(default=None, max_length=120)
     resident_id_num: str | None = Field(default=None, max_length=50)
     verification_token: str | None = Field(default=None, description="Signed single-use identity verification token")

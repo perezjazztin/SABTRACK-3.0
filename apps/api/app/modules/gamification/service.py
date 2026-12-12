@@ -46,7 +46,7 @@ from app.modules.gamification.schemas import (
     AwardCorrectionRead,
     RewardUpdate,
 )
-from app.modules.identity.models import SecurityAuditLog, User
+from app.modules.identity.models import is_seed_account, SecurityAuditLog, User
 from app.modules.gamification.demo_evidence import is_demo_claim_photo
 from app.modules.gamification.evidence import claim_evidence_fields, validate_claim_photo
 from app.modules.notifications.user_notifications import create_notifications_for_users
@@ -575,7 +575,7 @@ def submit_claim(db: Session, resident_id: int, payload: ClaimCreate) -> ClaimRe
         activity_type=payload.activity_type,
         points_requested=points,
         status=ClaimStatus.PENDING,
-        is_demo_data=False,
+        is_demo_data=is_seed_account(db.get(User, resident_id).email),
     )
     db.add(claim)
     db.commit()

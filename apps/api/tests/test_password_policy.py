@@ -8,6 +8,7 @@ from tests.conftest import TEST_PASSWORD
 
 WEAK_PASSWORDS = [
     "aaaaaa",  # missing uppercase and number
+    "9999999", # missing uppercase and lowercase
     "Aaa1",    # fewer than 6 characters
     "Aaaaaa",  # missing number
     "aaaaa1",  # missing uppercase

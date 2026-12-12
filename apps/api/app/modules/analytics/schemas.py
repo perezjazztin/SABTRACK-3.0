@@ -21,6 +21,10 @@ class AnalyticsFilterState(BaseModel):
 class DatasetProfile(BaseModel):
     dataset_mode: Literal["all", "production", "demo"]
     total_reports_in_scope: int
+    source_rows: int = 0
+    excluded_duplicates: int = 0
+    excluded_invalid: int = 0
+    excluded_lifecycle: int = 0
     production_reports_count: int
     demo_reports_count: int
     contains_demo_data: bool
@@ -28,6 +32,8 @@ class DatasetProfile(BaseModel):
     data_start_date: Optional[str] = None
     data_end_date: Optional[str] = None
     span_days: int = 0
+    reporting_days: int = 1
+    unassigned_area_count: int = 0
     active_observation_days: int = 0
     aggregated_periods_count: int = 0
     observation_cutoff_date: Optional[str] = None

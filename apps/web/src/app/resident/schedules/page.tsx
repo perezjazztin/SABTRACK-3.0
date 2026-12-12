@@ -27,12 +27,12 @@ import {
   Leaf,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
+import { fmtTime, toMinutes } from '@/lib/pickup-time';
 import { getSchedules, subscribeScheduleNotification } from '@/lib/api-client';
 import {
   SABANG_LOCATION_GROUPS,
   SABANG_LOCATIONS,
   SECTOR_CARDS,
-  STD_WINDOW,
   formatSectorLabel,
   resolveResidentSavedLocation,
   type SabangLocation,
@@ -185,14 +185,6 @@ const SUN_FIRST_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 
 
 const STORAGE_KEY_NOTIFICATIONS = 'sabtrack_subscribed_schedules';
 
-// "08:00" / "08:00:00" -> "8:00 AM"; anything unparseable is shown as-is
-function fmtTime(t?: string | null) {
-  if (!t) return '';
-  const [h, m] = t.split(':').map(Number);
-  if (Number.isNaN(h)) return t;
-  return `${h % 12 || 12}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
-}
-
 const GROUPS = SABANG_LOCATION_GROUPS;
 
 // -------------------------------------------------------------
@@ -263,16 +255,19 @@ export default function ResidentSchedulesPage() {
     | { type: 'warning'; message: string; retryScheduleIds: number[] }
     | null
   >(null);
-  const [subscribedScheduleIds, setSubscribedScheduleIds] = useState<Record<number, string>>({});
+  const storageKey = user ? [STORAGE_KEY_NOTIFICATIONS, user.id].join(':') : null;
+  const [subscriptions, setSubscriptions] = useState<{ key: string; ids: Record<number, string> }>();
+  const subscribedScheduleIds = subscriptions && subscriptions.key === storageKey ? subscriptions.ids : {};
 
   useEffect(() => {
+    if (!storageKey) return;
     try {
-      const saved = localStorage.getItem(STORAGE_KEY_NOTIFICATIONS);
-      if (saved) setSubscribedScheduleIds(JSON.parse(saved));
+      const saved = localStorage.getItem(storageKey);
+      setSubscriptions({ key: storageKey, ids: saved ? JSON.parse(saved) : {} });
     } catch {
-      // Storage unavailable
+      setSubscriptions(undefined);
     }
-  }, []);
+  }, [storageKey]);
 
   // The truck drives to its spot once, right after the first paint.
   useEffect(() => {
@@ -317,49 +312,38 @@ export default function ResidentSchedulesPage() {
     return SABANG_LOCATIONS.find((l) => l.name === selectedLocationName) || null;
   }, [selectedLocationName]);
 
-  // Next pickup for the selected location (same rules as before)
-  const next = useMemo(() => {
-    if (!activeLocation) return null;
+  const locationSlots = useMemo(() => {
+    if (!activeLocation) return [];
+    const group = GROUPS.find(g => g.sectorId === activeLocation.sectorId);
+    return schedules.filter(slot => slot.is_active && (slot.area_code
+      ? slot.area_code === group?.sectorCode
+      : slot.area_id === activeLocation.sectorId));
+  }, [activeLocation, schedules]);
 
-    const now = new Date();
-    const currentDay = now.getDay();
-    const currentHour = now.getHours();
-
-    let daysUntil = 999;
-    let targetDay = activeLocation.scheduleDays[0];
-
-    for (const d of activeLocation.scheduleDays) {
-      if (d === currentDay && currentHour < 10) {
-        daysUntil = 0;
-        targetDay = d;
-        break;
-      }
-      let diff = d - currentDay;
-      if (diff <= 0) diff += 7;
-      if (diff < daysUntil) {
-        daysUntil = diff;
-        targetDay = d;
-      }
-    }
-
-    let relativeLabel = `In ${daysUntil} days`;
-    if (daysUntil === 0) relativeLabel = 'Today';
-    else if (daysUntil === 1) relativeLabel = 'Tomorrow';
-
-    return { dayName: SUN_FIRST_LONG[targetDay], relativeLabel, daysUntil, dayIndex: targetDay };
-  }, [activeLocation]);
+  // Manila is UTC+8 year-round. Keep the calendar independent of the device timezone.
+  const manila = new Date(Date.now() + 8 * 3600000);
+  const todayIdx = manila.getUTCDay();
+  const minute = manila.getUTCHours() * 60 + manila.getUTCMinutes();
+  const dayIndex = (slot: ScheduleItem) => SUN_FIRST_LONG.findIndex(day => day.toUpperCase() === slot.day_of_week);
+  const pickupDays = (kind: WasteType) => {
+    const days = SUN_FIRST_LONG.filter((_, i) => locationSlots.some(
+      slot => slot.waste_type === kind && dayIndex(slot) === i
+    ));
+    return days.join(', ') || 'No scheduled pickup';
+  };
+  const next = locationSlots.map(slot => {
+    const index = dayIndex(slot);
+    const offset = (index - todayIdx + 7) % 7;
+    const daysUntil = offset === 0 && (toMinutes(slot.end_time) ?? 1440) <= minute ? 7 : offset;
+    return {
+      slot, daysUntil, dayIndex: index, dayName: SUN_FIRST_LONG[index],
+      relativeLabel: daysUntil === 0 ? 'Today' : daysUntil === 1 ? 'Tomorrow' : 'In ' + daysUntil + ' days',
+    };
+  }).sort((a, b) => a.daysUntil - b.daysUntil ||
+    (toMinutes(a.slot.start_time) ?? 1440) - (toMinutes(b.slot.start_time) ?? 1440))[0];
 
   const filteredSchedules = useMemo(() => {
-    return schedules.filter((item) => {
-      if (activeLocation && !searchQuery) {
-        const hasMatchingSectorInList = schedules.some((s) => s.area_id === activeLocation.sectorId);
-        if (hasMatchingSectorInList) {
-          const matchesSector = item.area_id === activeLocation.sectorId;
-          const matchesNotes = item.notes?.toLowerCase().includes(activeLocation.name.toLowerCase());
-          if (!matchesSector && !matchesNotes) return false;
-        }
-      }
-
+    return (activeLocation && !searchQuery.trim() ? locationSlots : schedules).filter((item) => {
       if (selectedDay && item.day_of_week !== selectedDay) return false;
       if (selectedWasteType && item.waste_type !== selectedWasteType) return false;
 
@@ -376,7 +360,7 @@ export default function ResidentSchedulesPage() {
 
       return true;
     });
-  }, [schedules, activeLocation, selectedDay, selectedWasteType, searchQuery]);
+  }, [schedules, activeLocation, locationSlots, selectedDay, selectedWasteType, searchQuery]);
 
   // One row per day/time/sector, with every waste type collected that day listed together
   const allGroups = useMemo(() => groupSchedules(schedules), [schedules]);
@@ -443,9 +427,9 @@ export default function ResidentSchedulesPage() {
         }
       }
 
-      setSubscribedScheduleIds(updated);
+      if (storageKey) setSubscriptions({ key: storageKey, ids: updated });
       try {
-        localStorage.setItem(STORAGE_KEY_NOTIFICATIONS, JSON.stringify(updated));
+        if (storageKey) localStorage.setItem(storageKey, JSON.stringify(updated));
       } catch {
         // Storage quota
       }
@@ -487,13 +471,12 @@ export default function ResidentSchedulesPage() {
     }
   };
 
-  const todayIdx = new Date().getDay();
   // The strip shows this week only; a pickup that wraps into next week has no stop on it.
   const nextThisWeek = Boolean(next && next.daysUntil === next.dayIndex - todayIdx);
   const weekDates = SUN_FIRST_SHORT.map((_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() + (i - todayIdx));
-    return d.getDate();
+    const d = new Date(manila);
+    d.setUTCDate(d.getUTCDate() + (i - todayIdx));
+    return d.getUTCDate();
   });
 
   // Shared loading / empty state for the timetable (table and mobile list)
@@ -611,7 +594,7 @@ export default function ResidentSchedulesPage() {
                   <div className="mt-3 flex flex-wrap gap-2 text-sm">
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-semibold ring-1 ring-white/15">
                       <Clock className="h-4 w-4 text-[#b6f23a]" />
-                      {activeLocation.timeWindow}
+                      {fmtTime(next.slot.start_time)} – {fmtTime(next.slot.end_time)}
                     </span>
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15">
                       <MapPin className="h-4 w-4 text-[#b6f23a]" />
@@ -629,11 +612,11 @@ export default function ResidentSchedulesPage() {
               ) : (
                 <>
                   <h1 className={`${D} mt-1 text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl`}>
-                    Barangay Sabang
-                    <span className="text-white/60"> · All sectors</span>
+                    {activeLocation?.name ?? 'Barangay Sabang'}
+                    {!activeLocation && <span className="text-white/60"> · All sectors</span>}
                   </h1>
                   <p className="mt-2 text-sm text-emerald-50/90">
-                    Pick your street or subdivision to see your exact pickup day. Trucks run {STD_WINDOW}.
+                    {activeLocation ? 'No scheduled pickup found for ' + activeLocation.name + '.' : 'Pick your street or subdivision to see your exact pickup day.'}
                   </p>
                 </>
               )}
@@ -675,7 +658,7 @@ export default function ResidentSchedulesPage() {
 
               <div className="relative my-1 grid h-9 grid-cols-7">
                 {SUN_FIRST_SHORT.map((d, i) => {
-                  const on = activeLocation?.scheduleDays.includes(i) ?? false;
+                  const on = locationSlots.some(slot => dayIndex(slot) === i);
                   const past = i < todayIdx;
                   return (
                     <div key={d} className="relative flex items-center justify-center">
@@ -1050,7 +1033,7 @@ export default function ResidentSchedulesPage() {
               </p>
               <p className="mt-2 inline-flex flex-wrap items-center gap-x-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
                 <span className="font-medium text-emerald-700">Pickup days</span>
-                {activeLocation ? activeLocation.bioDays : 'Per sector, see the timetable below'}
+                {activeLocation ? pickupDays('BIODEGRADABLE') : 'Per sector, see the timetable below'}
               </p>
             </div>
           </div>
@@ -1068,7 +1051,7 @@ export default function ResidentSchedulesPage() {
               </p>
               <p className="mt-2 inline-flex flex-wrap items-center gap-x-2 rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">
                 <span className="font-medium text-amber-700">Pickup days</span>
-                {activeLocation ? activeLocation.nonBioDays : 'Per sector, see the timetable below'}
+                {activeLocation ? pickupDays('NON_BIODEGRADABLE') : 'Per sector, see the timetable below'}
               </p>
             </div>
           </div>

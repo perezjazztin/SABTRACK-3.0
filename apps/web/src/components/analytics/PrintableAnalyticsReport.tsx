@@ -262,6 +262,12 @@ export function PrintableAnalyticsReport({
             {profile?.scope_notice && (
               <p className="mt-1.5 border-t border-slate-200 pt-1 text-[10px] font-semibold text-slate-800">
                 Data Note: {profile.scope_notice}
+                {profile.source_rows != null && (
+                  <span className="block">
+                    {profile.total_reports_in_scope} of {profile.source_rows} records included.
+                    Exclusions · {profile.excluded_duplicates} duplicates · {profile.excluded_invalid} incomplete or invalid · {profile.excluded_lifecycle} other archived or withdrawn.
+                  </span>
+                )}
               </p>
             )}
           </div>
