@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { getPersonnelBasePath } from '@/lib/portal-routes';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
@@ -33,7 +33,6 @@ import {
   DoughnutSlice,
   DualTrendChart,
   ForecastTrajectoryChart,
-  GeographicScatterPlot,
   HorizontalCategoryBarChart,
   ResidualsBarChart,
   ResidualsVsFittedChart,
@@ -133,23 +132,30 @@ function AdminAnalyticsContent() {
   const [granularity, setGranularity] = useState<AnalyticsGranularity>('daily');
   const [horizonDays, setHorizonDays] = useState<number>(7);
   const [datasetMode, setDatasetMode] = useState<DatasetMode>('all');
-  const [trendMode, setTrendMode] = useState<'line' | 'area'>('line');
+  const [trendMode, setTrendMode] = useState<'bar' | 'line' | 'area'>('bar');
   const [showTechNotes, setShowTechNotes] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
-  const [showGeoDetail, setShowGeoDetail] = useState(true);
 
   const [areas, setAreas] = useState<AreaItem[]>([]);
   const [data, setData] = useState<AnalyticsOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const overviewRequest = useRef(0);
+  const scopeRequest = useRef(0);
+  const refreshingOverview = useRef(false);
 
   // What-If Scenario Simulator State
+  const scenarioEdited = useRef(false);
   const [scenarioInput, setScenarioInput] = useState<WhatIfScenarioRequest>({
     assumed_daily_resolution_capacity: 5.0,
     influx_adjustment_pct: 0,
     backlog_focus_share_pct: 50,
     manual_daily_influx: null,
   });
+  const editScenario = (update: (previous: WhatIfScenarioRequest) => WhatIfScenarioRequest) => {
+    scenarioEdited.current = true;
+    setScenarioInput(update);
+  };
   const [scenarioResult, setScenarioResult] = useState<WhatIfScenarioResult | null>(null);
   const [scenarioBusy, setScenarioBusy] = useState(false);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
@@ -196,31 +202,50 @@ function AdminAnalyticsContent() {
     };
   }, [daysFilter, areaFilter, categoryFilter, statusFilter, granularity, horizonDays, datasetMode]);
 
+  useEffect(() => {
+    if (isAdmin) window.dispatchEvent(new CustomEvent('ecobot:filters', { detail: currentFilters() }));
+  }, [isAdmin, currentFilters]);
+
   const fetchAnalytics = useCallback(
     async (silent = false) => {
+      if (silent && refreshingOverview.current) return;
+      const request = ++overviewRequest.current;
       if (!silent) {
+        scopeRequest.current += 1;
+        refreshingOverview.current = true;
         setLoading(true);
+        setData(null);
         setError(null);
         setNarrative(null);
+        setNarrativeLoading(false);
+        setNarrativeError(null);
+        setScenarioBusy(false);
+        scenarioEdited.current = false;
       }
       try {
         const res = await getAnalyticsOverview(currentFilters());
+        if (request !== overviewRequest.current) return;
         setData(res);
-        setScenarioResult(res.prescriptive.default_scenario);
-        setScenarioError(null);
-        setScenarioInput({
-          assumed_daily_resolution_capacity:
-            res.prescriptive.default_scenario.assumed_daily_resolution_capacity,
-          influx_adjustment_pct: res.prescriptive.default_scenario.influx_adjustment_pct,
-          backlog_focus_share_pct: res.prescriptive.default_scenario.backlog_focus_share_pct,
-          manual_daily_influx: null,
-        });
+        if (!silent || !scenarioEdited.current) {
+          setScenarioResult(res.prescriptive.default_scenario);
+          setScenarioError(null);
+          setScenarioInput({
+            assumed_daily_resolution_capacity:
+              res.prescriptive.default_scenario.assumed_daily_resolution_capacity,
+            influx_adjustment_pct: res.prescriptive.default_scenario.influx_adjustment_pct,
+            backlog_focus_share_pct: res.prescriptive.default_scenario.backlog_focus_share_pct,
+            manual_daily_influx: null,
+          });
+        }
       } catch (err: unknown) {
-        if (!silent) {
+        if (!silent && request === overviewRequest.current) {
           setError(err instanceof ApiClientError ? err.message : 'The analytics service did not respond. Try again.');
         }
       } finally {
-        if (!silent) setLoading(false);
+        if (!silent && request === overviewRequest.current) {
+          refreshingOverview.current = false;
+          setLoading(false);
+        }
       }
     },
     [currentFilters]
@@ -234,30 +259,34 @@ function AdminAnalyticsContent() {
 
   const handleRunScenario = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    const scope = scopeRequest.current;
     setScenarioBusy(true);
     setScenarioError(null);
     try {
       const res = await simulatePrescriptiveScenario(scenarioInput, currentFilters());
-      setScenarioResult(res);
+      if (scope === scopeRequest.current) setScenarioResult(res);
     } catch (err: unknown) {
-      setScenarioError(err instanceof Error ? err.message : 'Failed to run capacity scenario');
+      if (scope === scopeRequest.current) {
+        setScenarioError(err instanceof Error ? err.message : 'Failed to run capacity scenario');
+      }
     } finally {
-      setScenarioBusy(false);
+      if (scope === scopeRequest.current) setScenarioBusy(false);
     }
   };
 
   const handleGenerateNarrative = async () => {
+    const scope = scopeRequest.current;
     setNarrativeLoading(true);
     setNarrativeError(null);
     try {
       const res = await getReportNarrativeSummary(currentFilters());
-      setNarrative(res);
+      if (scope === scopeRequest.current) setNarrative(res);
     } catch (err: unknown) {
-      setNarrativeError(
-        err instanceof Error ? err.message : 'Failed to synthesize narrative summary'
-      );
+      if (scope === scopeRequest.current) {
+        setNarrativeError(err instanceof Error ? err.message : 'Failed to synthesize narrative summary');
+      }
     } finally {
-      setNarrativeLoading(false);
+      if (scope === scopeRequest.current) setNarrativeLoading(false);
     }
   };
 
@@ -282,6 +311,14 @@ function AdminAnalyticsContent() {
   const validation = data?.model_validation;
   const prescriptive = data?.prescriptive;
   const profile = data?.dataset_profile;
+  const scope = data?.filters;
+  const scopeLabel = scope && [
+    scope.days ? `Last ${scope.days} days` : 'All history',
+    scope.area_id ? areas.find(area => area.id === scope.area_id)?.name ?? `Area #${scope.area_id}` : 'All areas',
+    scope.category?.replaceAll('_', ' ') ?? 'All categories',
+    scope.status?.replaceAll('_', ' ') ?? 'All statuses',
+    scope.dataset_mode === 'all' ? 'All records' : `${scope.dataset_mode} only`,
+  ].join(' · ');
 
   const statusSlices: DoughnutSlice[] = (descriptive?.status_distribution || []).map((s) => ({
     label: s.status.replace(/_/g, ' '),
@@ -376,6 +413,16 @@ function AdminAnalyticsContent() {
                   {narrativeLoading ? 'Summarizing...' : 'Summarize Reports'}
                 </button>
               )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="inline-flex items-center rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
+                  onClick={() => window.dispatchEvent(new CustomEvent('ecobot:ask', { detail: currentFilters() }))}
+                >
+                  <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                  Ask EcoBot
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -434,7 +481,7 @@ function AdminAnalyticsContent() {
                 aria-label="Date Range Filter"
                 value={daysFilter}
                 onChange={(e) => setDaysFilter(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-800"
+                className="max-w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900"
               >
                 <option value="all">All Available History</option>
                 <option value="7">Last 7 Days</option>
@@ -446,7 +493,7 @@ function AdminAnalyticsContent() {
                 aria-label="Service Area Filter"
                 value={areaFilter}
                 onChange={(e) => setAreaFilter(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-800"
+                className="max-w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900"
               >
                 <option value="ALL">All Service Areas</option>
                 {areas.map((a) => (
@@ -460,7 +507,7 @@ function AdminAnalyticsContent() {
                 aria-label="Category Filter"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-800"
+                className="max-w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900"
               >
                 <option value="ALL">All Categories</option>
                 <option value="UNCOLLECTED_GARBAGE">Uncollected Garbage</option>
@@ -475,7 +522,7 @@ function AdminAnalyticsContent() {
                 aria-label="Status Filter"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-800"
+                className="max-w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900"
               >
                 <option value="ALL">All Statuses</option>
                 <option value="SUBMITTED">Submitted</option>
@@ -489,7 +536,7 @@ function AdminAnalyticsContent() {
                 aria-label="Aggregation Granularity"
                 value={granularity}
                 onChange={(e) => setGranularity(e.target.value as AnalyticsGranularity)}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-800"
+                className="max-w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900"
               >
                 <option value="daily">Daily Series</option>
                 <option value="weekly">Weekly Series</option>
@@ -499,7 +546,7 @@ function AdminAnalyticsContent() {
                 aria-label="Forecast Horizon"
                 value={horizonDays}
                 onChange={(e) => setHorizonDays(Number(e.target.value))}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-800"
+                className="max-w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900"
               >
                 <option value={7}>Horizon: 7 Days</option>
                 <option value={14}>Horizon: 14 Days</option>
@@ -510,9 +557,9 @@ function AdminAnalyticsContent() {
                 aria-label="Dataset Provenance Scope"
                 value={datasetMode}
                 onChange={(e) => setDatasetMode(e.target.value as DatasetMode)}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-800"
+                className="max-w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900"
               >
-                <option value="all">All Records (Mixed)</option>
+                <option value="all">All Records</option>
                 <option value="production">Production Only</option>
                 <option value="demo">Demo Synthetic Only</option>
               </select>
@@ -527,15 +574,68 @@ function AdminAnalyticsContent() {
                   : 'border-emerald-200/70 bg-emerald-50/60 text-emerald-900'
               }`}
             >
+              <p className="w-full text-sm font-semibold" aria-live="polite">{scopeLabel}</p>
               <span className="flex items-center gap-2 font-medium">
                 <Database className="h-3.5 w-3.5 flex-shrink-0" />
                 {profile.scope_notice}
               </span>
               <span className="font-mono text-[10px]">
-                Span: {profile.data_start_date ?? 'N/A'} → {profile.data_end_date ?? 'N/A'} ({profile.active_observation_days} active days
+                Report dates: {profile.data_start_date ?? 'N/A'} → {profile.data_end_date ?? 'N/A'} ({profile.active_observation_days} active days
                 {profile.aggregated_periods_count ? ` · ${profile.aggregated_periods_count} ${granularity} periods` : ''})
               </span>
             </div>
+          )}
+          {profile && (
+            <details className="mt-3 text-xs text-slate-600">
+              <summary className="cursor-pointer font-semibold text-slate-800">
+                How report KPIs are counted
+                {profile.source_rows != null && (
+                  <span className="ml-2 font-medium text-emerald-800">
+                    {profile.total_reports_in_scope.toLocaleString('en-US')} of {profile.source_rows.toLocaleString('en-US')} records included
+                  </span>
+                )}
+              </summary>
+              {profile.source_rows != null && (
+                <div className="mt-3 space-y-2 leading-relaxed">
+                  <p className="font-semibold text-slate-800">
+                    Excluded from this selection · {profile.excluded_duplicates} duplicates · {profile.excluded_invalid} incomplete or invalid · {profile.excluded_lifecycle} other archived or withdrawn
+                  </p>
+                  <p>
+                    We count only one copy when the resident, filing timestamp, report details, location,
+                    evidence, workflow state and dataset match exactly. Reports marked as duplicates are
+                    also excluded. Similar complaints filed separately stay in the count.
+                  </p>
+                  <p>
+                    Reports need a title, description, location, valid category and status, and a filing
+                    time that is not in the future. Missing or out-of-range coordinates affect map coverage
+                    only. Resolution times exclude completion dates before filing or in the future.
+                  </p>
+                </div>
+              )}
+              <p className="mt-2">
+                Total Reports counts eligible database records that match the selected dates (Philippine time),
+                area, category, status, and dataset. Administrative corrections remain in historical totals.
+              </p>
+              <p className="mt-2">
+                Resolution Rate divides resolved reports by those same eligible records. Open Backlog counts
+                active submitted, under-review, and in-progress reports within the selected scope.
+              </p>
+              <p className="mt-2">
+                The trend groups submissions by filing date and resolutions by completion date for the same
+                reports. The KPI uses current status. An incident completed outside the displayed dates
+                can count toward the KPI without appearing as a resolution in the chart.
+              </p>
+              <p className="mt-2">
+                Participation and points use date and dataset filters only. Forecasts exclude incomplete days
+                and boundary weeks. The latest report can predate today.
+              </p>
+              {Boolean(profile.unassigned_area_count) && (
+                <p className="mt-2 font-medium">
+                  Reports without an assigned area remain in overall totals ({profile.unassigned_area_count}).
+                  They are excluded when a specific service area is selected.
+                </p>
+              )}
+            </details>
           )}
         </div>
 
@@ -556,7 +656,7 @@ function AdminAnalyticsContent() {
         ) : null}
 
         {/* ==================== UNIFIED OVERVIEW ==================== */}
-        {(!loading || data) && activeTab === 'all' && (
+        {data && activeTab === 'all' && (
           <div className="space-y-6">
             {/* Concise 4-Card KPI Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -653,6 +753,10 @@ function AdminAnalyticsContent() {
                         projected reports ({predictive.forecast_horizon_days}d)
                       </span>
                     </div>
+                    <p className="text-xs text-slate-700">
+                      Based on complete periods through {profile?.observation_cutoff_date ?? predictive.training_period_end}.
+                      {profile?.contains_demo_data && ' Includes synthetic records. Use for demonstration only.'}
+                    </p>
                     <p className="text-xs font-mono text-slate-600">{predictive.coefficients?.equation}</p>
                     {hasLimitedReliability && (
                       <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
@@ -739,8 +843,11 @@ function AdminAnalyticsContent() {
                         Score {prescriptive.recommendations[0].priority_score}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-600 line-clamp-2">
+                    <p className="text-sm text-slate-800">
                       {prescriptive.recommendations[0].recommended_action}
+                    </p>
+                    <p className="text-xs leading-relaxed text-slate-600">
+                      {prescriptive.recommendations[0].supporting_evidence}
                     </p>
                   </div>
                 ) : (
@@ -752,14 +859,23 @@ function AdminAnalyticsContent() {
             {/* Historical Trend & Status Snapshot */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               <div className="lg:col-span-2 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
                     Historical Submitted vs Resolved Reports
                   </h2>
                   <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
                     <button
                       type="button"
+                      onClick={() => setTrendMode('bar')}
+                      aria-pressed={trendMode === 'bar'}
+                      className={`rounded-md px-2 py-1 ${trendMode === 'bar' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600'}`}
+                    >
+                      Period Counts
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setTrendMode('line')}
+                      aria-pressed={trendMode === 'line'}
                       className={`rounded-md px-2 py-1 ${trendMode === 'line' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600'}`}
                     >
                       Period Trend
@@ -767,6 +883,7 @@ function AdminAnalyticsContent() {
                     <button
                       type="button"
                       onClick={() => setTrendMode('area')}
+                      aria-pressed={trendMode === 'area'}
                       className={`rounded-md px-2 py-1 ${trendMode === 'area' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600'}`}
                     >
                       Cumulative
@@ -779,7 +896,9 @@ function AdminAnalyticsContent() {
                   granularity={granularity}
                 />
                 <p className="text-[11px] text-slate-500">
-                  Compares newly submitted reports against resolved cases per {granularity === 'weekly' ? 'week' : 'day'}. Sustained periods where submissions exceed resolutions grow the open backlog.
+                  {trendMode === 'area'
+                    ? 'Shows accumulated submissions and resolutions across the selected periods.'
+                    : `Compares newly submitted reports against resolved cases per ${granularity === 'weekly' ? 'week' : 'day'}.`}
                 </p>
               </div>
 
@@ -810,13 +929,13 @@ function AdminAnalyticsContent() {
                     className={`rounded-xl border p-4 space-y-1.5 ${INSIGHT_BADGES[ins.level] || INSIGHT_BADGES.NEUTRAL}`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold">{ins.title}</h3>
+                      <h3 className="text-sm font-bold">{ins.title}</h3>
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/70">
                         {ins.level}
                       </span>
                     </div>
-                    <p className="text-[11px] opacity-90">{ins.observation}</p>
-                    <p className="text-[11px] font-semibold">Action: {ins.recommendation}</p>
+                    <p className="text-sm leading-relaxed">{ins.observation}</p>
+                    <p className="text-sm font-semibold leading-relaxed">{ins.recommendation}</p>
                   </div>
                 ))}
               </div>
@@ -825,17 +944,17 @@ function AdminAnalyticsContent() {
         )}
 
         {/* ==================== DESCRIPTIVE ANALYTICS ==================== */}
-        {activeTab === 'descriptive' && (
+        {data && activeTab === 'descriptive' && (
           <div className="space-y-6">
             {/* Trend Line & Cumulative Area Charts */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                  Submitted vs Resolved Trajectory ({granularity})
+                  Submitted vs Resolved by Period ({granularity})
                 </h2>
                 <DualTrendChart
                   data={descriptive?.historical_trend_series || []}
-                  mode="line"
+                  mode="bar"
                   granularity={granularity}
                 />
                 <p className="text-[11px] text-slate-500">
@@ -892,7 +1011,7 @@ function AdminAnalyticsContent() {
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
                     Reports by Service Area (Reporting Hotspots)
                   </h2>
-                  {descriptive?.area_hotspots[0] && (
+                  {!scope?.area_id && descriptive?.area_hotspots[0]?.area_id != null && (
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                         SEVERITY_BADGES[descriptive.area_hotspots[0].severity_level]?.cls
@@ -942,7 +1061,7 @@ function AdminAnalyticsContent() {
                               ? 'bg-amber-500'
                               : 'bg-emerald-600'
                           }`}
-                          style={{ width: `${Math.min(100, Math.max(b.count > 0 ? 5 : 0, b.percentage))}%` }}
+                          style={{ width: `${b.percentage}%` }}
                         />
                       </div>
                     </div>
@@ -954,7 +1073,7 @@ function AdminAnalyticsContent() {
               </div>
             </div>
 
-            {/* Day of Week Heatmap + Geographic Clusters */}
+            {/* Day of Week Heatmap + Geographic Coverage */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-4">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
@@ -977,26 +1096,16 @@ function AdminAnalyticsContent() {
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                    Geographic Spatial Distribution (Aggregated Clusters)
+                    Incident Coordinate Coverage
                   </h2>
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] font-mono text-slate-500">
                       Coverage: {descriptive?.geographic_summary?.coverage_pct ?? 0}%
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowGeoDetail((v) => !v)}
-                      className="text-[11px] font-bold text-emerald-700 hover:underline"
-                    >
-                      {showGeoDetail ? 'Hide Map Plot' : 'Show Map Plot'}
-                    </button>
                   </div>
                 </div>
-                {showGeoDetail && (
-                  <GeographicScatterPlot summary={descriptive?.geographic_summary} />
-                )}
                 <p className="text-[11px] text-slate-500">
-                  Coordinates are rounded (~110m clusters) to avoid exposing resident-identifying pins. {profile?.contains_demo_data ? 'Synthetic coordinates reflect seeded demonstration geometry, not real barangay incidents.' : ''}
+                  {descriptive?.geographic_summary?.note}
                 </p>
               </div>
             </div>
@@ -1006,17 +1115,17 @@ function AdminAnalyticsContent() {
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900 flex items-center gap-1.5">
                   <MapPin className="h-4 w-4 text-emerald-700" />
-                  Frequently Reported Locations (Top 10)
+                  Frequently Reported Streets and Subdivisions (Top 10)
                 </h2>
                 {!descriptive?.top_locations.length ? (
-                  <p className="text-xs text-slate-500 py-4 text-center">No location entries recorded.</p>
+                  <p className="text-xs text-slate-500 py-4 text-center">No standardized locations in this scope.</p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-600">
                         <tr>
                           <th className="px-2.5 py-2 text-center">#</th>
-                          <th className="px-3 py-2">Location Description</th>
+                          <th className="px-3 py-2">Street or Subdivision</th>
                           <th className="px-3 py-2">Service Area</th>
                           <th className="px-3 py-2 text-right">Total</th>
                           <th className="px-3 py-2 text-right">Open</th>
@@ -1127,7 +1236,7 @@ function AdminAnalyticsContent() {
         )}
 
         {/* ==================== PREDICTIVE ANALYTICS ==================== */}
-        {activeTab === 'predictive' && (
+        {data && activeTab === 'predictive' && (
           <div className="space-y-6">
             <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -1331,7 +1440,7 @@ function AdminAnalyticsContent() {
         )}
 
         {/* ==================== MODEL VALIDATION ==================== */}
-        {activeTab === 'validation' && (
+        {data && activeTab === 'validation' && (
           <div className="space-y-6">
             <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -1516,7 +1625,7 @@ function AdminAnalyticsContent() {
         )}
 
         {/* ==================== PRESCRIPTIVE ANALYTICS ==================== */}
-        {activeTab === 'prescriptive' && (
+        {data && activeTab === 'prescriptive' && (
           <div className="space-y-6">
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs text-emerald-950">
               <strong>Advisory Authority Notice:</strong> {prescriptive?.authority_notice}
@@ -1610,7 +1719,7 @@ function AdminAnalyticsContent() {
                     step={0.5}
                     value={scenarioInput.assumed_daily_resolution_capacity}
                     onChange={(e) =>
-                      setScenarioInput((p) => ({
+                      editScenario((p) => ({
                         ...p,
                         assumed_daily_resolution_capacity: Number(e.target.value) || 0.5,
                       }))
@@ -1639,7 +1748,7 @@ function AdminAnalyticsContent() {
                     }
                     value={scenarioInput.manual_daily_influx ?? ''}
                     onChange={(e) =>
-                      setScenarioInput((p) => ({
+                      editScenario((p) => ({
                         ...p,
                         manual_daily_influx: e.target.value === '' ? null : Number(e.target.value),
                       }))
@@ -1664,7 +1773,7 @@ function AdminAnalyticsContent() {
                     step={5}
                     value={scenarioInput.influx_adjustment_pct}
                     onChange={(e) =>
-                      setScenarioInput((p) => ({
+                      editScenario((p) => ({
                         ...p,
                         influx_adjustment_pct: Number(e.target.value),
                       }))

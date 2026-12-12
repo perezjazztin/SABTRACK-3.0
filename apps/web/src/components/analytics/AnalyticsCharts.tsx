@@ -31,21 +31,20 @@ function niceMax(val: number, fallback = 5): number {
 }
 
 /* ------------------------------------------------------------------ */
-/* 1. Historical Line & Cumulative Area Charts                         */
+/* 1. Historical Bar, Line & Cumulative Area Charts                   */
 /* ------------------------------------------------------------------ */
 export function DualTrendChart({
   data,
   mode = 'line',
-  unitLabel = 'Reports',
   granularity = 'daily',
 }: {
   data: TrendDataPoint[];
-  mode?: 'line' | 'area';
-  unitLabel?: string;
+  mode?: 'bar' | 'line' | 'area';
   granularity?: 'daily' | 'weekly';
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [showMaOverlay, setShowMaOverlay] = useState(false);
+  const [showValues, setShowValues] = useState(false);
 
   if (!data || data.length === 0) {
     return (
@@ -78,9 +77,16 @@ export function DualTrendChart({
     return slice.reduce((acc, v) => acc + v, 0) / slice.length;
   });
 
-  const yMax = niceMax(Math.max(...seriesA, ...seriesB, 1));
+  const largestCount = Math.max(...seriesA, ...seriesB, 1);
+  const tickStep = niceMax(Math.ceil(largestCount / 4));
+  const tickCount = Math.ceil(largestCount / tickStep);
+  const yMax = tickStep * tickCount;
+  const periodWidth = innerW / data.length;
+  const barWidth = Math.min(24, periodWidth * 0.35);
   const xAt = (idx: number) =>
-    data.length === 1 ? padL + innerW / 2 : padL + (idx / (data.length - 1)) * innerW;
+    mode === 'bar' || data.length === 1
+      ? padL + (idx + 0.5) * periodWidth
+      : padL + (idx / (data.length - 1)) * innerW;
   const yAt = (val: number) => padT + innerH - (val / yMax) * innerH;
 
   const pathA = seriesA
@@ -102,8 +108,14 @@ export function DualTrendChart({
       ? `${pathB} L ${xAt(data.length - 1).toFixed(1)} ${(padT + innerH).toFixed(1)} L ${xAt(0).toFixed(1)} ${(padT + innerH).toFixed(1)} Z`
       : '';
 
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(yMax * f * 10) / 10);
-  const labelStride = Math.max(1, Math.ceil(data.length / 7));
+  const yTicks = Array.from({ length: tickCount + 1 }, (_, index) => index * tickStep);
+  const dateTickCount = Math.min(6, data.length - 1);
+  const dateTicks = new Set(Array.from({ length: dateTickCount + 1 }, (_, index) =>
+    Math.round(index * (data.length - 1) / Math.max(1, dateTickCount))
+  ));
+  const submittedLabel = mode === 'area' ? 'Cumulative Submitted' : 'Submitted Reports';
+  const resolvedLabel = mode === 'area' ? 'Cumulative Resolved' : 'Resolved Reports';
+  const periodLabel = granularity === 'weekly' ? 'ISO week starting (PHT)' : 'Report date (PHT)';
   const activePoint = hoverIdx !== null ? data[hoverIdx] : null;
 
   return (
@@ -112,11 +124,11 @@ export function DualTrendChart({
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
             <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
-            {mode === 'area' ? 'Cumulative Submitted' : 'Submitted Reports'}
+            {submittedLabel}
           </span>
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
-            {mode === 'area' ? 'Cumulative Resolved' : 'Resolved Reports'}
+            {resolvedLabel}
           </span>
           {mode === 'line' && (
             <label className="inline-flex items-center gap-1.5 font-semibold text-amber-800 cursor-pointer select-none">
@@ -137,138 +149,167 @@ export function DualTrendChart({
                   ? `${activePoint.cumulative_submitted} cum. submitted / ${activePoint.cumulative_resolved} cum. resolved`
                   : `${activePoint.submitted_count} submitted / ${activePoint.resolved_count} resolved`
               }`
-            : `Unit: ${unitLabel} · Hover or focus points to inspect`}
+            : 'Hover or focus a period to see its counts.'}
         </span>
       </div>
 
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-auto overflow-visible select-none"
-        role="img"
-        aria-label={mode === 'area' ? 'Cumulative reports and resolutions chart' : 'Historical report trend chart'}
-      >
-        <text
-          x={12}
-          y={padT + innerH / 2}
-          transform={`rotate(-90 12 ${padT + innerH / 2})`}
-          textAnchor="middle"
-          className="fill-slate-500 text-[9px] font-semibold"
+      <div className="overflow-x-auto">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="h-auto w-full min-w-[400px] select-none"
+          role="img"
+          aria-label={mode === 'bar' ? 'Submitted and resolved reports by period, grouped bar chart' :
+            mode === 'area' ? 'Cumulative reports and resolutions chart' : 'Historical report trend chart'}
         >
-          Report Count
-        </text>
-        <text
-          x={padL + innerW / 2}
-          y={height - 4}
-          textAnchor="middle"
-          className="fill-slate-500 text-[9px] font-semibold"
-        >
-          Observation Period ({granularity === 'weekly' ? 'ISO Week Start' : 'Calendar Day, PHT'})
-        </text>
+          <text
+            x={12}
+            y={padT + innerH / 2}
+            transform={`rotate(-90 12 ${padT + innerH / 2})`}
+            textAnchor="middle"
+            className="fill-slate-500 text-[9px] font-semibold"
+          >
+            Report Count
+          </text>
+          <text
+            x={padL + innerW / 2}
+            y={height - 4}
+            textAnchor="middle"
+            className="fill-slate-500 text-[9px] font-semibold"
+          >
+            {periodLabel}
+          </text>
 
-        {/* Horizontal Gridlines & Y-axis labels */}
-        {yTicks.map((tick, idx) => {
-          const y = yAt(tick);
-          return (
-            <g key={idx}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={width - padR}
-                y2={y}
-                stroke="#e2e8f0"
-                strokeDasharray="3 3"
-              />
-              <text
-                x={padL - 8}
-                y={y + 3}
-                textAnchor="end"
-                className="fill-slate-400 font-mono text-[10px]"
-              >
-                {Number.isInteger(tick) ? tick : tick.toFixed(1)}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Area fills */}
-        {mode === 'area' && (
-          <>
-            <path d={areaA} fill="rgba(244,63,94,0.12)" />
-            <path d={areaB} fill="rgba(16,185,129,0.18)" />
-          </>
-        )}
-
-        {/* Lines */}
-        <path d={pathA} fill="none" stroke="#f43f5e" strokeWidth="2.0" strokeLinecap="round" />
-        <path d={pathB} fill="none" stroke="#059669" strokeWidth="2.2" strokeLinecap="round" />
-        {mode === 'line' && showMaOverlay && (
-          <path d={pathMa} fill="none" stroke="#d97706" strokeWidth="2.0" strokeDasharray="4 3" />
-        )}
-
-        {/* Interactive points + X-axis labels */}
-        {data.map((d, i) => {
-          const cx = xAt(i);
-          const cyA = yAt(seriesA[i]);
-          const cyB = yAt(seriesB[i]);
-          const isHovered = hoverIdx === i;
-          const showTick = i % labelStride === 0 || i === data.length - 1;
-
-          return (
-            <g key={d.date}>
-              {showTick && (
-                <text
-                  x={cx}
-                  y={height - 20}
-                  textAnchor="middle"
-                  className="fill-slate-400 font-mono text-[9px]"
-                >
-                  {shortDate(d.date)}
-                </text>
-              )}
-              {isHovered && (
+          {/* Horizontal Gridlines & Y-axis labels */}
+          {yTicks.map((tick, idx) => {
+            const y = yAt(tick);
+            return (
+              <g key={idx}>
                 <line
-                  x1={cx}
-                  y1={padT}
-                  x2={cx}
-                  y2={padT + innerH}
-                  stroke="#94a3b8"
-                  strokeDasharray="2 2"
+                  x1={padL}
+                  y1={y}
+                  x2={width - padR}
+                  y2={y}
+                  stroke="#e2e8f0"
+                  strokeDasharray="3 3"
                 />
-              )}
-              <circle
-                cx={cx}
-                cy={cyA}
-                r={isHovered ? 4.5 : data.length <= 35 ? 2.5 : 0}
-                fill="#f43f5e"
-                stroke="#ffffff"
-                strokeWidth="1.5"
-              />
-              <circle
-                cx={cx}
-                cy={cyB}
-                r={isHovered ? 4.5 : data.length <= 35 ? 2.5 : 0}
-                fill="#059669"
-                stroke="#ffffff"
-                strokeWidth="1.5"
-              />
-              <rect
-                x={cx - Math.max(8, innerW / Math.max(1, data.length) / 2)}
-                y={padT}
-                width={Math.max(16, innerW / Math.max(1, data.length))}
-                height={innerH}
-                fill="transparent"
-                tabIndex={0}
-                aria-label={`${d.date}: ${seriesA[i]} submitted, ${seriesB[i]} resolved`}
-                onMouseEnter={() => setHoverIdx(i)}
-                onMouseLeave={() => setHoverIdx(null)}
-                onFocus={() => setHoverIdx(i)}
-                onBlur={() => setHoverIdx(null)}
-                className="outline-none cursor-pointer"
-              />
-            </g>
-          );
-        })}
-      </svg>
+                <text
+                  x={padL - 8}
+                  y={y + 3}
+                  textAnchor="end"
+                  className="fill-slate-600 font-mono text-[11px]"
+                >
+                  {tick}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Area fills */}
+          {mode === 'area' && (
+            <>
+              <path d={areaA} fill="rgba(244,63,94,0.12)" />
+              <path d={areaB} fill="rgba(16,185,129,0.18)" />
+            </>
+          )}
+
+          {/* Lines */}
+          {mode !== 'bar' && (
+            <>
+              <path d={pathA} fill="none" stroke="#f43f5e" strokeWidth="2.0" strokeLinecap="round" />
+              <path d={pathB} fill="none" stroke="#059669" strokeWidth="2.2" strokeLinecap="round" />
+            </>
+          )}
+          {mode === 'line' && showMaOverlay && (
+            <path d={pathMa} fill="none" stroke="#d97706" strokeWidth="2.0" strokeDasharray="4 3" />
+          )}
+
+          {/* Interactive points + X-axis labels */}
+          {data.map((d, i) => {
+            const cx = xAt(i);
+            const cyA = yAt(seriesA[i]);
+            const cyB = yAt(seriesB[i]);
+            const isHovered = hoverIdx === i;
+            const showTick = dateTicks.has(i);
+
+            return (
+              <g key={d.date}>
+                {showTick && (
+                  <text
+                    x={cx}
+                    y={height - 20}
+                    textAnchor="middle"
+                    className="fill-slate-600 font-mono text-[11px]"
+                  >
+                    {shortDate(d.date)}
+                  </text>
+                )}
+                {isHovered && (
+                  <line
+                    x1={cx}
+                    y1={padT}
+                    x2={cx}
+                    y2={padT + innerH}
+                    stroke="#94a3b8"
+                    strokeDasharray="2 2"
+                  />
+                )}
+                {mode === 'bar' ? (
+                  <>
+                    <rect x={cx - barWidth * 1.1} y={cyA} width={barWidth} height={yAt(0) - cyA} fill="#f43f5e" />
+                    <rect x={cx + barWidth * 0.1} y={cyB} width={barWidth} height={yAt(0) - cyB} fill="#059669" />
+                  </>
+                ) : (
+                  <>
+                    <circle cx={cx} cy={cyA} r={isHovered ? 4.5 : data.length <= 35 ? 2.5 : 0}
+                      fill="#f43f5e" stroke="#ffffff" strokeWidth="1.5" />
+                    <circle cx={cx} cy={cyB} r={isHovered ? 4.5 : data.length <= 35 ? 2.5 : 0}
+                      fill="#059669" stroke="#ffffff" strokeWidth="1.5" />
+                  </>
+                )}
+                <rect
+                  x={cx - periodWidth / 2}
+                  y={padT}
+                  width={periodWidth}
+                  height={innerH}
+                  fill="transparent"
+                  tabIndex={0}
+                  aria-label={`${d.date}: ${seriesA[i]} submitted, ${seriesB[i]} resolved`}
+                  onMouseEnter={() => setHoverIdx(i)}
+                  onMouseLeave={() => setHoverIdx(null)}
+                  onFocus={() => setHoverIdx(i)}
+                  onBlur={() => setHoverIdx(null)}
+                  className="outline-none cursor-pointer"
+                />
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      <details className="rounded-lg border border-slate-200 p-2 text-xs" onToggle={(event) => setShowValues(event.currentTarget.open)}>
+        <summary className="cursor-pointer font-semibold text-slate-800">View exact report counts</summary>
+        {showValues && (
+          <div className="mt-2 max-h-64 overflow-auto">
+            <table aria-label="Exact report counts by period" className="w-full text-left tabular-nums">
+              <thead className="sticky top-0 bg-slate-100 text-slate-700">
+                <tr>
+                  <th scope="col" className="px-2 py-1.5">{periodLabel}</th>
+                  <th scope="col" className="px-2 py-1.5 text-right">{submittedLabel}</th>
+                  <th scope="col" className="px-2 py-1.5 text-right">{resolvedLabel}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-slate-700">
+                {data.map((point, index) => (
+                  <tr key={point.date}>
+                    <th scope="row" className="whitespace-nowrap px-2 py-1.5 font-medium">{point.date}</th>
+                    <td className="px-2 py-1.5 text-right">{seriesA[index]}</td>
+                    <td className="px-2 py-1.5 text-right">{seriesB[index]}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </details>
     </div>
   );
 }
@@ -320,7 +361,7 @@ export function DoughnutChart({
   const hovered = hoverIdx !== null ? segments[hoverIdx] : null;
 
   return (
-    <div className="flex flex-col sm:flex-row items-center gap-5">
+    <div className="flex flex-col sm:flex-row lg:flex-col 2xl:flex-row items-center gap-5">
       <div className="relative h-40 w-40 flex-shrink-0">
         <svg viewBox="0 0 140 140" className="h-full w-full -rotate-90" role="img" aria-label={centerLabel}>
           <circle
@@ -376,9 +417,9 @@ export function DoughnutChart({
                 className="h-2.5 w-2.5 rounded-full flex-shrink-0"
                 style={{ backgroundColor: seg.color }}
               />
-              <span className="truncate font-semibold text-slate-700">{seg.label}</span>
+              <span className="break-words text-xs font-semibold text-slate-800">{seg.label}</span>
             </span>
-            <span className="font-mono text-[11px] font-bold text-slate-600 flex-shrink-0">
+            <span className="font-mono text-xs font-bold text-slate-700 flex-shrink-0">
               {seg.value} ({seg.pct.toFixed(1)}%)
             </span>
           </li>
@@ -432,7 +473,7 @@ export function HorizontalCategoryBarChart({ categories }: { categories: Categor
                 className={`h-full rounded-full transition-all duration-300 ${
                   isTop ? 'bg-[#0b5d3f]' : 'bg-emerald-500/85'
                 }`}
-                style={{ width: `${Math.max(cat.count > 0 ? 4 : 0, barPct)}%` }}
+                style={{ width: `${barPct}%` }}
                 title={`${label}: ${cat.count} reports (${cat.percentage}%)`}
               />
             </div>
@@ -490,7 +531,7 @@ export function StackedAreaBarChart({ areas }: { areas: AreaHotspotItem[] }) {
               <div className="h-3.5 w-full rounded-full bg-slate-100 overflow-hidden">
                 <div
                   className="flex h-full overflow-hidden rounded-full transition-all duration-300"
-                  style={{ width: `${Math.max(4, barScale)}%` }}
+                  style={{ width: `${barScale}%` }}
                 >
                   {resPct > 0 && (
                     <div
@@ -1026,7 +1067,7 @@ export function ResidualsBarChart({ points }: { points: ValidationPoint[] }) {
   const absMax = niceMax(Math.max(...points.map((p) => Math.abs(p.residual)), 1), 2);
   const zeroY = padT + innerH / 2;
   const scaleY = (v: number) => zeroY - (v / absMax) * (innerH / 2);
-  const barW = Math.max(2, (innerW / points.length) * 0.72);
+  const barW = (innerW / points.length) * 0.72;
   const xAt = (i: number) => padL + ((i + 0.5) / points.length) * innerW;
 
   return (
@@ -1058,7 +1099,7 @@ export function ResidualsBarChart({ points }: { points: ValidationPoint[] }) {
         {points.map((p, i) => {
           const yVal = scaleY(p.residual);
           const rectY = p.residual >= 0 ? yVal : zeroY;
-          const rectH = Math.max(1.5, Math.abs(yVal - zeroY));
+          const rectH = Math.abs(yVal - zeroY);
           const color = p.split === 'TEST' ? '#0284c7' : '#94a3b8';
 
           return (

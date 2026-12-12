@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import time
@@ -16,9 +17,7 @@ from app.modules.chatbot.upcycling_library import (
     find_matching_upcycling_project,
     CURATED_UPCYCLING_PROJECTS,
 )
-from app.modules.identity.models import User
-from app.modules.schedules.models import Schedule, ScheduleAdvisory
-from app.modules.areas.models import Area
+from app.modules.public_services.service import public_collection_schedules
 
 logger = logging.getLogger(__name__)
 
@@ -273,33 +272,26 @@ def _has_unsafe_llm_output(reply_text: str) -> bool:
 
 # Assembles live purok pickup timetables and advisories as contextual grounding text for Gemini AI.
 def get_schedule_context(db: Session, area_id: Optional[int] = None) -> str:
-    """Fetch live collection schedule rules from database for grounding."""
+    """Use only the public schedule projection, including for anonymous chats."""
     try:
-        query = db.query(Schedule, Area).join(Area, Schedule.area_id == Area.id).filter(Schedule.is_active == True)
-        if area_id:
-            query = query.filter(Schedule.area_id == area_id)
-        
-        results = query.all()
-        if not results:
-            return "Official Barangay Sabang Schedule: Biodegradable on Mon/Wed/Fri 06:00 AM - 09:00 AM. Non-Biodegradable on Tue/Sat 06:00 AM - 09:00 AM. Recyclables on Wed 08:00 AM."
-        
-        lines = []
-        for sched, area in results:
-            lines.append(f"- {area.name}: {sched.day_of_week.value} ({sched.waste_type.value}) {sched.start_time} - {sched.end_time}. Notes: {sched.notes or 'None'}")
-        
-        # Check active advisories
-        advisories = db.query(ScheduleAdvisory).filter(ScheduleAdvisory.is_active == True).all()
-        if advisories:
-            lines.append("Active Delay Advisories:")
-            for adv in advisories:
-                lines.append(f"  * {adv.title}: {adv.message} (Effective: {adv.effective_date})")
-                
-        return "\n".join(lines)
-    except Exception as e:
-        logger.warning(f"Could not load schedule context from DB: {e}")
-        return "Schedules: Biodegradables (Green Bag) Mon/Wed/Fri; Non-Bio (Black Bag) Tue/Sat; Recyclables (Clear/White) Wed."
+        data = public_collection_schedules(db)
+    except Exception:
+        logger.exception("Could not load public collection schedules")
+        return "Collection schedules are temporarily unavailable."
+    lines = [
+        f"- {slot.area_name}: {slot.day_of_week.value} ({slot.waste_type.value}) "
+        f"{slot.start_time} - {slot.end_time}"
+        for slot in data.schedules if area_id is None or slot.area_id == area_id
+    ]
+    if not lines:
+        lines.append("No public collection schedule is available for this area.")
+    for notice in data.advisories:
+        if area_id is None or notice.area_id in (None, area_id):
+            lines.append(f"{notice.area_name or 'All areas'} — {notice.effective_date}: "
+                         f"{notice.title} — {notice.message}")
+    return "\n".join(lines)
 
-# Retrieves list of Gemini API keys supporting multiple keys for round-robin quota rotation.
+
 def get_api_keys() -> List[str]:
     """Retrieve configured Gemini API keys (supports comma-separated list for rotation)."""
     from app.core.config import settings
@@ -387,7 +379,9 @@ def query_ecobot(req: ChatQueryRequest, db: Session) -> ChatQueryResponse:
             ],
         )
     has_history = bool(req.history and len(req.history) > 0)
-    cache_key = f"{req.area_id or 'all'}:{clean_message.lower()}"
+    sched_context = get_schedule_context(db, req.area_id)
+    schedule_version = hashlib.sha256(sched_context.encode()).hexdigest()
+    cache_key = f"{schedule_version}:{req.area_id or 'all'}:{clean_message.lower()}"
     now = time.time()
 
     # 1. Check 24-hr In-Memory Cache (only for standalone queries without prior turn context)
@@ -399,7 +393,6 @@ def query_ecobot(req: ChatQueryRequest, db: Session) -> ChatQueryResponse:
             return res
 
     # 2. Prepare Context (Barangay Schedule Context & Upcycling Match across conversation)
-    sched_context = get_schedule_context(db, req.area_id)
     # DEFAULT STATE IS NONE: Only trigger a DIY Blueprint when the current message explicitly asks how to make/build/upcycle
     user_history_text = " ".join(
         (t.get("content") or t.get("text") or "")
@@ -450,7 +443,7 @@ def query_ecobot(req: ChatQueryRequest, db: Session) -> ChatQueryResponse:
                     "  - Status Pipeline: Submitted -> Under Review -> Dispatched -> Resolved.\n"
                     "  - Incentives: Residents earn SAB-Points for verified incident reports.\n"
                     "• Collection Schedules Tab:\n"
-                    "  - Real-time tracking and schedule viewer for designated Puroks (Purok 1 through 7).\n"
+                    "  - Use only the current public schedule below. Never infer missing pickup times from history or web results.\n"
                     "  - Shows assigned collection days and truck arrival windows for Biodegradable, Recyclable, and Residual waste.\n"
                     f"  - Official Schedule Data:\n{sched_context}\n"
                     "• Awareness Hub:\n"
@@ -636,7 +629,8 @@ def query_ecobot(req: ChatQueryRequest, db: Session) -> ChatQueryResponse:
                             suggested_prompts=suggested_prompts,
                         )
 
-                        _CACHE[cache_key] = (now, response_obj.model_dump())
+                        if not has_history:
+                            _CACHE[cache_key] = (now, response_obj.model_dump())
                         return response_obj
             except Exception as ex:
                 logger.warning(f"Gemini API invocation attempt failed: {ex}")
@@ -814,12 +808,6 @@ def query_ecobot(req: ChatQueryRequest, db: Session) -> ChatQueryResponse:
             f"• **Recyclable / Mareresiklo (White/Clear Bag):** Bote, karton, lata, malinis na plastic containers.\n\n"
             f"Maaari rin ninyong iulat ang anumang naantalang hakot sa pamamagitan ng SABTRACK Incident Reports desk.\n\nMay kailangan ka pa bang malaman tungkol sa waste segregation o iskedyul sa inyong Purok?"
         )
-        if has_legal_reference_intent(lower_msg):
-            citations.append(SourceCitation(
-                title="Barangay Sabang Solid Waste Management Timetable 2026",
-                url="https://lipa.gov.ph",
-                snippet="Official approved recurring garbage route schedules for Lipa City."
-            ))
     elif is_off_topic:
         fallback_reply = (
             "Ako si EcoBot, ang digital assistant para sa kalinisan at waste management ng Barangay Sabang.\n\n"
@@ -855,5 +843,6 @@ def query_ecobot(req: ChatQueryRequest, db: Session) -> ChatQueryResponse:
         suggested_prompts=suggested_prompts,
     )
 
-    _CACHE[cache_key] = (now, response_obj.model_dump())
+    if not has_history:
+        _CACHE[cache_key] = (now, response_obj.model_dump())
     return response_obj

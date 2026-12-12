@@ -232,6 +232,7 @@ def register(
         db,
         payload.area_id,
         payload.residential_location,
+        sector_code=payload.sector_code,
     )
 
     new_user = User(
@@ -892,6 +893,7 @@ def update_residential_location(
         db,
         payload.area_id,
         payload.residential_location,
+        sector_code=payload.sector_code,
     )
     current_user.area_id = resolved_area_id
     current_user.residential_location = canonical_residential_location

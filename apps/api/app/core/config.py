@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     # PostgreSQL Database URL using modern psycopg 3.x driver
     DATABASE_URL: str = Field(
-        default="postgresql+psycopg://postgres:postgres@localhost:5432/sabtrack_dev",
+        default="postgresql+psycopg://postgres@localhost:5432/sabtrack_dev",
         description="PostgreSQL connection string"
     )
 

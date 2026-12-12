@@ -176,6 +176,18 @@ Optional deterministic seeder environment variables (also configurable via CLI f
 - `SEED_RANDOM_SEED` — fixes the PRNG seed (default: `20261202`).
 - `SEED_REFERENCE_DATE` — fixes the UTC reference date (`YYYY-MM-DD` or ISO-8601 datetime) so teammates generate byte-for-byte identical historical timelines.
 
+For the optional Docker Compose setup, set `POSTGRES_PASSWORD` in a local `.env` at the repository root or in your shell before running Compose. Use a URL-safe password because Compose also inserts it into the API's database URL. If the Compose database volume already exists, use its current password or change that password in PostgreSQL before updating the local setting.
+
+#### Source submission
+
+After committing the reviewed submission changes, export the commit from the repository root:
+
+```sh
+git archive --format=zip --prefix=SABTRACK-3.0/ --output=../SABTRACK-3.0-submission.zip HEAD
+```
+
+Review the ZIP contents and scan the source and Git history for secrets before submitting. The source package includes the placeholder environment template. Keep real environment files, credentials, database dumps, and local uploads outside the package. Set required secrets locally or in the deployment provider's backend environment.
+
 ### 2. Initialize, Migrate, and Seed in One Step
 
 ```cmd

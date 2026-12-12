@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta, timezone
+from sqlalchemy import text
 from starlette.testclient import TestClient
 
 from app.core.config import settings
@@ -27,6 +28,43 @@ def _login(client: TestClient, email: str, password: str = "TestSecretPassword12
     assert res.status_code == 200
     data = res.json()
     return data["csrf_token"], res.cookies.get(settings.SESSION_COOKIE_NAME)
+
+
+def test_overview_refresh_matches_sql_after_new_report(client, db_session):
+    _, admin_cookie = _login(client, "admin@sabtrack.test")
+    scope = {"dataset_mode": "production", "category": "ILLEGAL_DUMPING", "status": "SUBMITTED"}
+    cookies = {settings.SESSION_COOKIE_NAME: admin_cookie}
+    before = client.get("/api/v1/analytics/overview", params=scope, cookies=cookies)
+    assert before.status_code == 200
+
+    resident_csrf, resident_cookie = _login(client, "resident@sabtrack.test")
+    created = client.post(
+        "/api/v1/reports",
+        headers={"x-csrf-token": resident_csrf},
+        cookies={settings.SESSION_COOKIE_NAME: resident_cookie},
+        json={
+            "category": "ILLEGAL_DUMPING",
+            "title": "Dumped bags near the public road",
+            "description": "Several waste bags were left on the road this morning.",
+            "incident_location": "General Luna St.",
+            "location_text": "Beside the public waiting shed",
+            "photo_url": "/api/v1/uploads/demo-analytics-report.jpg",
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    refreshed = client.get("/api/v1/analytics/overview", params=scope, cookies=cookies)
+    assert refreshed.status_code == 200
+    report_count = db_session.scalar(text("""
+        SELECT COUNT(*) FROM reports
+        WHERE is_demo_data = FALSE AND category = 'ILLEGAL_DUMPING' AND status = 'SUBMITTED'
+          AND (disposition IS NULL OR
+               (disposition = 'ARCHIVED' AND disposition_reason = 'ADMINISTRATIVE_CORRECTION'))
+    """))
+    result = refreshed.json()
+    assert result["total_reports"] == before.json()["total_reports"] + 1 == report_count
+    assert sum(point["submitted_count"] for point in result["descriptive"]["historical_trend_series"]) == report_count
+    assert "Beside the public waiting shed" not in refreshed.text
 
 
 def test_analytics_rbac_and_empty_state_handling(client: TestClient):
@@ -88,6 +126,9 @@ def test_descriptive_aggregations_filters_and_insufficient_data_suppression(clie
         title="Uncollected sacks",
         description="Left on curb",
         location_text="Waiting Shed P1",
+        incident_location="Centro",
+        latitude=13.951234,
+        longitude=121.161234,
         status=ReportStatus.SUBMITTED,
         is_demo_data=False,
         created_at=now - timedelta(days=10),
@@ -99,6 +140,9 @@ def test_descriptive_aggregations_filters_and_insufficient_data_suppression(clie
         title="Overflowing corner",
         description="Bins full",
         location_text="Waiting Shed P1",
+        incident_location="Centro",
+        latitude=999,
+        longitude=121.16,
         status=ReportStatus.IN_PROGRESS,
         is_demo_data=False,
         created_at=now - timedelta(days=4),
@@ -209,8 +253,12 @@ def test_descriptive_aggregations_filters_and_insufficient_data_suppression(clie
     assert data_prod["resolved_reports"] == 1
     assert data_prod["resolution_rate_pct"] == 33.3
     assert data_prod["resolution_performance"]["avg_resolution_days"] == 2.0
-    assert data_prod["descriptive"]["top_locations"][0]["location_text"] == "Waiting Shed P1"
+    assert data_prod["descriptive"]["top_locations"][0]["location_text"] == "Centro"
     assert data_prod["descriptive"]["top_locations"][0]["count"] == 2
+    assert "Waiting Shed P1" not in res_prod.text
+    assert "Market Road" not in res_prod.text
+    assert data_prod["descriptive"]["geographic_summary"]["points"] == []
+    assert data_prod["dataset_profile"]["geocoded_reports_count"] == 1
     assert data_prod["community_engagement"]["claim_approval_rate_pct"] == 100.0
     assert data_prod["community_engagement"]["total_points_distributed"] == 50
 
@@ -338,7 +386,13 @@ def test_end_to_end_multiweek_analytics_validation_prescriptive_and_simulator(cl
     # Prescriptive rules + interactive simulator endpoint
     presc = data["prescriptive"]
     assert len(presc["recommendations"]) >= 2
-    assert any(rec["action_id"] == "REC-01" for rec in presc["recommendations"])
+    triage = next(rec for rec in presc["recommendations"] if rec["action_id"] == "REC-01")
+    aged_over_week = sum(
+        bucket["count"] for bucket in data["descriptive"]["backlog_aging"]
+        if bucket["bucket"] in ("8-14 days", "15+ days")
+    )
+    assert f'{data["open_reports"]} report(s) remain unresolved' in triage["identified_concern"]
+    assert f"{aged_over_week} aged > 7 days" in triage["identified_concern"]
 
     sim_res = client.post(
         "/api/v1/analytics/prescriptive/simulate",
@@ -555,3 +609,102 @@ def test_observation_cutoff_stability_and_manual_what_if_influx(client: TestClie
     assert sim["scenario_daily_influx"] == 4.0
     assert sim["net_daily_backlog_change"] == -2.0
     assert sim["backlog_trajectory_status"] == "CLEARING"
+
+
+def test_comparison_and_scope_preserve_eligible_reports(db_session):
+    from app.modules.analytics.service import AnalyticsService
+    from app.modules.identity.models import is_seed_account
+
+    assert is_seed_account("resident.001@sabtrack.example")
+    assert is_seed_account("resident.demo@sabtrack.local")
+    assert not is_seed_account("demolition@other.test")
+    area = Area(name="Centro", code="CENTRO", is_demo_data=False)
+    db_session.add(area)
+    db_session.flush()
+    for day, category, reason in [
+        (1, "ILLEGAL_DUMPING", None), (2, "OTHER", None),
+        (8, "ILLEGAL_DUMPING", None), (9, "ILLEGAL_DUMPING", None),
+        (10, "ILLEGAL_DUMPING", None), (11, "OTHER", "ADMINISTRATIVE_CORRECTION"),
+        (12, "OTHER", "DUPLICATE"), (13, "OTHER", "INVALID"),
+    ]:
+        db_session.add(Report(
+            resident_id=1, area_id=area.id if category != "OTHER" else None,
+            title="Pickup", description="Incident", location_text="Centro",
+            category=category, status="SUBMITTED", is_demo_data=False,
+            created_at=datetime(2025, 1, day, 5, tzinfo=timezone.utc),
+            disposition="ARCHIVED" if reason else None, disposition_reason=reason,
+        ))
+    db_session.commit()
+    filters = dict(start_date="2025-01-01", end_date="2025-01-14", dataset_mode="production")
+    result = AnalyticsService.get_overview_analytics(db_session, **filters)
+    assert result.total_reports == 6 and result.open_reports == 5
+    assert result.dataset_profile.unassigned_area_count == 2
+    insight = result.decision_insights[0].observation
+    assert "had 2 submissions" in insight and "had 4 (+2)" in insight
+    assert "Illegal Dumping went from 1 to 3 (+2)" in insight
+    selected = AnalyticsService.get_overview_analytics(
+        db_session, **filters, area_id=area.id, category="ILLEGAL_DUMPING", granularity="weekly"
+    )
+    assert selected.total_reports == 4
+    assert selected.dataset_profile.aggregated_periods_count == 1
+    assert selected.dataset_profile.incomplete_periods_excluded == 2
+    assert selected.dataset_profile.reporting_days == 14
+    assert sum(p.submitted_count for p in selected.descriptive.historical_trend_series) == 4
+    assert selected.area_hotspots[0].severity_level == "NORMAL"
+    assert not any(r.category in ("CATEGORY_INTERVENTION", "HOTSPOT_MONITORING")
+                   for r in selected.prescriptive.recommendations)
+
+
+def test_preparation_reconciles_dirty_rows_without_mutating_history(client, db_session):
+    from app.modules.analytics.service import AnalyticsService
+    from app.modules.reports.schemas import ReportCreate
+    from pydantic import ValidationError
+    import pytest
+
+    filed = datetime(2025, 8, 15, 16, 0, tzinfo=timezone.utc)
+    original = dict(
+        resident_id=1, category=ReportCategory.ILLEGAL_DUMPING, title="Waste by shelter",
+        description="A pile of garbage", location_text="Beside the waiting shed",
+        status=ReportStatus.SUBMITTED, is_demo_data=False, created_at=filed,
+    )
+    changes = [
+        {}, {},  # exact copy
+        {"created_at": filed + timedelta(seconds=1)},  # distinct submission
+        {"created_at": filed - timedelta(seconds=1)},  # previous day in Manila
+        {"is_demo_data": True},  # separate dataset
+        {"title": "  "}, {"description": "\t\n"}, {"location_text": " "},
+        {"created_at": datetime.now(timezone.utc) + timedelta(days=2)},
+        {"disposition": "ARCHIVED", "disposition_reason": "DUPLICATE"},
+        {"disposition": "WITHDRAWN"}, {"disposition": "ARCHIVED", "disposition_reason": "INVALID"},
+        {"title": "Legacy coordinate", "latitude": 123.0, "longitude": 121.0},
+        {"title": "Unknown status"},
+    ]
+    db_session.add_all([Report(**{**original, **change}) for change in changes])
+    db_session.commit()
+    db_session.execute(text("UPDATE reports SET status='UNKNOWN' WHERE title='Unknown status'"))
+    db_session.commit()
+    result = AnalyticsService.get_overview_analytics(db_session)
+    profile = result.dataset_profile
+    assert profile.source_rows == len(changes) == 14
+    assert profile.excluded_duplicates == 2
+    assert profile.excluded_invalid == 5
+    assert profile.excluded_lifecycle == 2
+    assert result.total_reports == profile.total_reports_in_scope == 5
+    assert profile.geocoded_reports_count == 0
+    assert profile.production_reports_count == 4 and profile.demo_reports_count == 1
+    assert sum(point.submitted_count for point in result.descriptive.historical_trend_series) == 5
+    scoped = AnalyticsService.get_overview_analytics(
+        db_session, start_date="2025-08-16", end_date="2025-08-16", dataset_mode="production"
+    )
+    assert scoped.total_reports == 3
+    assert scoped.dataset_profile.source_rows == 11
+    assert db_session.scalar(text("SELECT COUNT(*) FROM reports")) == len(changes)
+    _login(client, "admin@sabtrack.test")
+    for query in ("start_date=bad", "start_date=2025-01-08&end_date=2025-01-01", "status=UNKNOWN"):
+        assert client.get("/api/v1/analytics/overview?" + query).status_code == 422
+    payload = dict(category="OTHER", title="  Waste by shelter  ", description="  Left near the fence  ",
+                   location_text="Main road", incident_location="General Luna St.", photo_url="/photo.jpg")
+    assert ReportCreate(**payload).title == "Waste by shelter"
+    for field in ("title", "description"):
+        with pytest.raises(ValidationError):
+            ReportCreate(**{**payload, field: " " * 20})

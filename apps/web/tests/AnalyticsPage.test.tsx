@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import AdminAnalyticsPage from '@/app/admin/analytics/page';
 import * as authContext from '@/lib/auth-context';
@@ -507,6 +507,97 @@ describe('AdminAnalyticsPage Component', () => {
     });
   });
 
+  it('shows the current selection’s preparation counts without sample values', async () => {
+    vi.spyOn(apiClient, 'getAnalyticsOverview').mockResolvedValue({
+      ...mockAnalyticsData,
+      dataset_profile: {
+        ...mockAnalyticsData.dataset_profile, source_rows: 30,
+        excluded_duplicates: 3, excluded_invalid: 2, excluded_lifecycle: 1,
+      },
+    });
+    render(<AdminAnalyticsPage />);
+    const summary = await screen.findByText(/How report KPIs are counted/);
+    expect(summary).toHaveTextContent('24 of 30 records included');
+    fireEvent.click(summary);
+    expect(screen.getByText(/Excluded from this selection/)).toHaveTextContent(
+      /3 duplicates .* 2 incomplete or invalid .* 1 other archived or withdrawn/
+    );
+  });
+
+  it('keeps the chart for the newest filter when an earlier request finishes later', async () => {
+    let finishEarlierRequest!: (data: AnalyticsOverviewResponse) => void;
+    const earlier = new Promise<AnalyticsOverviewResponse>((resolve) => { finishEarlierRequest = resolve; });
+    const currentPoint = {
+      ...mockAnalyticsData.descriptive.historical_trend_series[0],
+      submitted_count: 42,
+      resolved_count: 17,
+    };
+    const getOverview = vi.spyOn(apiClient, 'getAnalyticsOverview')
+      .mockResolvedValueOnce(mockAnalyticsData)
+      .mockReturnValueOnce(earlier)
+      .mockResolvedValueOnce({
+        ...mockAnalyticsData,
+        descriptive: { ...mockAnalyticsData.descriptive, historical_trend_series: [currentPoint] },
+      });
+    render(<AdminAnalyticsPage />);
+    await screen.findByRole('img', { name: /grouped bar chart/i });
+    fireEvent.change(screen.getByLabelText('Category Filter'), { target: { value: 'ILLEGAL_DUMPING' } });
+    await waitFor(() => expect(getOverview).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'ILLEGAL_DUMPING' })));
+    fireEvent.change(screen.getByLabelText('Category Filter'), { target: { value: 'UNCOLLECTED_GARBAGE' } });
+    const label = /42 submitted, 17 resolved/i;
+    expect(await screen.findByLabelText(label)).toBeInTheDocument();
+    await act(async () => finishEarlierRequest(mockAnalyticsData));
+    expect(screen.getByLabelText(label)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('View exact report counts'));
+    const values = await screen.findByRole('table', { name: 'Exact report counts by period' });
+    const row = within(values).getByRole('row', { name: new RegExp(currentPoint.date) });
+    expect(within(row).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['42', '17']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cumulative', exact: true }));
+    expect(within(values).getByRole('columnheader', { name: 'Cumulative Submitted' })).toBeInTheDocument();
+    expect(within(row).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
+      String(currentPoint.cumulative_submitted),
+      String(currentPoint.cumulative_resolved),
+    ]);
+  });
+
+  it('keeps chart and scope aligned across combined filters and reset', async () => {
+    const overview = vi.spyOn(apiClient, 'getAnalyticsOverview').mockImplementation(async (filters = {}) => {
+      const count = filters.status ? 3 : filters.days ? 8 : 24;
+      return {
+        ...mockAnalyticsData,
+        filters: { ...mockAnalyticsData.filters, ...filters },
+        total_reports: count,
+        descriptive: {
+          ...mockAnalyticsData.descriptive,
+          historical_trend_series: [{
+            ...mockAnalyticsData.descriptive.historical_trend_series[0],
+            submitted_count: count, resolved_count: 0,
+          }],
+        },
+      };
+    });
+    render(<AdminAnalyticsPage />);
+    await screen.findByLabelText(/24 submitted, 0 resolved/i);
+    const change = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    change('Date Range Filter', '30');
+    await screen.findByLabelText(/8 submitted, 0 resolved/i);
+    change('Dataset Provenance Scope', 'production');
+    await screen.findByText(/Last 30 days .*production only/);
+    change('Status Filter', 'SUBMITTED');
+    await screen.findByLabelText(/3 submitted, 0 resolved/i);
+    change('Aggregation Granularity', 'weekly');
+    await waitFor(() => expect(overview).toHaveBeenLastCalledWith(expect.objectContaining({
+      days: 30, granularity: 'weekly', status: 'SUBMITTED', dataset_mode: 'production',
+    })));
+    change('Status Filter', 'ALL');
+    change('Date Range Filter', 'all');
+    await screen.findByLabelText(/24 submitted, 0 resolved/i);
+    expect(screen.queryByLabelText(/3 submitted, 0 resolved/i)).toBeNull();
+  });
+
   it('switches across Descriptive, Predictive, Model Validation, and Prescriptive tabs', async () => {
     vi.spyOn(apiClient, 'getAnalyticsOverview').mockResolvedValue(mockAnalyticsData);
     const simSpy = vi.spyOn(apiClient, 'simulatePrescriptiveScenario').mockResolvedValue({
@@ -523,12 +614,14 @@ describe('AdminAnalyticsPage Component', () => {
     fireEvent.click(screen.getByRole('button', { name: /Descriptive Analytics/i }));
     expect(screen.getAllByText(/Cumulative Reports and Resolutions/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Unresolved Backlog Aging/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText(/Frequently Reported Locations/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Frequently Reported Streets and Subdivisions/i)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /grouped bar chart/i })).toBeInTheDocument();
     expect(screen.getAllByText('Purok 1 Waiting Shed').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Approval Rate Among Reviewed Claims/i).length).toBeGreaterThanOrEqual(1);
 
     // 2. Predictive Tab
     fireEvent.click(screen.getByRole('button', { name: /Predictive Analytics/i }));
+    expect(screen.getByRole('img', { name: /OLS regression fit, and forecasted report counts/i })).toBeInTheDocument();
     expect(screen.getAllByText('y_hat = max(0, 0.450 + 0.0320 * t)').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Insufficient Area Data/i)).toBeInTheDocument();
 

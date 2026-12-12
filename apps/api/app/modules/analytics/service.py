@@ -1,10 +1,12 @@
 import json
 import statistics
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import httpx
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session, lazyload, selectinload
 
 from app.core.config import settings
@@ -26,7 +28,6 @@ from app.modules.analytics.schemas import (
     DecisionSupportInsight,
     DescriptiveAnalytics,
     EngagementMetrics,
-    GeographicClusterPoint,
     GeographicSummary,
     HeatmapCell,
     LocationFrequencyItem,
@@ -49,7 +50,9 @@ from app.modules.gamification.models import (
     ParticipationClaim,
     PointsLedger,
 )
-from app.modules.identity.models import User
+from app.modules.identity.models import is_seed_account, User
+from app.modules.reports.preparation import prepared_report_rows
+from app.modules.reports.locations import validate_incident_location_choice
 from app.modules.reports.models import Report, ReportCategory, ReportStatus, ReportStatusHistory
 
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -101,62 +104,79 @@ def _extract_resolved_at(report: Report) -> Optional[datetime]:
     return None
 
 
+def _explain_volume_change(reports, start: date, end: date, today: date, area_map):
+    """Compare equal complete calendar windows inside the current report filters."""
+    end = min(end, today - timedelta(days=1))
+    available = (end - start).days + 1
+    width = 28 if available >= 56 else 7 if available >= 14 else available // 2
+    if width < 1:
+        return None
+    mid = end - timedelta(days=width - 1)
+    first = mid - timedelta(days=width)
+    totals = [0, 0]
+    categories = [Counter(), Counter()]
+    areas = [Counter(), Counter()]
+    for report in reports:
+        day = _to_ph_date(report.created_at)
+        if first <= day <= end:
+            index = int(day >= mid)
+            totals[index] += 1
+            categories[index][_category_str(report.category).replace("_", " ").title()] += 1
+            areas[index][area_map.get(report.area_id, "Unassigned area")] += 1
+    before, after = totals
+    if not before and not after:
+        return None
+    change = after - before
+    details = [
+        f"{first} to {mid - timedelta(days=1)} had {before} submissions. "
+        f"{mid} to {end} had {after} ({change:+d})."
+    ]
+    drivers = []
+    for label, (old, new) in (("Category", categories), ("Area", areas)):
+        names = sorted(old.keys() | new.keys())
+        if len(names) < 2:
+            continue
+        direction = 1 if change >= 0 else -1
+        name = max(names, key=lambda key: direction * (new[key] - old[key]))
+        delta = new[name] - old[name]
+        if not delta:
+            continue
+        details.append(
+            f"{label} breakdown — {name} went from {old[name]} to {new[name]} ({delta:+d}), "
+            f"with all other {label.lower()} groups combined at {change - delta:+d}."
+        )
+        drivers.append(name)
+    if drivers:
+        details.append("These separate breakdowns overlap and do not establish a cause.")
+    target = " and ".join(drivers) or "the selected reports"
+    return DecisionSupportInsight(
+        title=f"Report volume across two {width}-day periods",
+        level="WARNING" if change > 0 else "NEUTRAL",
+        observation=" ".join(details),
+        recommendation=f"Review {target} against pickup logs for these dates before adjusting collection schedules.",
+    )
+
+
 class AnalyticsService:
     """Business Analytics Service implementing Descriptive, Predictive (OLS Regression),
     Chronological Model Validation, Rule-Based Prescriptive Recommendations, and Grounded Narrative Summaries.
     All endpoints operate exclusively on aggregated numerical/categorical metrics with zero PII (RA 10173).
     """
 
-    @classmethod
-    def _filter_reports(
-        cls,
-        all_reports: List[Report],
-        filters: AnalyticsFilterState,
-        now: datetime,
-    ) -> Tuple[List[Report], Optional[date], Optional[date]]:
-        now_date = now.astimezone(PH_TZ).date()
-        start_bound: Optional[date] = None
-        end_bound: Optional[date] = None
-
-        if filters.start_date:
-            try:
-                start_bound = date.fromisoformat(filters.start_date)
-            except ValueError:
-                start_bound = None
-        elif filters.days is not None and filters.days > 0:
-            start_bound = now_date - timedelta(days=filters.days - 1)
-
-        if filters.end_date:
-            try:
-                end_bound = date.fromisoformat(filters.end_date)
-            except ValueError:
-                end_bound = None
-        elif start_bound is not None:
-            end_bound = now_date
-
-        filtered: List[Report] = []
-        for r in all_reports:
-            if filters.dataset_mode == "production" and r.is_demo_data:
-                continue
-            if filters.dataset_mode == "demo" and not r.is_demo_data:
-                continue
-            if filters.area_id is not None and r.area_id != filters.area_id:
-                continue
-            if filters.category and filters.category.strip().upper() != "ALL":
-                if _category_str(r.category) != filters.category.strip().upper():
-                    continue
-            if filters.status and filters.status.strip().upper() != "ALL":
-                if _status_str(r.status) != filters.status.strip().upper():
-                    continue
-
-            c_date = _to_ph_date(r.created_at)
-            if start_bound is not None and c_date < start_bound:
-                continue
-            if end_bound is not None and c_date > end_bound:
-                continue
-            filtered.append(r)
-
-        return filtered, start_bound, end_bound
+    @staticmethod
+    def _date_bounds(filters: AnalyticsFilterState, today: date):
+        try:
+            start = date.fromisoformat(filters.start_date) if filters.start_date else None
+            end = date.fromisoformat(filters.end_date) if filters.end_date else None
+        except ValueError as exc:
+            raise HTTPException(422, "Use valid dates in YYYY-MM-DD format.") from exc
+        if start is None and filters.days:
+            start = (end or today) - timedelta(days=filters.days - 1)
+        if start and end is None:
+            end = today
+        if end and (end > today or (start and start > end)):
+            raise HTTPException(422, "Use an ordered date range ending no later than today.")
+        return start, end
 
     @classmethod
     def get_overview_analytics(
@@ -194,35 +214,48 @@ class AnalyticsService:
             dataset_mode=safe_dataset_mode,
         )
 
-        # Analytics never emits resident PII; exclude withdrawn/archived non-correction dispositions and filter in SQL.
-        report_stmt = (
-            select(Report)
-            .where(Report.valid_incident_filter())
+        start_bound, end_bound = cls._date_bounds(filters, now_date)
+        scope = []
+        # Convert local midnight to UTC before binding, including on SQLite.
+        if start_bound:
+            scope.append(Report.created_at >= datetime.combine(
+                start_bound, datetime.min.time(), PH_TZ
+            ).astimezone(timezone.utc))
+        if end_bound:
+            scope.append(Report.created_at < datetime.combine(
+                end_bound + timedelta(days=1), datetime.min.time(), PH_TZ
+            ).astimezone(timezone.utc))
+        if safe_dataset_mode != "all":
+            scope.append(Report.is_demo_data.is_(safe_dataset_mode == "demo"))
+        if area_id is not None:
+            scope.append(Report.area_id == area_id)
+        for value, column, enum in (
+            (category, Report.category, ReportCategory), (status, Report.status, ReportStatus)
+        ):
+            if value and value.strip().upper() != "ALL":
+                try:
+                    scope.append(column == enum(value.strip().upper()))
+                except ValueError as exc:
+                    raise HTTPException(422, "Choose a valid report category or status.") from exc
+
+        prepared = prepared_report_rows(now, *scope)
+        # Read counts and incidents in the same snapshot. Malformed legacy rows
+        # never enter ORM enum conversion or the reporting calculations.
+        rows = db.execute(
+            select(prepared.c.outcome, Report)
+            .select_from(prepared)
+            .outerjoin(Report, and_(Report.id == prepared.c.id, prepared.c.outcome == "included"))
             .options(
-                lazyload(Report.resident),
-                lazyload(Report.area),
+                lazyload(Report.resident), lazyload(Report.area),
                 selectinload(Report.status_history).lazyload(ReportStatusHistory.changed_by),
             )
         )
-        if safe_dataset_mode == "production":
-            report_stmt = report_stmt.where(Report.is_demo_data == False)  # noqa: E712
-        elif safe_dataset_mode == "demo":
-            report_stmt = report_stmt.where(Report.is_demo_data == True)  # noqa: E712
-        if area_id is not None:
-            report_stmt = report_stmt.where(Report.area_id == area_id)
-        if category and category.strip().upper() != "ALL":
-            try:
-                report_stmt = report_stmt.where(Report.category == ReportCategory(category.strip().upper()))
-            except ValueError:
-                report_stmt = report_stmt.where(False)
-        if status and status.strip().upper() != "ALL":
-            try:
-                report_stmt = report_stmt.where(Report.status == ReportStatus(status.strip().upper()))
-            except ValueError:
-                report_stmt = report_stmt.where(False)
-
-        all_reports = db.scalars(report_stmt).all()
-        reports, start_bound, end_bound = cls._filter_reports(all_reports, filters, now)
+        outcomes = Counter()
+        reports = []
+        for outcome, report in rows:
+            outcomes[outcome] += 1
+            if report is not None:
+                reports.append(report)
         total_reports = len(reports)
 
         # Dataset Provenance & Synthetic/Demo Data Identification
@@ -243,7 +276,11 @@ class AnalyticsService:
 
         active_observation_days = len(set(report_dates))
         span_days = ((max_rep_date - min_rep_date).days + 1) if (min_rep_date and max_rep_date) else 0
-        geocoded_reports = [r for r in reports if r.latitude is not None and r.longitude is not None]
+        geocoded_reports = [
+            r for r in reports
+            if r.latitude is not None and -90 <= r.latitude <= 90
+            and r.longitude is not None and -180 <= r.longitude <= 180
+        ]
 
         if total_reports == 0:
             scope_notice = "No waste reports match the currently selected filters."
@@ -258,11 +295,15 @@ class AnalyticsService:
                 "Switch Dataset Scope to 'Production Only' or 'Demo Synthetic Only' for unmixed modeling."
             )
         else:
-            scope_notice = f"Operational production records only ({prod_count} verified barangay report(s))."
+            scope_notice = f"Operational production records only ({prod_count} eligible barangay report(s))."
 
         dataset_profile = DatasetProfile(
             dataset_mode=safe_dataset_mode,
             total_reports_in_scope=total_reports,
+            source_rows=sum(outcomes.values()),
+            excluded_duplicates=outcomes["duplicate"],
+            excluded_invalid=outcomes["invalid"],
+            excluded_lifecycle=outcomes["excluded"],
             production_reports_count=prod_count,
             demo_reports_count=demo_count,
             contains_demo_data=contains_demo,
@@ -270,6 +311,8 @@ class AnalyticsService:
             data_start_date=min_rep_date.isoformat() if min_rep_date else None,
             data_end_date=max_rep_date.isoformat() if max_rep_date else None,
             span_days=span_days,
+            reporting_days=max((series_end - series_start).days + 1, 1),
+            unassigned_area_count=sum(r.area_id is None for r in reports),
             active_observation_days=active_observation_days,
             observation_cutoff_date=series_end.isoformat() if reports else None,
             geocoded_reports_count=len(geocoded_reports),
@@ -323,7 +366,7 @@ class AnalyticsService:
             elif st == ReportStatus.RESOLVED.value:
                 area_resolved_counts[r.area_id] = area_resolved_counts.get(r.area_id, 0) + 1
                 res_dt = _extract_resolved_at(r)
-                if res_dt is not None:
+                if res_dt is not None and c_dt <= res_dt <= now:
                     resolved_dates_list.append(_to_ph_date(res_dt))
                     duration_days = max(0.0, (res_dt - c_dt).total_seconds() / 86400.0)
                     resolution_durations.append(duration_days)
@@ -338,13 +381,12 @@ class AnalyticsService:
             area_dow_counts.setdefault(r.area_id, {d: 0 for d in range(7)})
             area_dow_counts[r.area_id][dow] += 1
 
-            loc_clean = (r.location_text or "").strip()
-            inc_clean = (getattr(r, "incident_location", None) or "").strip()
-            if inc_clean and loc_clean and inc_clean.casefold() not in loc_clean.casefold():
-                loc_display = f"{inc_clean} — {loc_clean}"
+            # Allow only the location registry's labels. Report free text may contain personal details.
+            try:
+                loc_display = validate_incident_location_choice(r.incident_location or r.location_text)
+            except ValueError:
+                pass
             else:
-                loc_display = loc_clean or inc_clean
-            if loc_display:
                 loc_key = (loc_display, r.area_id)
                 location_counts[loc_key] = location_counts.get(loc_key, 0) + 1
                 if st in OPEN_STATUS_VALUES and r.disposition is None:
@@ -378,10 +420,12 @@ class AnalyticsService:
         area_hotspots: List[AreaHotspotItem] = []
         for a_id, cnt in sorted(area_counts.items(), key=lambda x: x[1], reverse=True):
             area_name = area_map.get(
-                a_id, "Unspecified Purok" if a_id is None else f"Area #{a_id}"
+                a_id, "Unassigned area" if a_id is None else f"Area #{a_id}"
             )
             pct = round((cnt / total_reports * 100.0), 1) if total_reports > 0 else 0.0
-            if total_reports >= 20:
+            if a_id is None or filters.area_id is not None:
+                severity = "NORMAL"
+            elif total_reports >= 20:
                 if pct >= 30.0:
                     severity = "CRITICAL"
                 elif pct >= 15.0:
@@ -459,44 +503,15 @@ class AnalyticsService:
                     )
                 )
 
-        # Geographic spatial summary (aggregated rounded coordinates, ~110m precision, zero resident PII)
-        geo_clusters: Dict[Tuple[Optional[int], float, float], List[int]] = {}
-        for r in geocoded_reports:
-            lat_r = round(float(r.latitude), 3)
-            lng_r = round(float(r.longitude), 3)
-            key = (r.area_id, lat_r, lng_r)
-            if key not in geo_clusters:
-                geo_clusters[key] = [0, 0]
-            geo_clusters[key][0] += 1
-            if r.disposition is None and _status_str(r.status) in OPEN_STATUS_VALUES:
-                geo_clusters[key][1] += 1
-
-        geo_points = [
-            GeographicClusterPoint(
-                area_id=a_id,
-                area_name=area_map.get(
-                    a_id, "Unspecified Sector" if a_id is None else f"Area #{a_id}"
-                ),
-                latitude=lat_v,
-                longitude=lng_v,
-                report_count=counts_pair[0],
-                open_count=counts_pair[1],
-            )
-            for (a_id, lat_v, lng_v), counts_pair in sorted(
-                geo_clusters.items(), key=lambda x: x[1][0], reverse=True
-            )
-        ]
+        # Keep geographic coverage measurable without returning report coordinates.
         geo_cov = round((len(geocoded_reports) / total_reports * 100.0), 1) if total_reports > 0 else 0.0
-        geo_note = (
-            f"{len(geocoded_reports)} of {total_reports} reports ({geo_cov}%) carry GPS coordinates."
-            if geocoded_reports
-            else "No GPS coordinates attached to reports in the current filter scope; map uses area-level counts instead."
-        )
+        geo_note = f"{len(geocoded_reports)} of {total_reports} reports ({geo_cov}%) have valid coordinates."
+        geo_note += " Use the service-area chart for geographic comparisons."
         geographic_summary = GeographicSummary(
             geocoded_reports_count=len(geocoded_reports),
             total_reports=total_reports,
             coverage_pct=geo_cov,
-            points=geo_points,
+            points=[],
             note=geo_note,
         )
 
@@ -555,7 +570,7 @@ class AnalyticsService:
                 return False
             if entry.claim_id is not None and entry.claim_id in claim_demo_map:
                 return claim_demo_map[entry.claim_id]
-            return user_emails.get(entry.resident_id, "").endswith(("@sabtrack.local", ".example"))
+            return is_seed_account(user_emails.get(entry.resident_id, ""))
 
         ledger_rows = db.scalars(
             select(PointsLedger).options(
@@ -741,21 +756,13 @@ class AnalyticsService:
         # Predictive Analytics (Genuine OLS Regression) & Validation
         # -------------------------------------------------------------
         # Exclude incomplete current-day or partial boundary ISO weeks from modeling & validation
-        keep_indices = list(range(len(hist_dates)))
-        if end_bound is None and hist_dates:
-            if safe_granularity == "daily":
-                if date.fromisoformat(hist_dates[-1]) == now_date and len(keep_indices) > 1:
-                    keep_indices = keep_indices[:-1]
-            else:
-                complete_wk_idx = [
-                    idx
-                    for idx, d_str in enumerate(hist_dates)
-                    if date.fromisoformat(d_str) >= series_start
-                    and (date.fromisoformat(d_str) + timedelta(days=6)) <= series_end
-                    and (date.fromisoformat(d_str) + timedelta(days=6)) < now_date
-                ]
-                if complete_wk_idx:
-                    keep_indices = complete_wk_idx
+        period_end_offset = timedelta(days=6 if safe_granularity == "weekly" else 0)
+        last_complete_day = min(series_end, now_date - timedelta(days=1))
+        keep_indices = [
+            idx for idx, label in enumerate(hist_dates)
+            if series_start <= date.fromisoformat(label)
+            and date.fromisoformat(label) + period_end_offset <= last_complete_day
+        ]
 
         incomplete_excluded = len(hist_dates) - len(keep_indices)
         model_dates = [hist_dates[idx] for idx in keep_indices]
@@ -764,7 +771,11 @@ class AnalyticsService:
         dataset_profile.aggregated_periods_count = len(model_dates)
         dataset_profile.incomplete_periods_excluded = incomplete_excluded
         if model_dates:
-            dataset_profile.observation_cutoff_date = model_dates[-1]
+            dataset_profile.observation_cutoff_date = (
+                date.fromisoformat(model_dates[-1]) + period_end_offset
+            ).isoformat()
+        else:
+            dataset_profile.observation_cutoff_date = None
 
         predictive = build_predictive_bundle(
             dates=model_dates,
@@ -786,7 +797,7 @@ class AnalyticsService:
         area_series_map: Dict[Optional[int], Tuple[str, List[int], int, str]] = {}
         for a_id in area_keys:
             a_name = area_map.get(
-                a_id, "Unspecified Purok" if a_id is None else f"Area #{a_id}"
+                a_id, "Unassigned area" if a_id is None else f"Area #{a_id}"
             )
             _, a_counts_full = build_contiguous_count_series(
                 area_dates_map.get(a_id, []),
@@ -835,20 +846,25 @@ class AnalyticsService:
             dataset_profile=dataset_profile,
             open_count=open_count,
             total_reports=total_reports,
-            span_days=max(len(model_dates) * (7 if safe_granularity == "weekly" else 1), 1),
+            span_days=max((series_end - series_start).days + 1, 1),
+            filters=filters,
         )
 
         decision_insights = cls._build_decision_insights(
             descriptive=descriptive,
             predictive=predictive,
             area_hotspots=area_hotspots,
-            category_distribution=category_distribution,
+            category_distribution=category_distribution if not filters.category else [],
             open_count=open_count,
             resolved_count=resolved_count,
             total_reports=total_reports,
             resolution_rate=resolution_rate,
             community_engagement=community_engagement,
         )
+
+        comparison = _explain_volume_change(reports, series_start, series_end, now_date, area_map)
+        if comparison:
+            decision_insights.insert(0, comparison)
 
         return AnalyticsOverviewResponse(
             filters=filters,
@@ -1002,6 +1018,7 @@ class AnalyticsService:
         open_count: int,
         total_reports: int,
         span_days: int,
+        filters: AnalyticsFilterState,
     ) -> PrescriptiveAnalytics:
         recommendations: List[PrescriptiveRecommendationItem] = []
 
@@ -1039,8 +1056,9 @@ class AnalyticsService:
             )
 
         # Rule 2: Area Concentration Hotspot & Forecast Check
-        if descriptive.area_hotspots:
-            top_spot = descriptive.area_hotspots[0]
+        ranked_areas = [spot for spot in descriptive.area_hotspots if spot.area_id is not None]
+        if ranked_areas and filters.area_id is None:
+            top_spot = ranked_areas[0]
             matching_area_forecast = next(
                 (af for af in predictive.area_forecasts if af.area_id == top_spot.area_id),
                 None,
@@ -1081,7 +1099,7 @@ class AnalyticsService:
             )
 
         # Rule 3: Dominant Category Guidance
-        if descriptive.category_distribution and total_reports > 0:
+        if descriptive.category_distribution and total_reports > 0 and not filters.category:
             top_cat = descriptive.category_distribution[0]
             if top_cat.percentage >= 25.0:
                 cat_clean = top_cat.category.replace("_", " ").title()
@@ -1337,11 +1355,7 @@ class AnalyticsService:
             horizon_days=horizon_days,
             dataset_mode=dataset_mode,
         )
-        period_days = 7 if overview.filters.granularity == "weekly" else 1
-        span_days = max(
-            (overview.dataset_profile.aggregated_periods_count or len(overview.descriptive.historical_trend_series)) * period_days,
-            1,
-        )
+        span_days = overview.dataset_profile.reporting_days
         hist_daily_influx = round(overview.total_reports / span_days, 2)
         hist_daily_res = round(overview.resolved_reports / span_days, 2)
         return cls.compute_what_if_scenario(

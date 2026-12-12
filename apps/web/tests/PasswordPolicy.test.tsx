@@ -152,7 +152,7 @@ describe('Password Policy Unit & UI Enforcement', () => {
     const proceedBtn = screen.getByRole('button', { name: /Proceed to Final Verification/i });
     const form = passwordInput.closest('form')!;
 
-    for (const weakPw of ['aaaaaa', 'Aaa1', 'Aaaaaa', 'aaaaa1', 'AAAAA1']) {
+    for (const weakPw of ['aaaaaa', '9999999', 'Aaa1', 'Aaaaaa', 'aaaaa1', 'AAAAA1']) {
       fireEvent.change(passwordInput, { target: { value: weakPw } });
       fireEvent.change(confirmInput, { target: { value: weakPw } });
 

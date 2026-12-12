@@ -22,7 +22,7 @@ To maintain academic transparency, every finding in this report is explicitly ca
 
 SABTRACK's Business Analytics module transforms operational waste incident tickets, status transition logs, and community participation records into structured intelligence across five integrated workspaces:
 1. **Unified Overview:** Executive KPIs, reporting hotspots, short-term forecast, reliability warnings, and top administrative priority.
-2. **Descriptive Analytics:** Historical reporting patterns, resolution turnaround, backlog aging, service-area hotspots, weekday patterns, spatial clusters, and SAB-Points ledger summaries.
+2. **Descriptive Analytics:** Historical reporting patterns, resolution turnaround, backlog aging, service-area hotspots, weekday patterns, coordinate coverage, and SAB-Points ledger summaries.
 3. **Predictive Analytics:** Ordinary Least Squares (OLS) time-series forecasting of expected future waste report counts (system-wide and per service area) with ~95% model-based uncertainty bands.
 4. **Model Validation:** Leak-free chronological 80/20 holdout evaluation, pre-holdout expanding-window cross-validation, 7-day rolling-origin evaluation, baseline/candidate comparisons, and regression diagnostics.
 5. **Prescriptive Analytics:** Rule-based priority recommendations (`REC-01`–`REC-06`) and an interactive deterministic What-If backlog simulator for capacity planning.
@@ -33,7 +33,7 @@ SABTRACK's Business Analytics module transforms operational waste incident ticke
 
 | Pillar | Guiding Question | SABTRACK Implementation (Confirmed) | Primary Source |
 | :--- | :--- | :--- | :--- |
-| **Descriptive** | *What happened?* | Exact SQLAlchemy/Python aggregations of filtered reports, resolution durations, aging buckets, area/category shares, weekday/area heatmap, rounded coordinate clusters, and participation/points ledger. | `AnalyticsService.get_overview_analytics` (`service.py`) |
+| **Descriptive** | *What happened?* | SQLAlchemy/Python aggregations of filtered reports, resolution durations, aging buckets, area/category shares, weekday/area heatmap, coordinate coverage, and participation/points ledger. | `AnalyticsService.get_overview_analytics` (`service.py`) |
 | **Predictive** | *What might happen?* | Closed-form OLS Simple Linear Regression $\hat{y} = \max(0, \beta_0 + \beta_1 t)$ on contiguous zero-filled daily/weekly report counts, plus per-area OLS models with sufficiency gates. | `build_predictive_bundle`, `build_area_forecasts` (`modeling.py`) |
 | **Validation** | *How reliable is the forecast?* | Chronological 80/20 holdout, pre-holdout expanding-window CV, horizon-aligned 7-day rolling-origin check, MAE/MSE/RMSE/guarded $R^2$, 5 baselines/candidates, and residual diagnostics. | `build_model_validation` (`modeling.py`) |
 | **Prescriptive** | *What should we do?* | Deterministic weighted rule engine (`REC-01`–`REC-06`) + deterministic queue-balance What-If simulator with manual influx override option. | `_build_prescriptive_analytics`, `compute_what_if_scenario` (`service.py`) |
@@ -70,7 +70,7 @@ Administrators and panelists must clearly distinguish **individual database reco
 
 ## 5. Data Cleaning and Preprocessing
 
-1. **PII Stripping:** Only counts, categories, statuses, area names, location labels, and ~110m rounded coordinates (`round(lat, 3)`, `round(lng, 3)`) are aggregated.
+1. **Data minimization:** Location rankings use standardized street or subdivision names. Coordinate coverage counts valid pairs. Raw report text, incident coordinates, resident identities, and credentials stay out of the analytics response.
 2. **Philippine Local Time Alignment (`Asia/Manila`, UTC+8):** `_to_ph_date()` converts UTC timestamps to UTC+8 before daily/weekly bucketing and weekday extraction (`Mon`–`Sun`), preventing late-night UTC boundary shifts.
 3. **Chronological Resolution Timestamping (`_extract_resolved_at`):** Takes `min(created_at)` over `ReportStatusHistory` rows with `new_status == "RESOLVED"`, falling back to `Report.updated_at`. Each report currently in `RESOLVED` status is counted at most once.
 4. **Contiguous Zero-Filling (`build_contiguous_count_series`):** Calendar gaps strictly inside `[series_start, series_end]` receive `0` so OLS period spacing $t = 0, 1, \dots, N-1$ remains uniform.
@@ -263,14 +263,14 @@ Computed dynamically by `_compute_regression_diagnostics`:
 
 | Workspace | Visualization | X-Axis / Encoding | Y-Axis / Encoding | Purpose & Operational Interpretation |
 | :--- | :--- | :--- | :--- | :--- |
-| Descriptive | **Submitted vs. Resolved Trajectory** | Observation Date / Week | Report Count (with optional 7d/4wk MA) | Tracks incoming demand vs. completion pace; excess submissions grow backlog. |
+| Descriptive | **Submitted vs. Resolved by Period** | Observation Date / Week | Report Count | Compares submissions and resolutions with paired bars. The Overview's line view offers a moving average for longer-term patterns. |
 | Descriptive | **Cumulative Reports & Resolutions** | Observation Date / Week | Cumulative Report Count | Shows accumulated intake vs. resolutions; does not equal open backlog directly due to rejections. |
 | Descriptive | **Report Status Distribution** | 5 Status Segments | Count & % of Total | Summarizes queue distribution (`Submitted` through `Rejected`) and completion denominator. |
 | Descriptive | **Waste Category Distribution** | Sorted Horizontal Bars | Count & % of Total | Ranks dominant complaint categories (e.g., `Uncollected Garbage` #1 at `42.2%`). |
 | Descriptive | **Reports by Service Area** | Stacked Horizontal Bars | Total, Resolved, Open, Rejected | Identifies reporting hotspots (caveat: reflects reporting activity as well as local waste issues). |
 | Descriptive | **Unresolved Backlog Aging** | 4 Age Buckets (`0-2` to `15+`d) | Open Ticket Count & % | Highlights overdue tickets (`8+ days`) for immediate triage prioritization. |
 | Descriptive | **Day-of-Week & Area Heatmap** | Weekday (`Mon`–`Sun`) $\times$ Area | Color-scaled Exact Count | Reveals submission timing patterns across puroks (not physical waste generation). |
-| Descriptive | **Geographic Spatial Clusters** | Longitude (°E) | Latitude (°N) | Displays ~110m rounded clusters (size=count, color=open status) without exposing resident pins. |
+| Descriptive | **Incident Coordinate Coverage** | — | Percentage | Shows the share of eligible reports with valid coordinates. Comparisons across locations use service-area counts. |
 | Predictive | **Forecast Trajectory Chart** | Historical + Horizon Dates | Report Count + 95% PI Band | Compares historical actuals, OLS fit, forward forecast, ~95% uncertainty band, and MA baseline. |
 | Validation | **Actual vs. Predicted Chart** | Train + Test Dates | Report Count | Shows strict chronological split and compares OLS against MA baseline on unseen test days. |
 | Validation | **Residuals Over Time Bar Chart** | Chronological Period | Residual ($y - \hat{y}$) | Positive = underestimated; Negative = overestimated; 0 = exact fit. |

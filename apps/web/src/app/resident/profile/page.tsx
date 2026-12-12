@@ -232,9 +232,9 @@ export default function ResidentProfilePage() {
     setEditForm(preferences);
     setDisplayName(user.display_name ?? '');
     setDisplayNameError('');
-    const validSector = SABANG_SECTOR_OPTIONS.some((opt) => opt.sectorId === user.area_id)
+    const validSector = findSabangLocation(user.residential_location ?? '')?.sectorId ?? (SABANG_SECTOR_OPTIONS.some((opt) => opt.sectorId === user.area_id)
       ? (user.area_id as number)
-      : '';
+      : '');
     const validStreet =
       validSector && user.residential_location && isLocationInSector(user.residential_location, validSector)
         ? user.residential_location
@@ -295,7 +295,7 @@ export default function ResidentProfilePage() {
 
     const locationChanged =
       shouldValidateLocation &&
-      (Number(editAreaId) !== (user.area_id ?? null) ||
+      (Number(editAreaId) !== (findSabangLocation(user.residential_location ?? '')?.sectorId ?? user.area_id) ||
         editResidentialLocation !== (user.residential_location ?? ''));
     const displayNameChanged = nextName !== (user.display_name ?? null);
 
@@ -338,16 +338,20 @@ export default function ResidentProfilePage() {
   const residentId =
     user?.resident_id_num ||
     (user?.id ? `SAB-2026-${String(user.id).padStart(4, '0')}` : 'SAB-2026-0001');
-  const pointsBalance = pointsSummary?.total_points ?? 150;
-  const ecoTier = pointsSummary?.tier ?? 'Green Champion';
-  const totalReportsCount = reportsData?.total ?? 3;
-  const resolvedReportsCount = reportsData?.status_counts ? reportsData.status_counts.RESOLVED ?? 0 : reportsData?.items
-    ? reportsData.items.filter((r) => r.status === 'RESOLVED').length
-    : 2;
+  const pointsBalance = pointsSummary?.total_points ?? '—';
+  const ecoTier = pointsSummary?.tier ?? 'Tier unavailable';
+  const totalReportsCount = reportsData?.total;
+  const counts = reportsData?.status_counts;
+  const complete = reportsData && reportsData.items.length === reportsData.total;
+  const resolvedReportsCount = counts ? counts.RESOLVED ?? 0
+    : complete ? reportsData.items.filter(r => r.status === 'RESOLVED').length : 0;
+  const activeReportsCount = counts
+    ? (counts.SUBMITTED ?? 0) + (counts.UNDER_REVIEW ?? 0) + (counts.IN_PROGRESS ?? 0)
+    : complete ? reportsData.items.filter(r => ['SUBMITTED', 'UNDER_REVIEW', 'IN_PROGRESS'].includes(r.status)).length : 0;
   const fullName = cleanName(user?.full_name);
   const residentialLocationSummary = formatResidentLocationSummary(user);
-  const residentSectorCard = user?.area_id ? SECTOR_CARDS.find((c) => c.id === user.area_id) ?? null : null;
   const residentLocationMeta = findSabangLocation(user?.residential_location);
+  const residentSectorCard = SECTOR_CARDS.find(c => c.id === (residentLocationMeta?.sectorId ?? user?.area_id)) ?? null;
 
   const channelRows: { key: 'emailBulletins' | 'reportNotifications'; text: string }[] = [
     { key: 'emailBulletins', text: 'Weekly email collection bulletins' },
@@ -508,28 +512,30 @@ export default function ResidentProfilePage() {
             {loadingStats && !reportsData ? (
               <SkeletonBlock className="inline-block h-8 w-12 rounded-xl align-middle" />
             ) : (
-              totalReportsCount
+              totalReportsCount ?? '—'
             )}
           </div>
-          <div
-            className="mt-3 flex h-2 overflow-hidden rounded-full bg-slate-100"
-            role="img"
-            aria-label={`${resolvedReportsCount} resolved, ${totalReportsCount - resolvedReportsCount} active`}
-          >
+          {counts || complete ? <>
             <div
-              className="h-full bg-emerald-500"
-              style={{ width: `${totalReportsCount ? (resolvedReportsCount / totalReportsCount) * 100 : 0}%` }}
-            />
-            <div
-              className="h-full bg-amber-400"
-              style={{
-                width: `${totalReportsCount ? ((totalReportsCount - resolvedReportsCount) / totalReportsCount) * 100 : 0}%`,
-              }}
-            />
-          </div>
-          <p className="mt-2 text-sm font-semibold text-slate-600">
-            {resolvedReportsCount} resolved · {totalReportsCount - resolvedReportsCount} active
-          </p>
+              className="mt-3 flex h-2 overflow-hidden rounded-full bg-slate-100"
+              role="img"
+              aria-label={`${resolvedReportsCount} resolved, ${activeReportsCount} active`}
+            >
+              <div
+                className="h-full bg-emerald-500"
+                style={{ width: `${totalReportsCount ? (resolvedReportsCount / totalReportsCount) * 100 : 0}%` }}
+              />
+              <div
+                className="h-full bg-amber-400"
+                style={{
+                  width: `${totalReportsCount ? (activeReportsCount / totalReportsCount) * 100 : 0}%`,
+                }}
+              />
+            </div>
+            <p className="mt-2 text-sm font-semibold text-slate-600">
+              {resolvedReportsCount} resolved · {activeReportsCount} active
+            </p>
+          </> : <p className="mt-2 text-sm">{loadingStats ? "Loading reports…" : "Report breakdown unavailable"}</p>}
         </div>
 
         <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">

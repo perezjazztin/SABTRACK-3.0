@@ -41,15 +41,15 @@ All analytics read from PostgreSQL tables defined in `apps/api/app/modules/`:
 
 | Chart / Table | Plain-Language Meaning | Why This Chart Was Selected |
 | :--- | :--- | :--- |
-| **Submitted vs. Resolved Trajectory** | Compares new incoming reports vs. resolved cases each day/week, with an optional 7-day/4-week moving average line. | Line charts show whether resolution pace keeps up with incoming reports over time. |
+| **Submitted vs. Resolved by Period** | Compares new submissions and resolutions per day or week with paired bars. The Overview also offers a trend line with an optional 7-day or 4-week moving average. | Paired bars make individual periods easy to compare. The line view helps show sustained changes over time. |
 | **Cumulative Reports and Resolutions** | Shows running totals of submitted and resolved reports over time. | Visualizes overall volume growth; explicitly notes that `cum. submitted - cum. resolved` does not equal open backlog because of rejected/reopened items. |
 | **Report Status Distribution (Doughnut)** | Shows the split across `Submitted`, `Under Review`, `In Progress`, `Resolved`, and `Rejected`. | Quickly communicates part-to-whole queue status and the `Resolved / Total` completion denominator. |
 | **Waste Category Distribution (Sorted Horizontal Bars)** | Ranks complaint types from most common (`Uncollected Garbage`: 507 / 42.2%) to least common (`Other`: 46 / 3.8%). | Horizontal bars are much easier to compare accurately than pie/doughnut slices for nontechnical readers. |
 | **Reports by Service Area (Stacked Bars)** | Shows total reports per purok split into Resolved, Unresolved Backlog, and Rejected. | Highlights *reporting hotspots* and unresolved concentrations simultaneously. |
 | **Unresolved Backlog Aging** | Groups open reports (`235` in demo) into `0-2`, `3-7`, `8-14`, and `15+` days waiting. | Highlights overdue tickets (`201` aged `> 7` days) for urgent triage. |
 | **Day-of-Week & Area Heatmap** | Color-coded grid of report counts by weekday (`Mon`–`Sun`) and service area. | Reveals when residents submit complaints most often across areas (note: measures reporting timing, not garbage generated). |
-| **Geographic Spatial Distribution (Clusters)** | Aggregated ~110m coordinate bubbles (size = volume, amber = has open backlog, emerald = all closed). | Prevents overlapping-pin clutter and avoids pinpointing individual resident homes. |
-| **Frequently Reported Locations (Top 10)** | Ranked table of street/landmark descriptions with total and open counts. | Pinpoints exact recurring trouble spots without cluttering charts. |
+| **Incident Coordinate Coverage** | Share of eligible reports with valid coordinates. | Shows how complete the location data is. Use the service-area chart to compare reporting hotspots. |
+| **Frequently Reported Streets and Subdivisions (Top 10)** | Ranked table of standard Barangay Sabang location labels with total and open counts. | Highlights recurring reporting locations using the location registry. |
 | **Forecast Trajectory Chart** | Shows historical counts, OLS straight-line fit, 7-day forecast, ~95% uncertainty band, and 7-day Moving Average baseline. | Lets officials see both the trend line and how wide the uncertainty range is. |
 | **Actual vs. Predicted & Residuals Charts** | Compares predicted vs. actual counts across Train and Test splits, plus residuals over time and expandable Residuals vs. Fitted scatter. | Makes prediction misses (`Residual = Actual - Predicted`) and structural shifts visible. |
 | **Holdout & Rolling-Origin Comparisons** | Compares OLS against Moving Average, Historical Mean, Naive, Seasonal Naive, and candidate Multiple Linear Regression. | Demonstrates honest, fair benchmarking instead of assuming one algorithm always wins. |
@@ -200,7 +200,7 @@ Suppose over $m = 3$ test days, actual counts are `[10, 6, 8]` and predicted cou
 26. **Q: Does Gemini AI generate forecasts or invent statistics?**  
     **A:** Never. Gemini (`gemini-flash-lite-latest`) only summarizes verified JSON aggregates with zero resident PII; if unavailable, a deterministic fallback template runs.
 27. **Q: How is resident privacy (RA 10173) protected in analytics?**  
-    **A:** Resident IDs, names, emails, and raw text are stripped before aggregation, coordinates are rounded to ~110m clusters, and only `BARANGAY_ADMIN` can trigger AI summaries (`BARANGAY_STAFF` has read-only access).
+    **A:** Analytics returns counts, standard location names, and geographic coverage. Report free text, incident coordinates, resident identities, and credentials stay out of analytics responses. Administrators and staff can read analytics. Only administrators can generate an AI summary. This applies the proportionality principle in section 11 of the [Data Privacy Act of 2012](https://privacy.gov.ph/data-privacy-act/).
 28. **Q: Can you cite your synthetic results as real Barangay Sabang performance?**  
     **A:** No. All 1,200 demo reports are isolated via `is_demo_data=True` and clearly labeled as demonstration data for academic validation until real production records accumulate.
 
@@ -226,8 +226,32 @@ Suppose over $m = 3$ test days, actual counts are `[10, 6, 8]` and predicted cou
 
 1. **Unified Overview (`?tab=all`, `dataset_mode=demo`):** Point out the 4 KPIs (`1,200` Total Reports, `235` Open Backlog, `77.3%` Resolution Rate, `27,129` Net SAB-Points), the demonstration dataset banner (`2026-06-05` to `2026-12-01`), and the Forecast Reliability Warning.
 2. **Dataset Isolation Check:** Switch `Dataset Scope` to `Production Only` (`1` report) $\to$ show that Predictive & Validation cleanly display `INSUFFICIENT_DATA` suppression instead of fabricating metrics! Switch back to `Demo Synthetic Only`.
-3. **Descriptive Analytics (`?tab=descriptive`):** Toggle the `7-d Moving Avg` overlay on Submitted vs. Resolved, point out `Cumulative Reports and Resolutions`, sorted Waste Category horizontal bars, `Unresolved Backlog Aging` (`201` aged >7d), Heatmap legend, and `Approval Rate Among Reviewed Claims`.
+3. **Descriptive Analytics (`?tab=descriptive`):** Compare submitted and resolved counts using paired bars. Open **View exact report counts** to show the values behind the chart. The count axis starts at zero and uses whole-report ticks. The Overview's Period Trend view offers the moving average overlay.
 4. **Predictive Analytics (`?tab=predictive`):** Show the OLS equation, ~95% uncertainty band (noting it is model uncertainty, not accuracy), and per-area matrix (showing `Demo Zone A` and `Demo Zone C` cleanly suppressed).
 5. **Model Validation (`?tab=validation`):** Show `Limited Generalization`, Train/Test split chart, Residuals over time, 7-day Rolling-Origin table comparing OLS vs. MLR vs. Baselines, and expand `Regression Diagnostics & Residuals vs. Fitted Values`.
 6. **Prescriptive Analytics (`?tab=prescriptive`):** Expand `Rule Formula, Assumptions & Limitations` on `REC-01`, then raise `Assumed Daily Resolution Capacity` to `12.0/day` in the What-If Simulator and click `Run Scenario` to watch the backlog trajectory chart flip from `GROWING` to `CLEARING`.
 7. **Executive Summary & PDF Export (Admin):** Click `Summarize Reports` and `Export PDF Report` to show the grounded plain-language council memorandum.
+
+## 11. BAT 401 live grading checks
+
+Use a test database and the current dashboard values. Rehearse the sequence within the instructor's allotted time. Present in the dashboard from KPIs through analysis and recommendations.
+
+1. **New record after refresh.** As a resident test account, submit one new waste report. In the administrator's Analytics Overview, select a scope that includes the new report and click **Refresh**. Show the increase in Total Reports and the matching bar.
+2. **KPI matches SQL.** Select Production Only, Illegal Dumping, and Submitted, with all dates and areas. Run this query in the same test database and compare the displayed Total Reports.
+
+   ```sql
+   SELECT COUNT(*) AS total_reports
+   FROM reports
+   WHERE is_demo_data = FALSE
+     AND category = 'ILLEGAL_DUMPING'
+     AND status = 'SUBMITTED'
+     AND (
+       disposition IS NULL OR
+       (disposition = 'ARCHIVED' AND disposition_reason = 'ADMINISTRATIVE_CORRECTION')
+     );
+   ```
+
+3. **Filters update charts.** Apply a category and area together, then narrow the reporting period. Compare the updated Total Reports, grouped bars, and category distribution. Choose Production Only to demonstrate how the forecast behaves when available history is insufficient.
+4. **Insight backed by data.** Open a recommendation and point to its supporting metric. For backlog triage, show Open Backlog and the aging buckets, state how many reports exceed seven days, and show the proposed change in resolution capacity in the What-If simulator. Explain that reporting hotspots support field checks and that the dataset alone cannot establish the cause of an incident.
+
+Each member should rehearse one implementation walkthrough using the source files in section 7 and answer one practice question about a different part. For example, the data presenter can explain the report eligibility query, while the dashboard presenter can explain why daily counts use bars and forecasts use a line.
